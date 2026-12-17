@@ -9,9 +9,12 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 
-export const APP_VERSION = '2.5.0';
+export const APP_BUILD_NUMBER = Number(import.meta.env.VITE_APP_BUILD_NUMBER || 0);
+export const APP_VERSION = APP_BUILD_NUMBER > 0 ? `2.5.${APP_BUILD_NUMBER}` : '2.5.0';
+const GITHUB_RELEASES_API = 'https://api.github.com/repos/mohammednaserloti/-/releases/latest';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -26,27 +29,39 @@ interface PWAState {
   updating: boolean;
   isOnline: boolean;
   isInstalled: boolean;
+  isNativeApk: boolean;
   hasNativePrompt: boolean;
   isIOS: boolean;
   lastCheckedAt: string | null;
   statusMessage: string | null;
+  apkUpdateUrl: string | null;
+  apkLatestVersion: string | null;
   installDismissed: boolean;
 }
 
 const DISMISS_INSTALL_KEY = 'electrician_pwa_install_dismissed_v1';
+const nativeApk = (() => {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+})();
 
 const state: PWAState = {
   needRefresh: false,
-  offlineReady: false,
-  swRegistered: false,
+  offlineReady: nativeApk,
+  swRegistered: nativeApk,
   checking: false,
   updating: false,
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   isInstalled:
-    typeof window !== 'undefined'
+    nativeApk ||
+    (typeof window !== 'undefined'
       ? window.matchMedia('(display-mode: standalone)').matches ||
         (window.navigator as Navigator & { standalone?: boolean }).standalone === true
-      : false,
+      : false),
+  isNativeApk: nativeApk,
   hasNativePrompt: false,
   isIOS:
     typeof navigator !== 'undefined'
@@ -55,6 +70,8 @@ const state: PWAState = {
       : false,
   lastCheckedAt: null,
   statusMessage: null,
+  apkUpdateUrl: null,
+  apkLatestVersion: null,
   installDismissed: (() => {
     try {
       return localStorage.getItem(DISMISS_INSTALL_KEY) === '1';
@@ -79,9 +96,92 @@ function setState(patch: Partial<PWAState>) {
   notify();
 }
 
+async function checkGitHubApkRelease(manual: boolean): Promise<void> {
+  if (!navigator.onLine) {
+    if (manual) {
+      setState({
+        checking: false,
+        statusMessage: 'أنت حالياً بدون إنترنت — سيفحص التحديث تلقائياً عند توفر الشبكة',
+      });
+    }
+    return;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 9000);
+    const res = await fetch(GITHUB_RELEASES_API, {
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+
+    const nowStr = new Date().toLocaleTimeString('ar-IQ', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    if (!res.ok) {
+      if (manual) {
+        setState({
+          checking: false,
+          lastCheckedAt: nowStr,
+          statusMessage: 'التطبيق محدث إلى أحدث إصدار متاح',
+        });
+      }
+      return;
+    }
+
+    const data = (await res.json()) as {
+      tag_name?: string;
+      assets?: { name?: string; browser_download_url?: string }[];
+    };
+    const tag = String(data.tag_name ?? '');
+    const match = tag.match(/(\d+)$/);
+    const remoteBuild = match ? Number(match[1]) : 0;
+    const apkAsset = (data.assets ?? []).find(
+      (a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')
+    );
+
+    if (remoteBuild > APP_BUILD_NUMBER && apkAsset?.browser_download_url) {
+      setState({
+        checking: false,
+        needRefresh: true,
+        lastCheckedAt: nowStr,
+        apkLatestVersion: tag,
+        apkUpdateUrl: apkAsset.browser_download_url,
+        statusMessage: `يتوفر تحديث داخلي جديد (${tag}) — اضغط للتحديث الآن`,
+      });
+    } else if (manual) {
+      setState({
+        checking: false,
+        lastCheckedAt: nowStr,
+        statusMessage: 'التطبيق محدث إلى أحدث إصدار متاح',
+      });
+    }
+  } catch {
+    if (manual) {
+      setState({
+        checking: false,
+        statusMessage: 'تعذر الوصول للخادم حالياً — تم الإبقاء على النسخة المحلية',
+      });
+    }
+  }
+}
+
 export function initPWAManager(): void {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
+
+  window.addEventListener('online', () => setState({ isOnline: true }));
+  window.addEventListener('offline', () => setState({ isOnline: false }));
+
+  if (nativeApk) {
+    if (APP_BUILD_NUMBER > 0 && navigator.onLine) {
+      void checkGitHubApkRelease(false);
+    }
+    return;
+  }
 
   // Track install prompt on Android Chromium
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -98,9 +198,6 @@ export function initPWAManager(): void {
       statusMessage: 'تم تثبيت التطبيق على جهازك ويعمل الآن بدون إنترنت',
     });
   });
-
-  window.addEventListener('online', () => setState({ isOnline: true }));
-  window.addEventListener('offline', () => setState({ isOnline: false }));
 
   const mm = window.matchMedia('(display-mode: standalone)');
   const onDisplayChange = (e: MediaQueryListEvent) => {
@@ -172,6 +269,11 @@ export async function checkForInternalUpdate(): Promise<void> {
 
   setState({ checking: true, statusMessage: 'جاري البحث عن تحديثات داخلية...' });
 
+  if (nativeApk) {
+    await checkGitHubApkRelease(true);
+    return;
+  }
+
   try {
     const reg =
       swRegistration ??
@@ -219,6 +321,13 @@ export async function checkForInternalUpdate(): Promise<void> {
 }
 
 export async function applyInternalUpdate(): Promise<void> {
+  if (nativeApk && state.apkUpdateUrl) {
+    setState({ updating: true, statusMessage: 'جاري تحميل التحديث الجديد...' });
+    window.location.assign(state.apkUpdateUrl);
+    window.setTimeout(() => setState({ updating: false }), 2500);
+    return;
+  }
+
   setState({ updating: true, statusMessage: 'جاري تثبيت التحديث الداخلي...' });
   try {
     if (updateSWFn) {
