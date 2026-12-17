@@ -1,0 +1,67 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Account owner profile and personal workshop preferences stored privately per authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Account owner display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Account owner email address.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional workshop phone number.",
+          "maxLength": 32
+        },
+        "workshopName": {
+          "type": "string",
+          "description": "Optional custom workshop or business title.",
+          "maxLength": 100
+        },
+        "defaultPaperSize": {
+          "type": "string",
+          "enum": ["A4", "A3"],
+          "description": "Default engineering sheet paper size."
+        },
+        "defaultPointPrice": {
+          "type": "number",
+          "description": "Default electrical point price."
+        },
+        "currencyLabel": {
+          "type": "string",
+          "description": "Display currency label.",
+          "maxLength": 24
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": ["uid", "displayName", "email", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-only user profile and workshop preferences."
+    }
+  }
+}

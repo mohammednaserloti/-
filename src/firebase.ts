@@ -1,0 +1,172 @@
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
+import {
+  doc,
+  getDoc,
+  getDocFromServer,
+  getFirestore,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+import firebaseConfig from '../firebase-applet-config.json';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+void testConnection();
+
+export interface CloudUserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  phone?: string;
+  workshopName?: string;
+  defaultPaperSize?: 'A4' | 'A3';
+  defaultPointPrice?: number;
+  currencyLabel?: string;
+}
+
+export function subscribeToAuth(callback: (user: User | null) => void): () => void {
+  return onAuthStateChanged(auth, callback);
+}
+
+export async function signInWithGoogle(): Promise<User> {
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+export async function signOutAccount(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function loadUserProfileFromCloud(
+  uid: string
+): Promise<CloudUserProfile | null> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return null;
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      uid: String(data.uid || uid),
+      displayName: String(data.displayName || ''),
+      email: String(data.email || ''),
+      phone: typeof data.phone === 'string' ? data.phone : '',
+      workshopName: typeof data.workshopName === 'string' ? data.workshopName : '',
+      defaultPaperSize: data.defaultPaperSize === 'A3' ? 'A3' : 'A4',
+      defaultPointPrice:
+        typeof data.defaultPointPrice === 'number' ? data.defaultPointPrice : 5000,
+      currencyLabel: typeof data.currencyLabel === 'string' ? data.currencyLabel : 'د.ع',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveUserProfileToCloud(
+  profile: CloudUserProfile
+): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== profile.uid) return;
+  const path = `users/${profile.uid}`;
+  const cleanName = (profile.displayName || currentUser.displayName || 'مستخدم الورشة')
+    .trim()
+    .slice(0, 80);
+  const cleanEmail = (profile.email || currentUser.email || '').trim().slice(0, 160);
+  if (!cleanEmail) return;
+
+  try {
+    await setDoc(
+      doc(db, 'users', profile.uid),
+      {
+        uid: profile.uid,
+        displayName: cleanName || 'مستخدم الورشة',
+        email: cleanEmail,
+        phone: (profile.phone ?? '').trim().slice(0, 32),
+        workshopName: (profile.workshopName ?? '').trim().slice(0, 100),
+        defaultPaperSize: profile.defaultPaperSize === 'A3' ? 'A3' : 'A4',
+        defaultPointPrice: Math.max(
+          0,
+          Math.min(10000000, Number(profile.defaultPointPrice) || 0)
+        ),
+        currencyLabel: (profile.currencyLabel ?? 'د.ع').trim().slice(0, 24),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}

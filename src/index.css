@@ -1,0 +1,333 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Readex Pro', 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+    --font-display: 'Readex Pro', 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    direction: rtl;
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #eef5ff;
+    color: #0f172a;
+    overflow-x: hidden;
+  }
+
+  html.dark body {
+    background-color: #181c22;
+    color: #f1f5f9;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.font-mono-tech {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Light Mode Image 1 Sky-Blue Luminous Gradient Hero & Dark Mode Slate-Navy Canvas */
+.workshop-start-bg {
+  background:
+    radial-gradient(110% 42% at 50% 0%, rgba(169, 206, 255, 0.72) 0%, rgba(214, 232, 255, 0.42) 45%, rgba(247, 250, 255, 0) 100%),
+    linear-gradient(180deg, #cfe3ff 0%, #e5f0ff 28%, #f5f8ff 58%, #f8fafc 100%);
+}
+
+.dark .workshop-start-bg {
+  background:
+    radial-gradient(110% 42% at 50% 0%, rgba(37, 99, 235, 0.22) 0%, rgba(30, 58, 138, 0.1) 46%, rgba(24, 28, 34, 0) 100%),
+    linear-gradient(180deg, #1d2838 0%, #19202a 32%, #181c22 65%, #15191f 100%);
+}
+
+/* Animated PCB / Circuit Trace Lines in StartScreen Top Background */
+@keyframes circuitTracePulse {
+  0% {
+    stroke-dashoffset: 320;
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.85;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.3;
+  }
+}
+
+@keyframes circuitNodeGlow {
+  0%, 100% {
+    opacity: 0.4;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+.circuit-trace-flow {
+  stroke-dasharray: 46 28 14 24;
+  animation: circuitTracePulse 7.5s linear infinite;
+}
+
+.circuit-trace-flow-slow {
+  stroke-dasharray: 64 36 18 42;
+  animation: circuitTracePulse 11s linear infinite reverse;
+}
+
+.circuit-node-pulse {
+  animation: circuitNodeGlow 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Eye-friendly Drafting Grid */
+.circuit-grid-bg {
+  background-color: #edf3fc;
+  background-image:
+    radial-gradient(#bfd2ee 1.25px, transparent 1.25px),
+    linear-gradient(to right, rgba(37, 99, 235, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(37, 99, 235, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px, 100px 100px, 100px 100px;
+}
+
+.dark .circuit-grid-bg {
+  background-color: #151920;
+  background-image:
+    radial-gradient(#2d3748 1.25px, transparent 1.25px),
+    linear-gradient(to right, rgba(59, 130, 246, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(59, 130, 246, 0.09) 1px, transparent 1px);
+  background-size: 20px 20px, 100px 100px, 100px 100px;
+}
+
+/* Crisp Technical Schematic Sheet Grid for IEC Engineering Diagrams */
+.circuit-schematic-sheet {
+  background-color: #fcfdff;
+  background-image:
+    linear-gradient(to right, rgba(30, 58, 138, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(30, 58, 138, 0.07) 1px, transparent 1px),
+    linear-gradient(to right, rgba(30, 58, 138, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(30, 58, 138, 0.16) 1px, transparent 1px);
+  background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+}
+
+.dark .circuit-schematic-sheet {
+  background-color: #161b23;
+  background-image:
+    linear-gradient(to right, rgba(96, 165, 250, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(96, 165, 250, 0.07) 1px, transparent 1px),
+    linear-gradient(to right, rgba(96, 165, 250, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(96, 165, 250, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .circuit-schematic-sheet,
+  .circuit-grid-bg {
+    background-color: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+/* Hide visible scrollbar column beside scrollable grids while retaining touch/wheel scroll */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Smooth tactile animations for StartScreen section cards & popovers */
+@keyframes cardPopoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sectionTapBounce {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.93);
+  }
+  75% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-popover-in {
+  animation: cardPopoverIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-section-tap {
+  animation: sectionTapBounce 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes heroSectionsSlideDown {
+  0% {
+    opacity: 0;
+    transform: translateY(-24px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-hero-slide-down {
+  animation: heroSectionsSlideDown 1050ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+/* Sleek scrollbars for both Light & Dark modes */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #e8eff9;
+}
+::-webkit-scrollbar-thumb {
+  background: #b6c8e4;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3b82f6;
+}
+.dark ::-webkit-scrollbar-track {
+  background: #15191f;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #323c4a;
+  border-radius: 9999px;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #3b82f6;
+}
+
+/* Animated current flow along energized wires */
+@keyframes currentFlowDash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.wire-flow-active {
+  stroke-dasharray: 8 6;
+  animation: currentFlowDash 0.65s linear infinite;
+}
+
+.wire-flow-neutral {
+  stroke-dasharray: 6 8;
+  animation: currentFlowDash 0.85s linear infinite;
+}
+
+@keyframes spinCw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spinCcw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.rotor-spin-cw {
+  animation: spinCw 0.9s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.rotor-spin-ccw {
+  animation: spinCcw 0.9s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.rotor-spin-star {
+  animation: spinCw 1.8s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes faultRingPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.08);
+  }
+}
+
+.fault-pulse-ring {
+  animation: faultRingPulse 1.1s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wire-flow-active,
+  .wire-flow-neutral,
+  .rotor-spin-cw,
+  .rotor-spin-ccw,
+  .rotor-spin-star,
+  .fault-pulse-ring,
+  .animate-popover-in,
+  .animate-section-tap,
+  .animate-hero-slide-down,
+  .circuit-trace-flow,
+  .circuit-trace-flow-slow,
+  .circuit-node-pulse {
+    animation: none !important;
+  }
+}
