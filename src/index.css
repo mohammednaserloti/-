@@ -315,6 +315,80 @@
   transform-origin: center;
 }
 
+@keyframes electricBranchSpark {
+  0%, 100% {
+    box-shadow:
+      0 6px 18px rgba(6, 182, 212, 0.32),
+      -3px 0 10px rgba(16, 185, 129, 0.45),
+      3px 0 10px rgba(6, 182, 212, 0.45);
+  }
+  20% {
+    box-shadow:
+      0 8px 22px rgba(16, 185, 129, 0.42),
+      -6px 0 14px rgba(103, 232, 249, 0.85),
+      4px 0 10px rgba(16, 185, 129, 0.45);
+  }
+  45% {
+    box-shadow:
+      0 6px 18px rgba(6, 182, 212, 0.3),
+      -2px 0 7px rgba(6, 182, 212, 0.3),
+      6px 0 14px rgba(110, 231, 183, 0.85);
+  }
+  70% {
+    box-shadow:
+      0 7px 20px rgba(16, 185, 129, 0.38),
+      -5px 0 12px rgba(16, 185, 129, 0.65),
+      5px 0 12px rgba(103, 232, 249, 0.7);
+  }
+}
+
+.circuits-branch-active {
+  background: linear-gradient(135deg, #06b6d4 0%, #10b981 55%, #0d9488 100%);
+  border-color: #67e8f9;
+  color: #ffffff;
+  animation: electricBranchSpark 2.1s ease-in-out infinite;
+}
+
+@keyframes sideSparkFlicker {
+  0%, 72%, 100% {
+    opacity: 0;
+    transform: translateY(-50%) scaleY(0.5);
+  }
+  78% {
+    opacity: 0.95;
+    transform: translateY(-50%) scaleY(1.1);
+  }
+  84% {
+    opacity: 0.2;
+    transform: translateY(-50%) scaleY(0.75);
+  }
+  90% {
+    opacity: 1;
+    transform: translateY(-50%) scaleY(1);
+  }
+}
+
+.circuits-spark-left,
+.circuits-spark-right {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 56%;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, transparent, #a5f3fc, #6ee7b7, transparent);
+  pointer-events: none;
+  animation: sideSparkFlicker 2.1s ease-in-out infinite;
+}
+
+.circuits-spark-left {
+  left: -2px;
+}
+
+.circuits-spark-right {
+  right: -2px;
+  animation-delay: 0.9s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wire-flow-active,
   .wire-flow-neutral,
@@ -327,7 +401,10 @@
   .animate-hero-slide-down,
   .circuit-trace-flow,
   .circuit-trace-flow-slow,
-  .circuit-node-pulse {
+  .circuit-node-pulse,
+  .circuits-branch-active,
+  .circuits-spark-left,
+  .circuits-spark-right {
     animation: none !important;
   }
 }

@@ -1,2329 +1,1511 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Camera,
+  ArrowRight,
   Check,
   CheckCircle2,
-  ClipboardCopy,
   Download,
   Edit3,
-  FileSpreadsheet,
-  FileText,
-  FolderKanban,
-  History,
+  FolderOpen,
+  Link2,
+  ListPlus,
   Minus,
   Package,
+  PanelRightClose,
   Plus,
   Search,
-  ShoppingCart,
+  Share2,
   Sparkles,
+  Star,
   Trash2,
-  Upload,
-  Wrench,
+  Undo2,
+  UserCheck,
   X,
 } from 'lucide-react';
-import {
-  ALL_UNITS,
-  generateImportSuggestionsFromWorkspace,
-  INVENTORY_CATEGORIES,
-  INVENTORY_CATEGORY_MAP,
-  SEED_INVENTORY_ITEMS,
-} from '../data/inventoryCatalog';
+import { generateImportSuggestionsFromWorkspace } from '../data/inventoryCatalog';
 import type {
   InventoryCategoryId,
-  InventoryItem,
-  InventoryLogEntry,
   InventoryProjectLine,
   InventoryProjectList,
   InventoryUnit,
-  SuggestedImportMaterial,
 } from '../types/inventory';
+import { exportReportRowsToPdf, shareReportRowsPdf } from '../utils/exportHelpers';
 import {
-  exportInventoryListToCsv,
-  exportInventoryListToPdf,
-  type InventoryExportRow,
-} from '../utils/exportHelpers';
-import type { SavedProjectMeta } from '../utils/projectStore';
+  loadClientProfiles,
+  saveClientProfiles,
+  type SavedProjectMeta,
+} from '../utils/projectStore';
+import { stageItemForTrash } from '../utils/trashStaging';
+import { useSubBackHandler } from '../utils/subBackRegistry';
+import { AppSelect } from './AppSelect';
 
-const INVENTORY_ITEMS_KEY = 'electrician_inventory_items_v1';
 const INVENTORY_PROJECTS_KEY = 'electrician_inventory_projects_v1';
-const INVENTORY_LOGS_KEY = 'electrician_inventory_logs_v1';
+const INVENTORY_FAV_PROJS_KEY = 'electrician_inventory_fav_projs_v1';
+const INVENTORY_CUSTOM_MATS_KEY = 'electrician_inventory_custom_mats_v1';
+
+export type WorkStageId = 'ceiling' | 'wiring' | 'finishing';
+
+interface StageMaterialPreset {
+  id: string;
+  name: string;
+  stage: WorkStageId;
+  category: InventoryCategoryId;
+  unit: InventoryUnit;
+  isCustom?: boolean;
+}
+
+const STAGE_META: Record<
+  WorkStageId,
+  { id: WorkStageId; label: string; shortLabel: string; categories: InventoryCategoryId[] }
+> = {
+  ceiling: {
+    id: 'ceiling',
+    label: '1. نشر السقف',
+    shortLabel: 'نشر السقف',
+    categories: ['pipes', 'boxes', 'earthing'],
+  },
+  wiring: {
+    id: 'wiring',
+    label: '2. التمديدات',
+    shortLabel: 'التمديدات',
+    categories: [
+      'wires',
+      'breakers',
+      'panels',
+      'telecom_cctv',
+      'solar_materials',
+      'consumables',
+      'tools',
+    ],
+  },
+  finishing: {
+    id: 'finishing',
+    label: '3. التشطيب والتقفيل',
+    shortLabel: 'التشطيب',
+    categories: ['points_switches', 'lighting', 'fans_cooling'],
+  },
+};
+
+const STAGE_ORDER: WorkStageId[] = ['ceiling', 'wiring', 'finishing'];
+
+function getStageForCategory(cat: InventoryCategoryId): WorkStageId {
+  for (const sid of STAGE_ORDER) {
+    if (STAGE_META[sid].categories.includes(cat)) return sid;
+  }
+  return 'wiring';
+}
+
+const ELECTRICIAN_PRESET_MATERIALS: StageMaterialPreset[] = [
+  // Stage 1: نشر السقف
+  { id: 'c_pipe_16', name: 'بوري سقف 16 ملم (خرطوم)', stage: 'ceiling', category: 'pipes', unit: 'لفة' },
+  { id: 'c_pipe_20', name: 'بوري سقف 20 ملم (خرطوم)', stage: 'ceiling', category: 'pipes', unit: 'لفة' },
+  { id: 'c_pipe_25', name: 'بوري سقف 25 ملم (رئيسي)', stage: 'ceiling', category: 'pipes', unit: 'لفة' },
+  { id: 'c_pipe_32', name: 'بوري تغذية 32 ملم', stage: 'ceiling', category: 'pipes', unit: 'قطعة' },
+  { id: 'c_box_oct', name: 'علبة سقف ثمانية / سبيشل', stage: 'ceiling', category: 'boxes', unit: 'قطعة' },
+  { id: 'c_box_fan', name: 'علبة بانكة (مروحة) حديد', stage: 'ceiling', category: 'boxes', unit: 'قطعة' },
+  { id: 'c_box_spot', name: 'علبة سبوت لايت / داون لايت', stage: 'ceiling', category: 'boxes', unit: 'قطعة' },
+  { id: 'c_box_junc', name: 'بوكس تقسيم سقف', stage: 'ceiling', category: 'boxes', unit: 'قطعة' },
+  { id: 'c_elbow_20', name: 'عكس / كوع بوري 20 ملم', stage: 'ceiling', category: 'pipes', unit: 'قطعة' },
+  { id: 'c_wire_tie', name: 'سيم ربط / تيب عريض للسقف', stage: 'ceiling', category: 'pipes', unit: 'رول' },
+  { id: 'c_earth_rod', name: 'سيخ تأريض نحاس + كلاب', stage: 'ceiling', category: 'earthing', unit: 'قطعة' },
+  { id: 'c_box_7x7', name: 'علبة حائط 7×7 (مربع)', stage: 'ceiling', category: 'boxes', unit: 'قطعة' },
+  { id: 'c_box_7x14', name: 'علبة حائط 7×14 (مزدوج)', stage: 'ceiling', category: 'boxes', unit: 'قطعة' },
+  { id: 'c_box_panel', name: 'بوكس جوزة / لوحة توزيع (دفن)', stage: 'ceiling', category: 'boxes', unit: 'قطعة' },
+
+  // Stage 2: التمديدات
+  { id: 'w_1_5_red', name: 'واير 1.5 ملم² (حار / إنارة)', stage: 'wiring', category: 'wires', unit: 'لفة' },
+  { id: 'w_1_5_blk', name: 'واير 1.5 ملم² (بارد / أسود)', stage: 'wiring', category: 'wires', unit: 'لفة' },
+  { id: 'w_2_5_red', name: 'واير 2.5 ملم² (حار / مآخذ)', stage: 'wiring', category: 'wires', unit: 'لفة' },
+  { id: 'w_2_5_blk', name: 'واير 2.5 ملم² (بارد)', stage: 'wiring', category: 'wires', unit: 'لفة' },
+  { id: 'w_2_5_gnd', name: 'واير تأريض 2.5 ملم² (أخضر/أصفر)', stage: 'wiring', category: 'wires', unit: 'لفة' },
+  { id: 'w_4_red', name: 'واير 4 ملم² (سبلت / سخان)', stage: 'wiring', category: 'wires', unit: 'لفة' },
+  { id: 'w_6_red', name: 'واير 6 ملم² (تغذية / طباخ)', stage: 'wiring', category: 'wires', unit: 'لفة' },
+  { id: 'w_10_cab', name: 'كيبل 10 ملم² رئيسي', stage: 'wiring', category: 'wires', unit: 'متر' },
+  { id: 'w_16_cab', name: 'كيبل 16 ملم² رئيسي', stage: 'wiring', category: 'wires', unit: 'متر' },
+  { id: 'w_cat6', name: 'كيبل نت CAT6', stage: 'wiring', category: 'telecom_cctv', unit: 'متر' },
+  { id: 'w_dish', name: 'كيبل ستلايت RG6', stage: 'wiring', category: 'telecom_cctv', unit: 'متر' },
+  { id: 'w_cctv', name: 'كيبل كاميرات', stage: 'wiring', category: 'telecom_cctv', unit: 'متر' },
+  { id: 'w_tape', name: 'لاصق عازل (تيب كهرباء)', stage: 'wiring', category: 'consumables', unit: 'رول' },
+  { id: 'w_wire_nut', name: 'كونكتر / واير نت ربط', stage: 'wiring', category: 'consumables', unit: 'علبة' },
+  { id: 'w_clip', name: 'قفيص / كليبسات كيبل', stage: 'wiring', category: 'consumables', unit: 'علبة' },
+  { id: 'w_steel', name: 'سبرنغ سحب أسلاك (سوستة)', stage: 'wiring', category: 'tools', unit: 'قطعة' },
+  { id: 'w_br_16', name: 'جوزة 16A (إنارة)', stage: 'wiring', category: 'breakers', unit: 'قطعة' },
+  { id: 'w_br_20', name: 'جوزة 20A (مآخذ)', stage: 'wiring', category: 'breakers', unit: 'قطعة' },
+  { id: 'w_br_25', name: 'جوزة 25A / 32A (سبلت / كيزر)', stage: 'wiring', category: 'breakers', unit: 'قطعة' },
+  { id: 'w_br_40', name: 'جوزة 40A / 63A (رئيسية)', stage: 'wiring', category: 'breakers', unit: 'قطعة' },
+  { id: 'w_rcd', name: 'قاطع حماية إيرث ليكج (RCD/RCBO)', stage: 'wiring', category: 'breakers', unit: 'قطعة' },
+  { id: 'w_ch_over', name: 'چنج أوفر (تحويل وطنية/مولدة)', stage: 'wiring', category: 'panels', unit: 'قطعة' },
+  { id: 'w_phase_p', name: 'جهاز حماية فولتية / تايمر', stage: 'wiring', category: 'panels', unit: 'قطعة' },
+
+  // Stage 3: التشطيب والتقفيل
+  { id: 'f_sw_1', name: 'دكمة إنارة مفردة (1 كنج)', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_sw_2', name: 'دكمة إنارة مزدوجة (2 كنج)', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_sw_3', name: 'دكمة إنارة ثلاثية (3 كنج)', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_sw_dim', name: 'دكمة طرف سلم (ديركتر)', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_sock_13', name: 'مأخذ (نقطة) 13A مع دكمة', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_sock_20', name: 'مأخذ 20A (كيزر / سبلت)', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_sock_45', name: 'سويتش طباخ 45A', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_sock_tv', name: 'نقطة ستلايت / إنترنت', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_spot', name: 'سبوت لايت LED', stage: 'finishing', category: 'lighting', unit: 'قطعة' },
+  { id: 'f_panel_led', name: 'بنل لايت سقف LED', stage: 'finishing', category: 'lighting', unit: 'قطعة' },
+  { id: 'f_hidden_led', name: 'شريط إنارة مخفية (ليد بروفايل)', stage: 'finishing', category: 'lighting', unit: 'متر' },
+  { id: 'f_trf', name: 'محولة إنارة مخفية / درايفر', stage: 'finishing', category: 'lighting', unit: 'قطعة' },
+  { id: 'f_ext_lamp', name: 'إنارة خارجية / جدارية', stage: 'finishing', category: 'lighting', unit: 'قطعة' },
+  { id: 'f_fan_ceil', name: 'بانكة سقفية (مروحة)', stage: 'finishing', category: 'fans_cooling', unit: 'قطعة' },
+  { id: 'f_fan_exh', name: 'مفرغة هواء (حمام/مطبخ)', stage: 'finishing', category: 'fans_cooling', unit: 'قطعة' },
+  { id: 'f_chime', name: 'جرس منزل / إنتركوم', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_bell_sw', name: 'دكمة جرس خارجية ضد الماء', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+  { id: 'f_cover_face', name: 'غطاء / وجه ديكور إضافي', stage: 'finishing', category: 'points_switches', unit: 'قطعة' },
+];
+
+const UNIT_OPTIONS: { value: InventoryUnit; label: string }[] = [
+  { value: 'قطعة', label: 'قطعة' },
+  { value: 'لفة', label: 'لفة' },
+  { value: 'متر', label: 'متر' },
+  { value: 'رول', label: 'رول' },
+  { value: 'علبة', label: 'علبة' },
+];
 
 interface InventoryWorkspaceProps {
   savedProjects: SavedProjectMeta[];
+  favoriteProjectIds?: string[];
+  onToggleFavoriteProject?: (projectId: string) => void;
+  trashCount?: number;
+  onOpenTrash?: () => void;
+  reloadNonce?: number;
 }
 
-type InventoryTab = 'stock' | 'shopping' | 'projects' | 'logs';
-
-function compressImageFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = 320;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result || ''));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
-      };
-      img.onerror = () => reject(new Error('invalid image'));
-      img.src = String(reader.result || '');
-    };
-    reader.onerror = () => reject(new Error('read failed'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function formatMoneyIQD(n: number | undefined): string {
-  if (!n || !Number.isFinite(n)) return '—';
-  return `${Math.round(n).toLocaleString('en-US')} د.ع`;
-}
-
-function computeWasteApplied(
-  category: InventoryCategoryId,
-  baseQty: number,
-  wastePercent: number
-): { finalQty: number; appliedPercent: number } {
-  const supportsWaste = Boolean(INVENTORY_CATEGORY_MAP[category]?.supportsWaste);
-  if (!supportsWaste || wastePercent <= 0) {
-    return { finalQty: baseQty, appliedPercent: 0 };
+function loadInventoryProjects(): InventoryProjectList[] {
+  try {
+    const raw = localStorage.getItem(INVENTORY_PROJECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
-  return {
-    finalQty: Math.ceil(baseQty * (1 + wastePercent / 100)),
-    appliedPercent: wastePercent,
-  };
 }
 
-function buildItemSpecs(item: {
-  subType?: string;
-  sizeOrGauge?: string;
-  polarity?: string;
-  color?: string;
-  brand?: string;
-  model?: string;
-}): string {
-  return [
-    item.subType,
-    item.sizeOrGauge,
-    item.polarity,
-    item.color,
-    item.brand,
-    item.model,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+function loadInventoryFavIds(): string[] {
+  try {
+    const raw = localStorage.getItem(INVENTORY_FAV_PROJS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadCustomMaterials(): StageMaterialPreset[] {
+  try {
+    const raw = localStorage.getItem(INVENTORY_CUSTOM_MATS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
   savedProjects,
+  reloadNonce = 0,
 }) => {
-  const [activeTab, setActiveTab] = useState<InventoryTab>('stock');
+  const [projects, setProjects] = useState<InventoryProjectList[]>(loadInventoryProjects);
+  const [favIds, setFavIds] = useState<string[]>(loadInventoryFavIds);
+  const [customMats, setCustomMats] = useState<StageMaterialPreset[]>(loadCustomMaterials);
 
-  const [items, setItems] = useState<InventoryItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(INVENTORY_ITEMS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as InventoryItem[];
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return SEED_INVENTORY_ITEMS;
-  });
+  const [screenMode, setScreenMode] = useState<'list' | 'editor'>('list');
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeStage, setActiveStage] = useState<WorkStageId>('ceiling');
+  const [showDrawer, setShowDrawer] = useState(false);
 
-  const [projectLists, setProjectLists] = useState<InventoryProjectList[]>(() => {
-    try {
-      const raw = localStorage.getItem(INVENTORY_PROJECTS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as InventoryProjectList[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [
-      {
-        id: 'proj_inv_default',
-        projectName: 'مشروع العمل الحالي',
-        wastePercent: 10,
-        lines: [],
-        updatedAt: new Date().toISOString(),
-      },
-    ];
-  });
+  const [listSearch, setListSearch] = useState('');
+  const [drawerSearch, setDrawerSearch] = useState('');
 
-  const [logs, setLogs] = useState<InventoryLogEntry[]>(() => {
-    try {
-      const raw = localStorage.getItem(INVENTORY_LOGS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as InventoryLogEntry[];
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
+  // New / Edit customer file modal
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newCustomer, setNewCustomer] = useState('');
+  const [editingListId, setEditingListId] = useState<string | null>(null);
 
-  const [selectedProjectListId, setSelectedProjectListId] = useState<string>(
-    () => projectLists[0]?.id ?? 'proj_inv_default'
-  );
+  // Linking customer inline dropdown on list view
+  const [linkingId, setLinkingId] = useState<string | null>(null);
+  const [newLinkName, setNewLinkName] = useState('');
 
-  // Auto-save locally offline
-  useEffect(() => {
-    try {
-      localStorage.setItem(INVENTORY_ITEMS_KEY, JSON.stringify(items));
-    } catch {
-      // ignore
-    }
-  }, [items]);
+  // Delete confirm modal
+  const [deleteTarget, setDeleteTarget] = useState<InventoryProjectList | null>(null);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(INVENTORY_PROJECTS_KEY, JSON.stringify(projectLists));
-    } catch {
-      // ignore
-    }
-  }, [projectLists]);
+  // Exit confirm (editor -> list only!)
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [editorSavedSnapshot, setEditorSavedSnapshot] = useState<string>('');
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(INVENTORY_LOGS_KEY, JSON.stringify(logs.slice(0, 300)));
-    } catch {
-      // ignore
-    }
-  }, [logs]);
+  // Undo stack inside editor
+  const [undoStack, setUndoStack] = useState<InventoryProjectLine[][]>([]);
 
-  // Stock Search & Filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterCategory, setFilterCategory] = useState<'all' | InventoryCategoryId>('all');
-  const [filterSize, setFilterSize] = useState<string>('all');
-  const [filterColor, setFilterColor] = useState<string>('all');
-  const [filterBrand, setFilterBrand] = useState<string>('all');
-  const [onlyLowStock, setOnlyLowStock] = useState(false);
+  // Add custom material inside drawer
+  const [showAddMatForm, setShowAddMatForm] = useState(false);
+  const [matName, setMatName] = useState('');
+  const [matUnit, setMatUnit] = useState<InventoryUnit>('قطعة');
+  const [matStage, setMatStage] = useState<WorkStageId>('ceiling');
 
-  // Toast feedback
+  // Toast message
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    window.setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 2800);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2200);
   };
 
-  // Add / Edit Item Modal
-  const [showItemModal, setShowItemModal] = useState(false);
-  const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [formCategory, setFormCategory] = useState<InventoryCategoryId>('wires');
-  const [formName, setFormName] = useState('');
-  const [formSubType, setFormSubType] = useState('');
-  const [formSize, setFormSize] = useState('');
-  const [formPolarity, setFormPolarity] = useState('');
-  const [formColor, setFormColor] = useState('');
-  const [formBrand, setFormBrand] = useState('');
-  const [formModel, setFormModel] = useState('');
-  const [formUnit, setFormUnit] = useState<InventoryUnit>('رول');
-  const [formMetersPerUnit, setFormMetersPerUnit] = useState<string>('100');
-  const [formStockQty, setFormStockQty] = useState<string>('1');
-  const [formMinThreshold, setFormMinThreshold] = useState<string>('2');
-  const [formRequiredQty, setFormRequiredQty] = useState<string>('2');
-  const [formBuyPrice, setFormBuyPrice] = useState<string>('');
-  const [formSellPrice, setFormSellPrice] = useState<string>('');
-  const [formSupplier, setFormSupplier] = useState<string>('');
-  const [formLastPurchaseDate, setFormLastPurchaseDate] = useState<string>(
-    new Date().toISOString().slice(0, 10)
-  );
-  const [formNotes, setFormNotes] = useState<string>('');
-  const [formImageDataUrl, setFormImageDataUrl] = useState<string | undefined>(undefined);
-  const photoInputRef = useRef<HTMLInputElement>(null);
-
-  // Project Material Management State
-  const [showNewProjectPrompt, setShowNewProjectPrompt] = useState(false);
-  const [newProjName, setNewProjName] = useState('');
-  const [linkedSavedProjId, setLinkedSavedProjId] = useState('');
-  const [showAddLineModal, setShowAddLineModal] = useState(false);
-  const [selectedStockItemIdForProject, setSelectedStockItemIdForProject] = useState('');
-  const [projectLineQty, setProjectLineQty] = useState('1');
-
-  // Auto-import confirmation modal
-  const [importSuggestions, setImportSuggestions] = useState<SuggestedImportMaterial[] | null>(null);
-
-  // Distinct filter options derived from saved items
-  const filterOptions = useMemo(() => {
-    const sizes = new Set<string>();
-    const colors = new Set<string>();
-    const brands = new Set<string>();
-    items.forEach((it) => {
-      if (it.sizeOrGauge) sizes.add(it.sizeOrGauge);
-      if (it.color) colors.add(it.color);
-      if (it.brand) brands.add(it.brand);
-    });
-    return {
-      sizes: Array.from(sizes),
-      colors: Array.from(colors),
-      brands: Array.from(brands),
-    };
-  }, [items]);
-
-  const lowStockItems = useMemo(
-    () => items.filter((it) => !it.isTool && it.stockQty <= it.minThreshold),
-    [items]
-  );
-
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return items.filter((it) => {
-      if (filterCategory !== 'all' && it.category !== filterCategory) return false;
-      if (filterSize !== 'all' && it.sizeOrGauge !== filterSize) return false;
-      if (filterColor !== 'all' && it.color !== filterColor) return false;
-      if (filterBrand !== 'all' && it.brand !== filterBrand) return false;
-      if (onlyLowStock && (it.isTool || it.stockQty > it.minThreshold)) return false;
-      if (!q) return true;
-      const blob = `${it.name} ${it.subType || ''} ${it.sizeOrGauge || ''} ${it.color || ''} ${
-        it.brand || ''
-      } ${it.model || ''} ${it.supplier || ''} ${it.notes || ''}`.toLowerCase();
-      return blob.includes(q);
-    });
-  }, [items, filterCategory, filterSize, filterColor, filterBrand, onlyLowStock, searchQuery]);
-
-  const appendLog = (entry: Omit<InventoryLogEntry, 'id' | 'timestamp'>) => {
-    setLogs((prev) => [
-      {
-        ...entry,
-        id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        timestamp: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
-  };
-
-  const handleAdjustStock = (item: InventoryItem, delta: number) => {
-    const nextQty = Math.max(0, Number((item.stockQty + delta).toFixed(2)));
-    const actualDelta = Number((nextQty - item.stockQty).toFixed(2));
-    if (actualDelta === 0) return;
-
-    setItems((prev) =>
-      prev.map((x) =>
-        x.id === item.id
-          ? { ...x, stockQty: nextQty, updatedAt: new Date().toISOString() }
-          : x
-      )
-    );
-    appendLog({
-      itemId: item.id,
-      itemName: item.name,
-      category: item.category,
-      unit: item.unit,
-      type: actualDelta > 0 ? 'in' : 'out',
-      delta: actualDelta,
-      stockAfter: nextQty,
-      note: actualDelta > 0 ? 'إضافة سريعة للمخزن' : 'سحب يدوي من المخزن',
-    });
-  };
-
-  const openQuickAddModal = (presetCategory?: InventoryCategoryId) => {
-    const cat = presetCategory ?? (filterCategory !== 'all' ? filterCategory : 'wires');
-    const cfg = INVENTORY_CATEGORY_MAP[cat];
-    setEditingItemId(null);
-    setFormCategory(cat);
-    setFormName('');
-    setFormSubType(cfg.fields.subType?.options[0] ?? '');
-    setFormSize(cfg.fields.sizeOrGauge?.options[0] ?? '');
-    setFormPolarity(cfg.fields.polarity?.options[0] ?? '');
-    setFormColor(cfg.fields.color?.options[0] ?? '');
-    setFormBrand('');
-    setFormModel('');
-    setFormUnit(cfg.defaultUnit);
-    setFormMetersPerUnit(cat === 'wires' ? '100' : cat === 'pipes' ? '50' : '');
-    setFormStockQty('1');
-    setFormMinThreshold(cat === 'tools' ? '1' : '2');
-    setFormRequiredQty(cat === 'tools' ? '1' : '2');
-    setFormBuyPrice('');
-    setFormSellPrice('');
-    setFormSupplier('');
-    setFormLastPurchaseDate(new Date().toISOString().slice(0, 10));
-    setFormNotes('');
-    setFormImageDataUrl(undefined);
-    setShowItemModal(true);
-  };
-
-  const openEditModal = (it: InventoryItem) => {
-    setEditingItemId(it.id);
-    setFormCategory(it.category);
-    setFormName(it.name);
-    setFormSubType(it.subType ?? '');
-    setFormSize(it.sizeOrGauge ?? '');
-    setFormPolarity(it.polarity ?? '');
-    setFormColor(it.color ?? '');
-    setFormBrand(it.brand ?? '');
-    setFormModel(it.model ?? '');
-    setFormUnit(it.unit);
-    setFormMetersPerUnit(it.metersPerUnit ? String(it.metersPerUnit) : '');
-    setFormStockQty(String(it.stockQty));
-    setFormMinThreshold(String(it.minThreshold));
-    setFormRequiredQty(String(it.requiredQty));
-    setFormBuyPrice(it.buyPrice ? String(it.buyPrice) : '');
-    setFormSellPrice(it.sellPrice ? String(it.sellPrice) : '');
-    setFormSupplier(it.supplier ?? '');
-    setFormLastPurchaseDate(it.lastPurchaseDate ?? new Date().toISOString().slice(0, 10));
-    setFormNotes(it.notes ?? '');
-    setFormImageDataUrl(it.imageDataUrl);
-    setShowItemModal(true);
-  };
-
-  const handleSelectFormCategory = (cat: InventoryCategoryId) => {
-    const cfg = INVENTORY_CATEGORY_MAP[cat];
-    setFormCategory(cat);
-    if (!editingItemId) {
-      setFormUnit(cfg.defaultUnit);
-      setFormSubType(cfg.fields.subType?.options[0] ?? '');
-      setFormSize(cfg.fields.sizeOrGauge?.options[0] ?? '');
-      setFormPolarity(cfg.fields.polarity?.options[0] ?? '');
-      setFormColor(cfg.fields.color?.options[0] ?? '');
-      setFormMetersPerUnit(cat === 'wires' ? '100' : cat === 'pipes' ? '50' : '');
+  // Reload if Recycle Bin restored an inventory item
+  useEffect(() => {
+    if (reloadNonce > 0) {
+      setProjects(loadInventoryProjects());
     }
-  };
+  }, [reloadNonce]);
 
-  const handleSaveItemForm = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cfg = INVENTORY_CATEGORY_MAP[formCategory];
-    const autoNameParts = [
-      formSubType || cfg.labelAr,
-      formSize,
-      formPolarity,
-      formColor,
-      formBrand,
-    ].filter(Boolean);
-    const finalName = formName.trim() || autoNameParts.join(' ');
-    const stockVal = Math.max(0, Number(formStockQty) || 0);
-    const minVal = Math.max(0, Number(formMinThreshold) || 0);
-    const reqVal = Math.max(0, Number(formRequiredQty) || 0);
-    const nowIso = new Date().toISOString();
-
-    const record: InventoryItem = {
-      id: editingItemId ?? `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      name: finalName,
-      category: formCategory,
-      subType: formSubType.trim() || undefined,
-      sizeOrGauge: formSize.trim() || undefined,
-      polarity: formPolarity.trim() || undefined,
-      color: formColor.trim() || undefined,
-      brand: formBrand.trim() || undefined,
-      model: formModel.trim() || undefined,
-      unit: formUnit,
-      metersPerUnit: formMetersPerUnit ? Math.max(1, Number(formMetersPerUnit)) : undefined,
-      stockQty: stockVal,
-      minThreshold: minVal,
-      requiredQty: reqVal,
-      buyPrice: formBuyPrice ? Math.max(0, Number(formBuyPrice)) : undefined,
-      sellPrice: formSellPrice ? Math.max(0, Number(formSellPrice)) : undefined,
-      supplier: formSupplier.trim() || undefined,
-      lastPurchaseDate: formLastPurchaseDate || undefined,
-      notes: formNotes.trim() || undefined,
-      imageDataUrl: formImageDataUrl,
-      isTool: Boolean(cfg.isToolCategory),
-      updatedAt: nowIso,
-    };
-
-    if (editingItemId) {
-      const prevItem = items.find((x) => x.id === editingItemId);
-      setItems((prev) => prev.map((x) => (x.id === editingItemId ? record : x)));
-      if (prevItem && prevItem.stockQty !== stockVal) {
-        appendLog({
-          itemId: record.id,
-          itemName: record.name,
-          category: record.category,
-          unit: record.unit,
-          type: 'adjust',
-          delta: Number((stockVal - prevItem.stockQty).toFixed(2)),
-          stockAfter: stockVal,
-          note: 'تعديل بيانات المادة والكمية',
-        });
-      }
-      showToast('تم تحديث بيانات المادة');
-    } else {
-      setItems((prev) => [record, ...prev]);
-      appendLog({
-        itemId: record.id,
-        itemName: record.name,
-        category: record.category,
-        unit: record.unit,
-        type: 'in',
-        delta: stockVal,
-        stockAfter: stockVal,
-        note: record.isTool ? 'تسجيل عدة / أداة جديدة' : 'إضافة مادة جديدة للمخزن',
-        projectOrSupplier: record.supplier,
-      });
-      showToast('تمت إضافة المادة وحفظها محلياً');
+  useEffect(() => {
+    try {
+      localStorage.setItem(INVENTORY_PROJECTS_KEY, JSON.stringify(projects));
+    } catch {
+      // ignore
     }
-    setShowItemModal(false);
-  };
+  }, [projects]);
 
-  const handleDeleteItem = (it: InventoryItem) => {
-    setItems((prev) => prev.filter((x) => x.id !== it.id));
-    showToast(`تم حذف ${it.name}`);
-  };
+  useEffect(() => {
+    try {
+      localStorage.setItem(INVENTORY_FAV_PROJS_KEY, JSON.stringify(favIds));
+    } catch {
+      // ignore
+    }
+  }, [favIds]);
 
-  // Shopping list: auto-calculated shortage sorted & grouped by supplier
-  interface ShoppingEntry {
-    item: InventoryItem;
-    toBuyQty: number;
-    estimatedCost: number;
-    supplierGroup: string;
-    reasonText: string;
-  }
+  useEffect(() => {
+    try {
+      localStorage.setItem(INVENTORY_CUSTOM_MATS_KEY, JSON.stringify(customMats));
+    } catch {
+      // ignore
+    }
+  }, [customMats]);
 
   const activeProject = useMemo(
-    () => projectLists.find((p) => p.id === selectedProjectListId) ?? projectLists[0],
-    [projectLists, selectedProjectListId]
+    () => projects.find((p) => p.id === activeProjectId) ?? null,
+    [projects, activeProjectId]
   );
 
-  const shoppingListData = useMemo(() => {
-    const entries: ShoppingEntry[] = [];
-    for (const it of items) {
-      if (it.isTool) continue;
-      const warehouseNeed = Math.max(0, it.requiredQty - it.stockQty);
-      const belowMinBuffer =
-        it.stockQty <= it.minThreshold && warehouseNeed === 0
-          ? Math.max(1, it.minThreshold - it.stockQty + 1)
-          : 0;
-      const toBuyQty = warehouseNeed > 0 ? warehouseNeed : belowMinBuffer;
-      if (toBuyQty <= 0) continue;
-
-      entries.push({
-        item: it,
-        toBuyQty,
-        estimatedCost: (it.buyPrice || 0) * toBuyQty,
-        supplierGroup: it.supplier?.trim() || 'مورد عام / غير محدد',
-        reasonText:
-          warehouseNeed > 0
-            ? `المطلوب ${it.requiredQty} - الموجود ${it.stockQty}`
-            : `وصل للحد الأدنى (${it.minThreshold})`,
-      });
+  const savedClientNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of loadClientProfiles()) {
+      if (c.nameAr.trim()) set.add(c.nameAr.trim());
     }
+    for (const p of savedProjects) {
+      if (p.customerName?.trim()) set.add(p.customerName.trim());
+    }
+    for (const ip of projects) {
+      if (ip.customerName?.trim()) set.add(ip.customerName.trim());
+    }
+    return Array.from(set);
+  }, [savedProjects, projects, linkingId, showNewModal]);
 
-    const groups = new Map<string, ShoppingEntry[]>();
-    entries
-      .sort((a, b) => a.supplierGroup.localeCompare(b.supplierGroup, 'ar'))
-      .forEach((entry) => {
-        const list = groups.get(entry.supplierGroup) ?? [];
-        list.push(entry);
-        groups.set(entry.supplierGroup, list);
-      });
+  const allMaterials = useMemo(
+    () => [...customMats, ...ELECTRICIAN_PRESET_MATERIALS],
+    [customMats]
+  );
 
-    const totalCost = entries.reduce((s, e) => s + e.estimatedCost, 0);
-    return {
-      entries,
-      groups: Array.from(groups.entries()),
-      totalCost,
-    };
-  }, [items]);
-
-  const handleMarkPurchased = (entry: ShoppingEntry) => {
-    const today = new Date().toISOString().slice(0, 10);
-    const nextQty = entry.item.stockQty + entry.toBuyQty;
-    setItems((prev) =>
-      prev.map((x) =>
-        x.id === entry.item.id
-          ? {
-              ...x,
-              stockQty: nextQty,
-              lastPurchaseDate: today,
-              updatedAt: new Date().toISOString(),
-            }
-          : x
-      )
-    );
-    appendLog({
-      itemId: entry.item.id,
-      itemName: entry.item.name,
-      category: entry.item.category,
-      unit: entry.item.unit,
-      type: 'purchase',
-      delta: entry.toBuyQty,
-      stockAfter: nextQty,
-      note: 'تم الشراء من السوق وإضافته للمخزن',
-      projectOrSupplier: entry.item.supplier,
+  const drawerMaterials = useMemo(() => {
+    const q = drawerSearch.trim().toLowerCase();
+    return allMaterials.filter((m) => {
+      if (q) {
+        return m.name.toLowerCase().includes(q);
+      }
+      return m.stage === activeStage;
     });
-    showToast(`تمت إضافة ${entry.toBuyQty} ${entry.item.unit} من ${entry.item.name}`);
+  }, [allMaterials, activeStage, drawerSearch]);
+
+  const activeStageLines = useMemo(() => {
+    if (!activeProject) return [];
+    return activeProject.lines.filter(
+      (line) => getStageForCategory(line.category) === activeStage
+    );
+  }, [activeProject, activeStage]);
+
+  const isEditorDirty = useMemo(() => {
+    if (!activeProject || !editorSavedSnapshot) return false;
+    return JSON.stringify(activeProject) !== editorSavedSnapshot;
+  }, [activeProject, editorSavedSnapshot]);
+
+  const filteredProjects = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+    const sorted = [...projects].sort((a, b) => {
+      const af = favIds.includes(a.id) ? 1 : 0;
+      const bf = favIds.includes(b.id) ? 1 : 0;
+      if (af !== bf) return bf - af;
+      return String(b.updatedAt).localeCompare(String(a.updatedAt));
+    });
+    if (!q) return sorted;
+    return sorted.filter(
+      (p) =>
+        p.projectName.toLowerCase().includes(q) ||
+        (p.customerName ?? '').toLowerCase().includes(q)
+    );
+  }, [projects, favIds, listSearch]);
+
+  const ensureClientSaved = (rawName: string) => {
+    const clean = rawName.trim();
+    if (!clean) return;
+    const existing = loadClientProfiles();
+    if (!existing.some((c) => c.nameAr.trim() === clean)) {
+      saveClientProfiles([
+        { id: `cli_${Date.now()}`, nameAr: clean, updatedAt: Date.now() },
+        ...existing,
+      ]);
+    }
   };
 
-  // Shopping List Export Builders
-  const shoppingExportRows: InventoryExportRow[] = useMemo(
-    () =>
-      shoppingListData.entries.map((e) => ({
-        name: e.item.name,
-        categoryLabel: INVENTORY_CATEGORY_MAP[e.item.category].labelAr,
-        spec: buildItemSpecs(e.item),
-        qty: e.toBuyQty,
-        unit: e.item.unit,
-        supplierOrNote: e.supplierGroup,
-        priceText: e.estimatedCost > 0 ? formatMoneyIQD(e.estimatedCost) : '—',
-      })),
-    [shoppingListData]
+  const handleOpenFile = (proj: InventoryProjectList) => {
+    setActiveProjectId(proj.id);
+    setEditorSavedSnapshot(JSON.stringify(proj));
+    setUndoStack([]);
+    setActiveStage('ceiling');
+    setShowDrawer(false);
+    setScreenMode('editor');
+  };
+
+  const handleRequestExitEditor = () => {
+    if (showDrawer) {
+      setShowDrawer(false);
+      return;
+    }
+    if (isEditorDirty) {
+      setShowExitConfirm(true);
+      return;
+    }
+    setScreenMode('list');
+    setActiveProjectId(null);
+  };
+
+  useSubBackHandler(
+    screenMode === 'editor' ||
+      showDrawer ||
+      showNewModal ||
+      showExitConfirm ||
+      Boolean(deleteTarget) ||
+      Boolean(linkingId),
+    () => {
+      if (deleteTarget) {
+        setDeleteTarget(null);
+        return;
+      }
+      if (showExitConfirm) {
+        setShowExitConfirm(false);
+        return;
+      }
+      if (showNewModal) {
+        setShowNewModal(false);
+        setEditingListId(null);
+        return;
+      }
+      if (linkingId) {
+        setLinkingId(null);
+        setNewLinkName('');
+        return;
+      }
+      if (showDrawer) {
+        setShowDrawer(false);
+        return;
+      }
+      handleRequestExitEditor();
+    }
   );
 
-  const shoppingWhatsAppText = useMemo(() => {
-    if (shoppingListData.entries.length === 0) return 'لا توجد نواقص مطلوبة حالياً.';
-    const lines: string[] = ['📋 *قائمة المواد المطلوبة للسوق (ورشة الكهربائي)*', ''];
-    shoppingListData.groups.forEach(([supplier, groupItems]) => {
-      lines.push(`🏪 *المورد: ${supplier}*`);
-      groupItems.forEach((e, idx) => {
-        const specs = [e.item.sizeOrGauge, e.item.color, e.item.brand].filter(Boolean).join(' - ');
-        lines.push(
-          `${idx + 1}. ${e.item.name}${specs ? ` (${specs})` : ''} — *${e.toBuyQty} ${e.item.unit}*`
-        );
-      });
-      lines.push('');
-    });
-    if (shoppingListData.totalCost > 0) {
-      lines.push(`💰 التكلفة التقديرية: ${formatMoneyIQD(shoppingListData.totalCost)}`);
-    }
-    return lines.join('\n');
-  }, [shoppingListData]);
+  const pushUndo = (lines: InventoryProjectLine[]) => {
+    setUndoStack((prev) => [...prev.slice(-19), lines.map((l) => ({ ...l }))]);
+  };
 
-  // Project Material Calculations & Handlers
-  const updateActiveProject = (updater: (proj: InventoryProjectList) => InventoryProjectList) => {
-    if (!activeProject) return;
-    setProjectLists((prev) =>
+  const handleUndo = () => {
+    if (!activeProject || undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setProjects((prev) =>
       prev.map((p) =>
         p.id === activeProject.id
-          ? { ...updater(p), updatedAt: new Date().toISOString() }
+          ? { ...p, lines: previous, updatedAt: new Date().toISOString() }
           : p
       )
     );
   };
 
-  const handleChangeProjectWaste = (nextWaste: number) => {
-    const cleanWaste = Math.max(0, Math.min(50, nextWaste));
-    updateActiveProject((proj) => ({
-      ...proj,
-      wastePercent: cleanWaste,
-      lines: proj.lines.map((line) => {
-        const { finalQty, appliedPercent } = computeWasteApplied(
-          line.category,
-          line.baseQty,
-          cleanWaste
-        );
-        return {
-          ...line,
-          wastePercentApplied: appliedPercent,
-          finalQty,
-        };
-      }),
-    }));
+  const toggleFav = (id: string) => {
+    setFavIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev]
+    );
   };
 
-  const handleCreateProjectList = (e: React.FormEvent) => {
+  const handleSaveNewOrEditFile = (e: React.FormEvent) => {
     e.preventDefault();
-    const linked = savedProjects.find((p) => p.id === linkedSavedProjId);
-    const title = newProjName.trim() || linked?.nameAr || `مشروع جديد ${projectLists.length + 1}`;
+    const cleanName = newName.trim() || newCustomer.trim();
+    if (!cleanName) return;
+    const cleanCustomer = newCustomer.trim() || undefined;
+    if (cleanCustomer) ensureClientSaved(cleanCustomer);
+
+    if (editingListId) {
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === editingListId
+            ? {
+                ...p,
+                projectName: cleanName,
+                customerName: cleanCustomer,
+                updatedAt: new Date().toISOString(),
+              }
+            : p
+        )
+      );
+      showToast('تم تعديل اسم الملف');
+      setShowNewModal(false);
+      setEditingListId(null);
+      setNewName('');
+      setNewCustomer('');
+      return;
+    }
+
     const created: InventoryProjectList = {
-      id: `proj_inv_${Date.now()}`,
-      projectName: title,
-      linkedProjectId: linked?.id,
-      customerName: linked?.customerName,
-      wastePercent: 10,
+      id: `inv_proj_${Date.now()}`,
+      projectName: cleanName,
+      customerName: cleanCustomer,
+      wastePercent: 0,
       lines: [],
       updatedAt: new Date().toISOString(),
     };
-    setProjectLists((prev) => [created, ...prev]);
-    setSelectedProjectListId(created.id);
-    setNewProjName('');
-    setLinkedSavedProjId('');
-    setShowNewProjectPrompt(false);
-    showToast(`تم إنشاء قائمة مواد لمشروع "${title}"`);
+    setProjects((prev) => [created, ...prev]);
+    setShowNewModal(false);
+    setNewName('');
+    setNewCustomer('');
+    setActiveProjectId(created.id);
+    setEditorSavedSnapshot(JSON.stringify(created));
+    setUndoStack([]);
+    setActiveStage('ceiling');
+    setShowDrawer(true);
+    setScreenMode('editor');
   };
 
-  const handleAddStockItemToProject = (e: React.FormEvent) => {
-    e.preventDefault();
-    const stockItem = items.find((x) => x.id === selectedStockItemIdForProject);
-    if (!stockItem || !activeProject) return;
-    const baseQty = Math.max(1, Number(projectLineQty) || 1);
-    const { finalQty, appliedPercent } = computeWasteApplied(
-      stockItem.category,
-      baseQty,
-      activeProject.wastePercent
-    );
-
-    const newLine: InventoryProjectLine = {
-      id: `pline_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      itemId: stockItem.id,
-      name: stockItem.name,
-      category: stockItem.category,
-      unit: stockItem.unit,
-      sizeOrGauge: stockItem.sizeOrGauge,
-      color: stockItem.color,
-      brand: stockItem.brand,
-      supplier: stockItem.supplier,
-      baseQty,
-      wastePercentApplied: appliedPercent,
-      finalQty,
-      disbursedQty: 0,
-      buyPrice: stockItem.buyPrice,
-      sellPrice: stockItem.sellPrice,
-      source: 'manual',
-    };
-
-    updateActiveProject((proj) => ({ ...proj, lines: [newLine, ...proj.lines] }));
-    setShowAddLineModal(false);
-    setProjectLineQty('1');
-    showToast(`تمت إضافة ${stockItem.name} لقائمة المشروع`);
-  };
-
-  const handleDisburseLine = (line: InventoryProjectLine) => {
+  const handleQuickAddMaterial = (mat: StageMaterialPreset) => {
     if (!activeProject) return;
-    const remainingToDisburse = Math.max(0, line.finalQty - line.disbursedQty);
-    if (remainingToDisburse <= 0) {
-      showToast('تم صرف كامل الكمية لهذا البند مسبقاً');
+    pushUndo(activeProject.lines);
+    setProjects((prev) =>
+      prev.map((p) => {
+        if (p.id !== activeProject.id) return p;
+        const existingIdx = p.lines.findIndex(
+          (l) => l.name === mat.name && getStageForCategory(l.category) === mat.stage
+        );
+        let nextLines: InventoryProjectLine[];
+        if (existingIdx >= 0) {
+          nextLines = p.lines.map((l, idx) =>
+            idx === existingIdx
+              ? {
+                  ...l,
+                  baseQty: l.baseQty + 1,
+                  finalQty: l.finalQty + 1,
+                }
+              : l
+          );
+        } else {
+          nextLines = [
+            {
+              id: `line_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              itemId: mat.id,
+              name: mat.name,
+              category: mat.category,
+              unit: mat.unit,
+              baseQty: 1,
+              wastePercentApplied: 0,
+              finalQty: 1,
+              disbursedQty: 0,
+              source: 'manual',
+            },
+            ...p.lines,
+          ];
+        }
+        return { ...p, lines: nextLines, updatedAt: new Date().toISOString() };
+      })
+    );
+    showToast(`+1 ${mat.name}`);
+  };
+
+  const handleAdjustLineQty = (lineId: string, delta: number) => {
+    if (!activeProject) return;
+    pushUndo(activeProject.lines);
+    setProjects((prev) =>
+      prev.map((p) => {
+        if (p.id !== activeProject.id) return p;
+        return {
+          ...p,
+          updatedAt: new Date().toISOString(),
+          lines: p.lines.map((l) => {
+            if (l.id !== lineId) return l;
+            const nextQty = Math.max(1, l.finalQty + delta);
+            return { ...l, baseQty: nextQty, finalQty: nextQty };
+          }),
+        };
+      })
+    );
+  };
+
+  const handleToggleLineDone = (lineId: string) => {
+    if (!activeProject) return;
+    pushUndo(activeProject.lines);
+    setProjects((prev) =>
+      prev.map((p) => {
+        if (p.id !== activeProject.id) return p;
+        return {
+          ...p,
+          updatedAt: new Date().toISOString(),
+          lines: p.lines.map((l) => {
+            if (l.id !== lineId) return l;
+            const isDone = l.disbursedQty >= l.finalQty;
+            return { ...l, disbursedQty: isDone ? 0 : l.finalQty };
+          }),
+        };
+      })
+    );
+  };
+
+  const handleRemoveLine = (lineId: string) => {
+    if (!activeProject) return;
+    pushUndo(activeProject.lines);
+    setProjects((prev) =>
+      prev.map((p) => {
+        if (p.id !== activeProject.id) return p;
+        return {
+          ...p,
+          updatedAt: new Date().toISOString(),
+          lines: p.lines.filter((l) => l.id !== lineId),
+        };
+      })
+    );
+  };
+
+  const handleAddCustomMat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = matName.trim();
+    if (!clean) return;
+    const cat: InventoryCategoryId =
+      matStage === 'ceiling' ? 'pipes' : matStage === 'finishing' ? 'points_switches' : 'wires';
+    const created: StageMaterialPreset = {
+      id: `custom_mat_${Date.now()}`,
+      name: clean,
+      stage: matStage,
+      category: cat,
+      unit: matUnit,
+      isCustom: true,
+    };
+    setCustomMats((prev) => [created, ...prev]);
+    handleQuickAddMaterial(created);
+    setMatName('');
+    setShowAddMatForm(false);
+  };
+
+  const handleSmartImport = () => {
+    if (!activeProject) return;
+    const suggestions = generateImportSuggestionsFromWorkspace([]);
+    if (suggestions.length === 0) {
+      showToast('لا توجد مواد مستوردة من النقاط أو السقف بعد');
       return;
     }
-
-    const stockItem = line.itemId
-      ? items.find((x) => x.id === line.itemId)
-      : items.find((x) => x.name === line.name && x.category === line.category);
-
-    if (!stockItem) {
-      showToast('المادة غير مرتبطة بصنف في المخزن — أضفها للمخزن أولاً');
-      return;
-    }
-
-    const deductQty = Math.min(stockItem.stockQty, remainingToDisburse);
-    if (deductQty <= 0) {
-      showToast(`المخزن فارغ من "${stockItem.name}" — اشتريه من قائمة السوق أولاً`);
-      return;
-    }
-
-    const nextStock = Number((stockItem.stockQty - deductQty).toFixed(2));
-    setItems((prev) =>
-      prev.map((x) =>
-        x.id === stockItem.id
-          ? { ...x, stockQty: nextStock, updatedAt: new Date().toISOString() }
-          : x
+    pushUndo(activeProject.lines);
+    const added: InventoryProjectLine[] = suggestions.map((s) => ({
+      id: `imp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: s.name,
+      category: s.category,
+      unit: s.unit,
+      baseQty: Math.max(1, Math.round(s.qty)),
+      wastePercentApplied: 0,
+      finalQty: Math.max(1, Math.round(s.qty)),
+      disbursedQty: 0,
+      source: s.source,
+    }));
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === activeProject.id
+          ? {
+              ...p,
+              lines: [...added, ...p.lines],
+              updatedAt: new Date().toISOString(),
+            }
+          : p
       )
     );
-    updateActiveProject((proj) => ({
-      ...proj,
-      lines: proj.lines.map((l) =>
-        l.id === line.id ? { ...l, disbursedQty: l.disbursedQty + deductQty } : l
-      ),
-    }));
-    appendLog({
-      itemId: stockItem.id,
-      itemName: stockItem.name,
-      category: stockItem.category,
-      unit: stockItem.unit,
-      type: 'project_disburse',
-      delta: -deductQty,
-      stockAfter: nextStock,
-      note: `صرف لمشروع (${activeProject.projectName})`,
-      projectOrSupplier: activeProject.projectName,
+    showToast(`تم استيراد ${added.length} مادة بنجاح`);
+  };
+
+  const handleLinkCustomer = (projId: string, name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    ensureClientSaved(clean);
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projId
+          ? { ...p, customerName: clean, updatedAt: new Date().toISOString() }
+          : p
+      )
+    );
+    setLinkingId(null);
+    setNewLinkName('');
+    showToast(`تم الربط باسم «${clean}»`);
+  };
+
+  const handleConfirmDeleteProject = () => {
+    if (!deleteTarget) return;
+    stageItemForTrash({
+      originalId: deleteTarget.id,
+      itemName: deleteTarget.projectName,
+      itemType: 'inventory_item',
+      sourceSection: 'inventory',
+      locationLabel: deleteTarget.customerName || 'الجرد',
+      payload: deleteTarget,
     });
-    showToast(`تم صرف ${deductQty} ${line.unit} من المخزن للمشروع`);
+    setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+    setFavIds((prev) => prev.filter((x) => x !== deleteTarget.id));
+    setDeleteTarget(null);
+    showToast('تم حذف الملف');
   };
 
-  const handleOpenImportModal = () => {
-    const suggestions = generateImportSuggestionsFromWorkspace(items);
-    if (suggestions.length === 0) {
-      showToast('لا توجد بنود في حاسبة النقاط أو مخطط السقف حالياً');
-      return;
-    }
-    setImportSuggestions(suggestions);
-  };
-
-  const handleConfirmImportSuggestions = () => {
-    if (!importSuggestions || !activeProject) return;
-    const chosen = importSuggestions.filter((s) => s.selected && s.qty > 0);
-    if (chosen.length === 0) {
-      setImportSuggestions(null);
-      return;
-    }
-
-    const newLines: InventoryProjectLine[] = chosen.map((s) => {
-      const matched = s.matchedItemId ? items.find((it) => it.id === s.matchedItemId) : undefined;
-      const { finalQty, appliedPercent } = computeWasteApplied(
-        s.category,
-        s.qty,
-        activeProject.wastePercent
-      );
-      return {
-        id: `imp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        itemId: matched?.id,
-        name: matched?.name ?? s.name,
-        category: s.category,
-        unit: matched?.unit ?? s.unit,
-        sizeOrGauge: matched?.sizeOrGauge ?? s.sizeOrGauge,
-        color: matched?.color,
-        brand: matched?.brand,
-        supplier: matched?.supplier,
-        baseQty: s.qty,
-        wastePercentApplied: appliedPercent,
-        finalQty,
-        disbursedQty: 0,
-        buyPrice: matched?.buyPrice,
-        sellPrice: matched?.sellPrice,
-        source: s.source,
-      };
-    });
-
-    updateActiveProject((proj) => ({
-      ...proj,
-      lines: [...newLines, ...proj.lines],
+  const buildPdfPayload = () => {
+    if (!activeProject) return null;
+    const rows = activeProject.lines.map((l) => ({
+      label: `${l.name} (${STAGE_META[getStageForCategory(l.category)].shortLabel})`,
+      detail: l.disbursedQty >= l.finalQty ? 'تم التجهيز' : 'مطلوب',
+      value: `${l.finalQty} ${l.unit}`,
     }));
-    setImportSuggestions(null);
-    showToast(`تم استيراد ${newLines.length} بنداً لقائمة مواد المشروع`);
-  };
-
-  const projectSummary = useMemo(() => {
-    if (!activeProject) return { buyTotal: 0, sellTotal: 0, totalItems: 0 };
-    let buyTotal = 0;
-    let sellTotal = 0;
-    for (const line of activeProject.lines) {
-      buyTotal += (line.buyPrice || 0) * line.finalQty;
-      sellTotal += (line.sellPrice || line.buyPrice || 0) * line.finalQty;
-    }
-    return {
-      buyTotal,
-      sellTotal,
-      totalItems: activeProject.lines.length,
-    };
-  }, [activeProject]);
-
-  const projectExportRows: InventoryExportRow[] = useMemo(() => {
-    if (!activeProject) return [];
-    return activeProject.lines.map((line) => ({
-      name: line.name,
-      categoryLabel: INVENTORY_CATEGORY_MAP[line.category].labelAr,
-      spec: [
-        line.sizeOrGauge,
-        line.color,
-        line.wastePercentApplied > 0 ? `+هدر ${line.wastePercentApplied}%` : '',
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      qty: line.finalQty,
-      unit: line.unit,
-      supplierOrNote:
-        line.disbursedQty >= line.finalQty
-          ? 'مصروف بالكامل'
-          : `مصروف ${line.disbursedQty} من ${line.finalQty}`,
-      priceText:
-        line.buyPrice && line.buyPrice > 0
-          ? formatMoneyIQD(line.buyPrice * line.finalQty)
-          : '—',
-    }));
-  }, [activeProject]);
-
-  const projectWhatsAppText = useMemo(() => {
-    if (!activeProject || activeProject.lines.length === 0) {
-      return 'قائمة مواد المشروع فارغة.';
-    }
-    const lines = [
-      `📦 *قائمة مواد مشروع: ${activeProject.projectName}*`,
-      `نسبة الهدر للأسلاك والأنابيب: ${activeProject.wastePercent}%`,
-      '',
+    const countStage = (sid: WorkStageId) =>
+      activeProject.lines.filter((l) => getStageForCategory(l.category) === sid).length;
+    const cards = [
+      { label: 'نشر السقف', value: `${countStage('ceiling')} بند`, tone: 'blue' as const },
+      { label: 'التمديدات', value: `${countStage('wiring')} بند`, tone: 'amber' as const },
+      { label: 'التشطيب', value: `${countStage('finishing')} بند`, tone: 'emerald' as const },
     ];
-    activeProject.lines.forEach((l, i) => {
-      lines.push(
-        `${i + 1}. ${l.name}${l.sizeOrGauge ? ` (${l.sizeOrGauge})` : ''} — *${l.finalQty} ${l.unit}*`
-      );
-    });
-    if (projectSummary.buyTotal > 0) {
-      lines.push('');
-      lines.push(`💰 إجمالي تكلفة المواد: ${formatMoneyIQD(projectSummary.buyTotal)}`);
-    }
-    return lines.join('\n');
-  }, [activeProject, projectSummary.buyTotal]);
+    return {
+      title: `جرد مواد — ${activeProject.projectName}`,
+      subtitle: activeProject.customerName
+        ? `الزبون: ${activeProject.customerName} · إجمالي البنود: ${activeProject.lines.length}`
+        : `إجمالي البنود: ${activeProject.lines.length}`,
+      rows,
+      cards,
+    };
+  };
 
-  const activeCatConfig = INVENTORY_CATEGORY_MAP[formCategory];
+  const handleDownloadPdf = () => {
+    const data = buildPdfPayload();
+    if (!data) return;
+    exportReportRowsToPdf(data.title, data.subtitle, data.rows, data.cards);
+    showToast('تم تنزيل ملف PDF بنجاح');
+  };
 
-  return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
-      {/* Top Action & Navigation Bar */}
-      <div className="bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] px-3 sm:px-5 py-2.5 shrink-0">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          {/* 4 Simple Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {(
-              [
-                {
-                  id: 'stock' as InventoryTab,
-                  label: 'المخزن',
-                  icon: <Package className="w-4 h-4" />,
-                  count: items.length,
-                },
-                {
-                  id: 'shopping' as InventoryTab,
-                  label: 'المطلوب للسوق',
-                  icon: <ShoppingCart className="w-4 h-4" />,
-                  count: shoppingListData.entries.length,
-                },
-                {
-                  id: 'projects' as InventoryTab,
-                  label: 'مواد المشاريع',
-                  icon: <FolderKanban className="w-4 h-4" />,
-                  count: activeProject?.lines.length ?? 0,
-                },
-                {
-                  id: 'logs' as InventoryTab,
-                  label: 'سجل الحركة',
-                  icon: <History className="w-4 h-4" />,
-                  count: logs.length,
-                },
-              ]
-            ).map((t) => {
-              const active = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setActiveTab(t.id)}
-                  className={`min-h-[42px] px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-blue-600 border-blue-500 text-white shadow-xs'
-                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-400'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                  <span
-                    className={`font-mono-tech text-[11px] font-extrabold ${
-                      active ? 'text-blue-100' : 'text-blue-600 dark:text-blue-400'
-                    }`}
-                  >
-                    ({t.count})
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+  const handleSharePdf = async () => {
+    const data = buildPdfPayload();
+    if (!data) return;
+    const res = await shareReportRowsPdf(data.title, data.subtitle, data.rows, data.cards);
+    showToast(res === 'shared' ? 'تم فتح المشاركة بنجاح' : 'تم تنزيل ملف PDF بنجاح');
+  };
 
-          {/* Quick Add Button */}
-          <button
-            type="button"
-            onClick={() => openQuickAddModal()}
-            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-          >
-            <Plus className="w-4 h-4" />
-            <span>إضافة مادة سريعة</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Main Scrollable Content */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-4">
-        <div className="max-w-6xl mx-auto space-y-4">
-          {toastMsg && (
-            <div className="p-3 rounded-2xl bg-emerald-600 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-md">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{toastMsg}</span>
-            </div>
-          )}
-
-          {/* ================= TAB 1: WAREHOUSE STOCK ================= */}
-          {activeTab === 'stock' && (
-            <>
-              {/* Low Stock Warning Strip */}
-              {lowStockItems.length > 0 && (
-                <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/70 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-200">
-                    <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
-                    <span>
-                      يوجد <strong className="font-mono-tech">{lowStockItems.length}</strong>{' '}
-                      {lowStockItems.length === 1 ? 'مادة وصلت' : 'مواد وصلت'} للحد الأدنى للتنبيه
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setOnlyLowStock((s) => !s)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer border ${
-                        onlyLowStock
-                          ? 'bg-amber-600 border-amber-500 text-white'
-                          : 'bg-white dark:bg-[#222831] border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
-                      }`}
-                    >
-                      {onlyLowStock ? 'إظهار الكل' : 'عرض النواقص فقط'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('shopping')}
-                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
-                    >
-                      قائمة السوق
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Search + Multi-Filter Card */}
-              <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-3.5 space-y-3 shadow-xs">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="ابحث بالاسم، المقطع، الشركة، المورد أو الموديل..."
-                    className="w-full pr-9 pl-3 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                {/* Category Filter Strip */}
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setFilterCategory('all')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer border ${
-                      filterCategory === 'all'
-                        ? 'bg-blue-600 border-blue-500 text-white'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    كل الأصناف ({items.length})
-                  </button>
-                  {INVENTORY_CATEGORIES.map((cat) => {
-                    const count = items.filter((it) => it.category === cat.id).length;
-                    const active = filterCategory === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setFilterCategory(cat.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer border ${
-                          active
-                            ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {cat.labelAr} ({count})
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Size, Color, Brand Filters */}
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    value={filterSize}
-                    onChange={(e) => setFilterSize(e.target.value)}
-                    className="px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-800 dark:text-slate-200"
-                  >
-                    <option value="all">كل المقاسات / المقاطع</option>
-                    {filterOptions.sizes.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={filterColor}
-                    onChange={(e) => setFilterColor(e.target.value)}
-                    className="px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-800 dark:text-slate-200"
-                  >
-                    <option value="all">كل الألوان</option>
-                    {filterOptions.colors.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={filterBrand}
-                    onChange={(e) => setFilterBrand(e.target.value)}
-                    className="px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-800 dark:text-slate-200"
-                  >
-                    <option value="all">كل الشركات</option>
-                    {filterOptions.brands.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Warehouse Items List */}
-              {filteredItems.length === 0 ? (
-                <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3">
-                  <Package className="w-10 h-10 text-blue-500 mx-auto opacity-80" />
-                  <div className="text-sm font-extrabold text-slate-800 dark:text-slate-200">
-                    لا توجد مواد مطابقة للبحث
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => openQuickAddModal()}
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
-                  >
-                    + أضف مادة جديدة الآن
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {filteredItems.map((item) => {
-                    const catCfg = INVENTORY_CATEGORY_MAP[item.category];
-                    const isLow = !item.isTool && item.stockQty <= item.minThreshold;
-                    const deficit = item.isTool ? 0 : Math.max(0, item.requiredQty - item.stockQty);
-                    const specs = buildItemSpecs(item);
-
-                    return (
-                      <div
-                        key={item.id}
-                        className={`rounded-2xl border p-3.5 shadow-xs flex flex-col justify-between gap-3 transition-colors ${
-                          isLow
-                            ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-300 dark:border-rose-700/70'
-                            : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947]'
-                        }`}
-                      >
-                        <div className="flex items-start gap-3">
-                          {item.imageDataUrl ? (
-                            <img
-                              src={item.imageDataUrl}
-                              alt={item.name}
-                              className="w-14 h-14 rounded-xl object-cover border border-blue-200 dark:border-[#303947] shrink-0"
-                            />
-                          ) : (
-                            <div className="w-12 h-12 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex items-center justify-center shrink-0 text-blue-600 dark:text-blue-400">
-                              {item.isTool ? (
-                                <Wrench className="w-5 h-5" />
-                              ) : (
-                                <Package className="w-5 h-5" />
-                              )}
-                            </div>
-                          )}
-
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white leading-snug">
-                                {item.name}
-                              </h3>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditModal(item)}
-                                  title="تعديل"
-                                  className="p-2 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-[#2a3340] cursor-pointer"
-                                >
-                                  <Edit3 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteItem(item)}
-                                  title="حذف"
-                                  className="p-2 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                              {catCfg.labelAr}
-                              {specs ? ` · ${specs}` : ''}
-                              {item.metersPerUnit ? ` · ${item.metersPerUnit}م/${item.unit}` : ''}
-                            </div>
-
-                            {item.isTool ? (
-                              <div className="text-xs font-bold text-indigo-700 dark:text-indigo-300 mt-1">
-                                أداة / عدة ورشة غير مستهلكة
-                              </div>
-                            ) : (
-                              <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                                {isLow ? (
-                                  <span className="font-extrabold text-rose-700 dark:text-rose-300">
-                                    ناقص عن الحد الأدنى ({item.minThreshold})
-                                  </span>
-                                ) : (
-                                  <span>الحد الأدنى: {item.minThreshold}</span>
-                                )}
-                                {' · '}
-                                <span>المطلوب: {item.requiredQty}</span>
-                                {deficit > 0 && (
-                                  <>
-                                    {' · '}
-                                    <span className="font-extrabold text-amber-700 dark:text-amber-300">
-                                      ينقصك {deficit} {item.unit}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                            )}
-
-                            {(item.supplier || item.buyPrice) && (
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                                {item.supplier ? `المورد: ${item.supplier}` : ''}
-                                {item.supplier && item.buyPrice ? ' · ' : ''}
-                                {item.buyPrice ? `سعر الشراء: ${formatMoneyIQD(item.buyPrice)}` : ''}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Large Accessible + / - Quantity Bar */}
-                        <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-blue-100 dark:border-[#303947]">
-                          <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                            الموجود في المخزن:
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleAdjustStock(item, -1)}
-                              aria-label="إنقاص الكمية"
-                              className="w-11 h-11 rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-95 text-white flex items-center justify-center cursor-pointer shadow-xs"
-                            >
-                              <Minus className="w-5 h-5" />
-                            </button>
-                            <div className="min-w-[82px] text-center px-2">
-                              <div className="font-mono-tech text-lg font-extrabold text-slate-900 dark:text-white leading-none">
-                                {item.stockQty}
-                              </div>
-                              <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">
-                                {item.unit}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleAdjustStock(item, 1)}
-                              aria-label="زيادة الكمية"
-                              className="w-11 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white flex items-center justify-center cursor-pointer shadow-xs"
-                            >
-                              <Plus className="w-5 h-5" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-
-          {/* ================= TAB 2: AUTO SHOPPING LIST BY SUPPLIER ================= */}
-          {activeTab === 'shopping' && (
-            <>
-              <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-                <div>
-                  <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                    <ShoppingCart className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                    <span>قائمة المطلوب شراؤه قبل الذهاب للسوق</span>
-                  </h2>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                    تُحسب تلقائياً من الفرق (المطلوب - الموجود) + المواد تحت الحد الأدنى، ومرتبة حسب المورد
-                    {shoppingListData.totalCost > 0
-                      ? ` · التكلفة التقديرية: ${formatMoneyIQD(shoppingListData.totalCost)}`
-                      : ''}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={shoppingExportRows.length === 0}
-                    onClick={() =>
-                      exportInventoryListToPdf(
-                        'قائمة المطلوب شراؤه للسوق',
-                        'مرتبة حسب المورد — ورشة الكهربائي',
-                        shoppingExportRows,
-                        shoppingListData.totalCost > 0
-                          ? `التكلفة التقديرية للشراء: ${formatMoneyIQD(shoppingListData.totalCost)}`
-                          : undefined
-                      )
-                    }
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4" />
-                    <span>PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={shoppingExportRows.length === 0}
-                    onClick={() => exportInventoryListToCsv('shopping_list', shoppingExportRows)}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-4 h-4" />
-                    <span>CSV</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={shoppingExportRows.length === 0}
-                    onClick={() => {
-                      navigator.clipboard?.writeText(shoppingWhatsAppText);
-                      showToast('تم نسخ قائمة السوق جاهزة للواتساب');
-                    }}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                  >
-                    <ClipboardCopy className="w-4 h-4" />
-                    <span>نسخ</span>
-                  </button>
-                  <a
-                    href={`https://wa.me/?text=${encodeURIComponent(shoppingWhatsAppText)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-500 text-white text-xs font-extrabold flex items-center gap-1.5"
-                  >
-                    <span>واتساب</span>
-                  </a>
-                </div>
-              </div>
-
-              {shoppingListData.groups.length === 0 ? (
-                <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-8 text-center space-y-2">
-                  <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
-                  <div className="text-sm font-extrabold text-slate-800 dark:text-white">
-                    ممتاز! المخزن مكتمل ولا توجد نواقص للشراء حالياً
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    عندما تزيد الكمية المطلوبة لأي مادة أو تنخفض الكمية الموجودة عن الحد الأدنى ستظهر هنا تلقائياً.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {shoppingListData.groups.map(([supplier, groupItems]) => {
-                    const groupCost = groupItems.reduce((s, e) => s + e.estimatedCost, 0);
-                    return (
-                      <section
-                        key={supplier}
-                        className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-xs"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-blue-100 dark:border-[#303947]">
-                          <div className="text-sm font-extrabold text-blue-700 dark:text-blue-300">
-                            المورد: {supplier}
-                          </div>
-                          <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                            {groupItems.length} مادة
-                            {groupCost > 0 ? ` · ${formatMoneyIQD(groupCost)}` : ''}
-                          </div>
-                        </div>
-
-                        <div className="space-y-2">
-                          {groupItems.map((entry) => {
-                            const specs = buildItemSpecs(entry.item);
-                            return (
-                              <div
-                                key={entry.item.id}
-                                className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947]"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                                    {entry.item.name}
-                                  </div>
-                                  <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                                    {specs ? `${specs} · ` : ''}
-                                    {entry.reasonText}
-                                    {entry.estimatedCost > 0
-                                      ? ` · ${formatMoneyIQD(entry.estimatedCost)}`
-                                      : ''}
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <div className="text-left px-2">
-                                    <span className="font-mono-tech text-base font-extrabold text-blue-700 dark:text-blue-300">
-                                      {entry.toBuyQty}
-                                    </span>{' '}
-                                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                                      {entry.item.unit}
-                                    </span>
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMarkPurchased(entry)}
-                                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Check className="w-4 h-4" />
-                                    <span>تم الشراء</span>
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </section>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-
-          {/* ================= TAB 3: PROJECT MATERIALS + WASTE + AUTO IMPORT ================= */}
-          {activeTab === 'projects' && activeProject && (
-            <>
-              {/* Project Selector + Waste % + Auto-Import Toolbar */}
-              <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
-                    <select
-                      value={activeProject.id}
-                      onChange={(e) => setSelectedProjectListId(e.target.value)}
-                      className="flex-1 min-w-[180px] px-3 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white"
-                    >
-                      {projectLists.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.projectName}
-                          {p.customerName ? ` (${p.customerName})` : ''}
-                        </option>
-                      ))}
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowNewProjectPrompt(true)}
-                      className="min-h-[42px] px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-extrabold text-blue-700 dark:text-blue-300 cursor-pointer whitespace-nowrap"
-                    >
-                      + مشروع جديد
-                    </button>
-                  </div>
-
-                  {/* Adjustable Waste Percentage for Wires & Pipes */}
-                  <div className="flex items-center gap-2 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] px-3 py-2 rounded-xl">
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                      نسبة الهدر (للأسلاك والبوري):
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={50}
-                      value={activeProject.wastePercent}
-                      onChange={(e) => handleChangeProjectWaste(Number(e.target.value) || 0)}
-                      className="w-16 px-2 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-center font-mono-tech text-sm font-extrabold text-blue-700 dark:text-blue-300"
-                    />
-                    <span className="font-mono-tech text-xs font-extrabold">%</span>
-                  </div>
-                </div>
-
-                {/* Action Buttons: Auto-Import from Points/Ceiling, Add from Stock, Export */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-100 dark:border-[#303947]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleOpenImportModal}
-                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      <span>استيراد من النقاط ومخطط السقف</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedStockItemIdForProject(items[0]?.id ?? '');
-                        setProjectLineQty('1');
-                        setShowAddLineModal(true);
-                      }}
-                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>إضافة مادة للمشروع</span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={projectExportRows.length === 0}
-                      onClick={() =>
-                        exportInventoryListToPdf(
-                          `مواد مشروع: ${activeProject.projectName}`,
-                          `نسبة الهدر: ${activeProject.wastePercent}%`,
-                          projectExportRows,
-                          projectSummary.buyTotal > 0
-                            ? `إجمالي تكلفة الشراء: ${formatMoneyIQD(projectSummary.buyTotal)} | البيع: ${formatMoneyIQD(projectSummary.sellTotal)}`
-                            : undefined
-                        )
-                      }
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
-                    >
-                      <FileText className="w-4 h-4" />
-                      <span>PDF</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={projectExportRows.length === 0}
-                      onClick={() =>
-                        exportInventoryListToCsv(
-                          `project_${activeProject.projectName}`,
-                          projectExportRows
-                        )
-                      }
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>CSV</span>
-                    </button>
-                    <a
-                      href={`https://wa.me/?text=${encodeURIComponent(projectWhatsAppText)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-500 text-white text-xs font-extrabold flex items-center gap-1"
-                    >
-                      <span>واتساب</span>
-                    </a>
-                  </div>
-                </div>
-
-                {/* Project Cost Summary */}
-                <div className="grid grid-cols-3 gap-2 pt-1 text-center">
-                  <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947]">
-                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                      عدد المواد
-                    </div>
-                    <div className="font-mono-tech text-sm sm:text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
-                      {projectSummary.totalItems}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947]">
-                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                      تكلفة الشراء
-                    </div>
-                    <div className="font-mono-tech text-sm sm:text-base font-extrabold text-blue-700 dark:text-blue-300 mt-0.5">
-                      {formatMoneyIQD(projectSummary.buyTotal)}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947]">
-                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                      سعر البيع
-                    </div>
-                    <div className="font-mono-tech text-sm sm:text-base font-extrabold text-emerald-700 dark:text-emerald-300 mt-0.5">
-                      {formatMoneyIQD(projectSummary.sellTotal)}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Project Lines List */}
-              {activeProject.lines.length === 0 ? (
-                <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3">
-                  <FolderKanban className="w-10 h-10 text-blue-500 mx-auto opacity-80" />
-                  <div className="text-sm font-extrabold text-slate-800 dark:text-white">
-                    لا توجد مواد مسجلة لهذا المشروع بعد
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    اضغط على «استيراد من النقاط ومخطط السقف» لحساب المواد تلقائياً أو أضف من المخزن يدوياً.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {activeProject.lines.map((line) => {
-                    const matchedStock = line.itemId
-                      ? items.find((x) => x.id === line.itemId)
-                      : items.find((x) => x.name === line.name && x.category === line.category);
-                    const remainingToDisburse = Math.max(0, line.finalQty - line.disbursedQty);
-                    const isDone = remainingToDisburse === 0;
-
-                    return (
-                      <div
-                        key={line.id}
-                        className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                              {line.name}
-                            </h4>
-                          </div>
-                          <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                            {INVENTORY_CATEGORY_MAP[line.category].labelAr}
-                            {line.sizeOrGauge ? ` · ${line.sizeOrGauge}` : ''}
-                            {line.wastePercentApplied > 0
-                              ? ` · أساسي ${line.baseQty} + هدر ${line.wastePercentApplied}%`
-                              : ''}
-                            {matchedStock
-                              ? ` · المتوفر بالمخزن: ${matchedStock.stockQty} ${matchedStock.unit}`
-                              : ' · غير موجود بالمخزن'}
-                          </div>
-                          <div className="text-xs font-bold mt-1 text-slate-700 dark:text-slate-300">
-                            المصروف للمشروع:{' '}
-                            <span className="font-mono-tech text-blue-700 dark:text-blue-300">
-                              {line.disbursedQty} / {line.finalQty} {line.unit}
-                            </span>
-                            {line.buyPrice
-                              ? ` · ${formatMoneyIQD(line.buyPrice * line.finalQty)}`
-                              : ''}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={isDone}
-                            onClick={() => handleDisburseLine(line)}
-                            className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
-                              isDone
-                                ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 cursor-default'
-                                : 'bg-blue-600 hover:bg-blue-500 text-white'
-                            }`}
-                          >
-                            <ArrowUpFromLine className="w-4 h-4" />
-                            <span>{isDone ? 'تم الصرف' : 'صرف للمشروع'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateActiveProject((proj) => ({
-                                ...proj,
-                                lines: proj.lines.filter((l) => l.id !== line.id),
-                              }))
-                            }
-                            className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] text-red-600 dark:text-red-400 cursor-pointer"
-                            title="حذف من المشروع"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-
-          {/* ================= TAB 4: MOVEMENT AUDIT LOG ================= */}
-          {activeTab === 'logs' && (
-            <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  <History className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                  <span>سجل حركة المخزن (الدخول والخروج)</span>
-                </h2>
-                {logs.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLogs([]);
-                      showToast('تم مسح سجل الحركة');
-                    }}
-                    className="text-xs font-bold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
-                  >
-                    مسح السجل
-                  </button>
-                )}
-              </div>
-
-              {logs.length === 0 ? (
-                <div className="py-8 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  لا توجد حركات مسجلة بعد — أي زيادة أو نقصان أو شراء أو صرف لمشروع سيسجل هنا تلقائياً.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {logs.map((log) => {
-                    const isIn = log.delta >= 0;
-                    const dt = new Date(log.timestamp);
-                    const timeStr = Number.isNaN(dt.getTime())
-                      ? ''
-                      : `${dt.toLocaleDateString('ar-IQ')} · ${dt.toLocaleTimeString('ar-IQ', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}`;
-                    return (
-                      <div
-                        key={log.id}
-                        className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947]"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                              isIn
-                                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                            }`}
-                          >
-                            {isIn ? (
-                              <ArrowDownToLine className="w-4 h-4" />
-                            ) : (
-                              <ArrowUpFromLine className="w-4 h-4" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                              {log.itemName}
-                            </div>
-                            <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                              {log.note}
-                              {log.projectOrSupplier ? ` · ${log.projectOrSupplier}` : ''}
-                              {timeStr ? ` · ${timeStr}` : ''}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="text-left shrink-0">
-                          <div
-                            className={`font-mono-tech text-sm font-extrabold ${
-                              isIn
-                                ? 'text-emerald-700 dark:text-emerald-300'
-                                : 'text-rose-700 dark:text-rose-300'
-                            }`}
-                          >
-                            {isIn ? `+${log.delta}` : log.delta} {log.unit}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tech">
-                            المتبقي: {log.stockAfter}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ================= MODAL 1: SMART QUICK ADD / EDIT ITEM ================= */}
-      {showItemModal && (
-        <div
-          onClick={() => setShowItemModal(false)}
-          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveItemForm}
-            className="w-full max-w-xl max-h-[90dvh] flex flex-col bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl shadow-2xl overflow-hidden"
-          >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-100 dark:border-[#303947] shrink-0">
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                {editingItemId ? 'تعديل المادة' : 'إضافة سريعة للمخزن'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowItemModal(false)}
-                className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs">
-              {/* 1. Category Selector */}
-              <div>
-                <div className="font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
-                  1. اختر الصنف (تظهر الحقول المناسبة تلقائياً)
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  {INVENTORY_CATEGORIES.map((cat) => {
-                    const active = formCategory === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => handleSelectFormCategory(cat.id)}
-                        className={`p-2 rounded-xl border text-right cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-blue-600 border-blue-500 text-white shadow-xs'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-200 hover:border-blue-400'
-                        }`}
-                      >
-                        <div className="font-extrabold text-xs leading-tight">{cat.labelAr}</div>
-                        <div
-                          className={`text-[10px] mt-0.5 truncate ${
-                            active ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {cat.shortHintAr}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {activeCatConfig.isToolCategory && (
-                <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-700/70 text-indigo-900 dark:text-indigo-200 font-bold flex items-center gap-2">
-                  <Wrench className="w-4 h-4 shrink-0" />
-                  <span>يُسجل هذا البند كـ «عدة / أداة ورشة» وليس كمادة مستهلكة.</span>
-                </div>
-              )}
-
-              {/* 2. Category-Specific Smart Fields */}
-              {activeCatConfig.fields.subType && (
-                <div>
-                  <label className="block font-extrabold text-slate-700 dark:text-slate-300 mb-1">
-                    {activeCatConfig.fields.subType.label}
-                  </label>
-                  <div className="flex flex-wrap gap-1.5 mb-1.5">
-                    {activeCatConfig.fields.subType.options.map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setFormSubType(opt)}
-                        className={`px-2.5 py-1.5 rounded-lg border font-bold cursor-pointer ${
-                          formSubType === opt
-                            ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="text"
-                    value={formSubType}
-                    onChange={(e) => setFormSubType(e.target.value)}
-                    placeholder="أو اكتب النوع..."
-                    className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-                  />
-                </div>
-              )}
-
-              {activeCatConfig.fields.sizeOrGauge && (
-                <div>
-                  <label className="block font-extrabold text-slate-700 dark:text-slate-300 mb-1">
-                    {activeCatConfig.fields.sizeOrGauge.label}
-                  </label>
-                  <div className="flex flex-wrap gap-1.5 mb-1.5">
-                    {activeCatConfig.fields.sizeOrGauge.options.map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setFormSize(opt)}
-                        className={`px-2.5 py-1.5 rounded-lg border font-bold cursor-pointer ${
-                          formSize === opt
-                            ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="text"
-                    value={formSize}
-                    onChange={(e) => setFormSize(e.target.value)}
-                    placeholder="أو اكتب المقاس / المقطع / الأمبير..."
-                    className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-                  />
-                </div>
-              )}
-
-              {activeCatConfig.fields.polarity && (
-                <div>
-                  <label className="block font-extrabold text-slate-700 dark:text-slate-300 mb-1">
-                    {activeCatConfig.fields.polarity.label}
-                  </label>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {activeCatConfig.fields.polarity.options.map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setFormPolarity(opt)}
-                        className={`py-2 rounded-xl border font-mono-tech font-extrabold cursor-pointer ${
-                          formPolarity === opt
-                            ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-200'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {activeCatConfig.fields.color && (
-                <div>
-                  <label className="block font-extrabold text-slate-700 dark:text-slate-300 mb-1">
-                    {activeCatConfig.fields.color.label}
-                  </label>
-                  <div className="flex flex-wrap gap-1.5 mb-1.5">
-                    {activeCatConfig.fields.color.options.map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setFormColor(opt)}
-                        className={`px-2.5 py-1.5 rounded-lg border font-bold cursor-pointer ${
-                          formColor === opt
-                            ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  اسم المادة (يُكوّن تلقائياً إذا تركته فارغاً)
-                  <input
-                    type="text"
-                    value={formName}
-                    onChange={(e) => setFormName(e.target.value)}
-                    placeholder={`${formSubType || activeCatConfig.labelAr} ${formSize} ${formColor}`.trim()}
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-                  />
-                </label>
-
-                {activeCatConfig.fields.brand && (
-                  <label className="block font-bold text-slate-700 dark:text-slate-300">
-                    الشركة
-                    <input
-                      type="text"
-                      value={formBrand}
-                      onChange={(e) => setFormBrand(e.target.value)}
-                      placeholder="مثال: الفنار، شنايدر، LG..."
-                      className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-                    />
-                  </label>
-                )}
-
-                {activeCatConfig.fields.model && (
-                  <label className="block font-bold text-slate-700 dark:text-slate-300">
-                    الموديل
-                    <input
-                      type="text"
-                      value={formModel}
-                      onChange={(e) => setFormModel(e.target.value)}
-                      placeholder="مثال: Acti9 / كلاسيك..."
-                      className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-                    />
-                  </label>
-                )}
-              </div>
-
-              {/* Unit & Quantities */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  الوحدة
-                  <select
-                    value={formUnit}
-                    onChange={(e) => setFormUnit(e.target.value as InventoryUnit)}
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-                  >
-                    {ALL_UNITS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  الكمية الموجودة
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.5"
-                    value={formStockQty}
-                    onChange={(e) => setFormStockQty(e.target.value)}
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-extrabold"
-                  />
-                </label>
-
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  الحد الأدنى للتنبيه
-                  <input
-                    type="number"
-                    min={0}
-                    value={formMinThreshold}
-                    onChange={(e) => setFormMinThreshold(e.target.value)}
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-extrabold"
-                  />
-                </label>
-
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  الكمية المطلوبة
-                  <input
-                    type="number"
-                    min={0}
-                    value={formRequiredQty}
-                    onChange={(e) => setFormRequiredQty(e.target.value)}
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-extrabold"
-                  />
-                </label>
-              </div>
-
-              {activeCatConfig.fields.metersPerUnit && (
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  عدد الأمتار في الوحدة الواحدة (مثال: الرول 100م أو اللفة 50م)
-                  <input
-                    type="number"
-                    min={1}
-                    value={formMetersPerUnit}
-                    onChange={(e) => setFormMetersPerUnit(e.target.value)}
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
-                  />
-                </label>
-              )}
-
-              {/* Optional Prices, Supplier, Purchase Date & Photo */}
-              <div className="pt-2 border-t border-blue-100 dark:border-[#303947] grid grid-cols-2 gap-2.5">
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  سعر الشراء (اختياري)
-                  <input
-                    type="number"
-                    min={0}
-                    value={formBuyPrice}
-                    onChange={(e) => setFormBuyPrice(e.target.value)}
-                    placeholder="د.ع"
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
-                  />
-                </label>
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  سعر البيع (اختياري)
-                  <input
-                    type="number"
-                    min={0}
-                    value={formSellPrice}
-                    onChange={(e) => setFormSellPrice(e.target.value)}
-                    placeholder="د.ع"
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
-                  />
-                </label>
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  اسم المورد
-                  <input
-                    type="text"
-                    value={formSupplier}
-                    onChange={(e) => setFormSupplier(e.target.value)}
-                    placeholder="اسم المحل أو الوكيل"
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-                  />
-                </label>
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  تاريخ آخر شراء
-                  <input
-                    type="date"
-                    value={formLastPurchaseDate}
-                    onChange={(e) => setFormLastPurchaseDate(e.target.value)}
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
-                  />
-                </label>
-              </div>
-
-              <label className="block font-bold text-slate-700 dark:text-slate-300">
-                ملاحظات
-                <input
-                  type="text"
-                  value={formNotes}
-                  onChange={(e) => setFormNotes(e.target.value)}
-                  placeholder="أي تفاصيل أو مكان التخزين..."
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-                />
-              </label>
-
-              {/* Material Photo */}
-              <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    try {
-                      const compressed = await compressImageFile(f);
-                      setFormImageDataUrl(compressed);
-                    } catch {
-                      showToast('تعذر قراءة الصورة');
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => photoInputRef.current?.click()}
-                  className="px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Camera className="w-4 h-4 text-blue-600" />
-                  <span>{formImageDataUrl ? 'تغيير صورة المادة' : 'إرفاق صورة المادة'}</span>
-                </button>
-                {formImageDataUrl && (
-                  <div className="flex items-center gap-2">
-                    <img
-                      src={formImageDataUrl}
-                      alt="معاينة"
-                      className="w-10 h-10 rounded-lg object-cover border border-blue-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setFormImageDataUrl(undefined)}
-                      className="text-red-600 font-bold cursor-pointer"
-                    >
-                      إزالة
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="p-3 border-t border-blue-100 dark:border-[#303947] flex gap-2 shrink-0">
-              <button
-                type="submit"
-                className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
-              >
-                {editingItemId ? 'حفظ التعديلات' : 'حفظ المادة في المخزن'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowItemModal(false)}
-                className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
-              >
-                إلغاء
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* ================= MODAL 2: NEW PROJECT MATERIALS LIST ================= */}
-      {showNewProjectPrompt && (
-        <div
-          onClick={() => setShowNewProjectPrompt(false)}
-          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreateProjectList}
-            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl text-xs"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                إنشاء قائمة مواد لمشروع
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowNewProjectPrompt(false)}
-                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {savedProjects.length > 0 && (
-              <label className="block font-bold text-slate-700 dark:text-slate-300">
-                الربط بمشروع محفوظ (اختياري)
-                <select
-                  value={linkedSavedProjId}
-                  onChange={(e) => {
-                    setLinkedSavedProjId(e.target.value);
-                    const found = savedProjects.find((p) => p.id === e.target.value);
-                    if (found && !newProjName.trim()) {
-                      setNewProjName(found.nameAr);
-                    }
-                  }}
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold"
-                >
-                  <option value="">-- بدون ربط / اسم مخصص --</option>
-                  {savedProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.nameAr} {p.customerName ? `(${p.customerName})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <label className="block font-bold text-slate-700 dark:text-slate-300">
-              اسم المشروع
+  // ================= VIEW 1: SAVED CUSTOMER FILES LIST =================
+  if (screenMode === 'list') {
+    return (
+      <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 overflow-y-auto">
+        <div className="max-w-2xl w-full mx-auto px-3 sm:px-5 py-4 pb-20 space-y-3">
+          {/* Compact Single Row Search + (+) Add Customer */}
+          <div className="flex items-center gap-2">
+            <div className="flex-1 flex items-center gap-2 px-3 h-10 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-xs">
+              <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
               <input
                 type="text"
-                autoFocus
-                required
-                value={newProjName}
-                onChange={(e) => setNewProjName(e.target.value)}
-                placeholder="مثال: بيت أبو علي - الطابق الأول"
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold"
+                value={listSearch}
+                onChange={(e) => setListSearch(e.target.value)}
+                placeholder="ابحث باسم الزبون أو الموقع..."
+                className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
               />
-            </label>
-
-            <button
-              type="submit"
-              className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold cursor-pointer"
-            >
-              إنشاء القائمة
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* ================= MODAL 3: ADD STOCK ITEM TO PROJECT ================= */}
-      {showAddLineModal && (
-        <div
-          onClick={() => setShowAddLineModal(false)}
-          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleAddStockItemToProject}
-            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl text-xs"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                إضافة مادة من المخزن للمشروع
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAddLineModal(false)}
-                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              {listSearch && (
+                <button
+                  type="button"
+                  onClick={() => setListSearch('')}
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
-
-            <label className="block font-bold text-slate-700 dark:text-slate-300">
-              اختر المادة
-              <select
-                value={selectedStockItemIdForProject}
-                onChange={(e) => setSelectedStockItemIdForProject(e.target.value)}
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold"
-              >
-                {items
-                  .filter((it) => !it.isTool)
-                  .map((it) => (
-                    <option key={it.id} value={it.id}>
-                      {it.name} (متوفر: {it.stockQty} {it.unit})
-                    </option>
-                  ))}
-              </select>
-            </label>
-
-            <label className="block font-bold text-slate-700 dark:text-slate-300">
-              الكمية الأساسية (يُضاف لها الهدر للأسلاك والأنابيب تلقائياً)
-              <input
-                type="number"
-                min={1}
-                value={projectLineQty}
-                onChange={(e) => setProjectLineQty(e.target.value)}
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-mono-tech font-extrabold"
-              />
-            </label>
-
             <button
-              type="submit"
-              className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold cursor-pointer"
+              type="button"
+              onClick={() => {
+                setEditingListId(null);
+                setNewName('');
+                setNewCustomer('');
+                setShowNewModal(true);
+              }}
+              title="إضافة زبون / جرد جديد"
+              aria-label="إضافة زبون جديد"
+              className="w-10 h-10 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow-md shrink-0 cursor-pointer active:scale-95 transition-transform"
             >
-              إضافة للمشروع
+              <Plus className="w-5 h-5" />
             </button>
-          </form>
-        </div>
-      )}
+          </div>
 
-      {/* ================= MODAL 4: CONFIRMATION FOR AUTO-IMPORT FROM POINTS & CEILING ================= */}
-      {importSuggestions && (
-        <div
-          onClick={() => setImportSuggestions(null)}
-          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[88dvh] flex flex-col bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl shadow-2xl overflow-hidden"
-          >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-100 dark:border-[#303947] shrink-0">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Upload className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  <span>مراجعة وتأكيد المواد المستوردة</span>
+          {filteredProjects.length === 0 ? (
+            <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3 shadow-sm">
+              <Package className="w-11 h-11 text-blue-500/70 mx-auto" />
+              <div className="space-y-1">
+                <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                  لا توجد ملفات جرد للزبائن بعد
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  تمت قراءة البنود من حاسبة النقاط ومخطط السقف — عدّل الكميات قبل الإضافة
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  اضغط على (+) لإضافة زبون وتجهيز مواد السقف والتمديدات والتشطيب بسرعة.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setImportSuggestions(null)}
-                className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] cursor-pointer"
+                onClick={() => {
+                  setEditingListId(null);
+                  setNewName('');
+                  setNewCustomer('');
+                  setShowNewModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <Plus className="w-4 h-4" />
+                <span>إضافة زبون جديد</span>
               </button>
             </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredProjects.map((proj) => {
+                const isFav = favIds.includes(proj.id);
+                const isLinking = linkingId === proj.id;
+                const cCount = proj.lines.filter(
+                  (l) => getStageForCategory(l.category) === 'ceiling'
+                ).length;
+                const wCount = proj.lines.filter(
+                  (l) => getStageForCategory(l.category) === 'wiring'
+                ).length;
+                const fCount = proj.lines.filter(
+                  (l) => getStageForCategory(l.category) === 'finishing'
+                ).length;
 
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-2 text-xs">
-              {importSuggestions.map((s) => (
-                <div
-                  key={s.key}
-                  className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
-                    s.selected
-                      ? 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-300 dark:border-blue-700'
-                      : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2a313d] opacity-60'
-                  }`}
-                >
-                  <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={s.selected}
-                      onChange={() =>
-                        setImportSuggestions((prev) =>
-                          prev
-                            ? prev.map((x) =>
-                                x.key === s.key ? { ...x, selected: !x.selected } : x
-                              )
-                            : null
-                        )
-                      }
-                      className="accent-blue-600 w-4 h-4 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-extrabold text-slate-900 dark:text-white truncate">
-                        {s.name}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        المصدر: {s.sourceLabel} · {INVENTORY_CATEGORY_MAP[s.category].labelAr}
+                return (
+                  <div key={proj.id} className="space-y-1.5">
+                    <div
+                      onClick={() => handleOpenFile(proj)}
+                      className="rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] p-3.5 shadow-xs hover:border-blue-500/70 transition-colors cursor-pointer space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <FolderOpen className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                            <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                              {proj.projectName}
+                            </span>
+                            {isFav && (
+                              <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-2">
+                            {proj.customerName && (
+                              <span className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-bold">
+                                <UserCheck className="w-3 h-3" />
+                                <span>{proj.customerName}</span>
+                              </span>
+                            )}
+                            <span>سقف {cCount}</span>
+                            <span>·</span>
+                            <span>تمديدات {wCount}</span>
+                            <span>·</span>
+                            <span>تشطيب {fCount}</span>
+                          </div>
+                        </div>
+
+                        {/* Single-Row Icon Actions */}
+                        <div
+                          className="flex items-center gap-1 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLinkingId(isLinking ? null : proj.id);
+                              setNewLinkName('');
+                            }}
+                            title="ربط باسم زبون محفوظ أو جديد"
+                            className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer ${
+                              isLinking || proj.customerName
+                                ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-400 text-blue-600 dark:text-blue-300'
+                                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingListId(proj.id);
+                              setNewName(proj.projectName);
+                              setNewCustomer(proj.customerName ?? '');
+                              setShowNewModal(true);
+                            }}
+                            title="تعديل الاسم"
+                            className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 flex items-center justify-center cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleFav(proj.id)}
+                            title={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+                            className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-[#2a323e] flex items-center justify-center cursor-pointer"
+                          >
+                            <Star
+                              className={`w-4 h-4 ${
+                                isFav ? 'text-amber-400 fill-amber-400' : 'text-slate-400'
+                              }`}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(proj)}
+                            title="حذف الملف"
+                            className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </label>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <input
-                      type="number"
-                      min={0}
-                      value={s.qty}
-                      onChange={(e) => {
-                        const val = Math.max(0, Number(e.target.value) || 0);
-                        setImportSuggestions((prev) =>
-                          prev
-                            ? prev.map((x) => (x.key === s.key ? { ...x, qty: val } : x))
-                            : null
-                        );
-                      }}
-                      className="w-16 px-2 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] font-mono-tech font-extrabold text-center"
-                    />
-                    <span className="font-bold text-slate-600 dark:text-slate-300 w-10">
-                      {s.unit}
-                    </span>
+                    {/* Inline Link Client Picker (with Add New Name!) */}
+                    {isLinking && (
+                      <div className="rounded-2xl bg-white dark:bg-[#222831] border border-blue-300 dark:border-blue-500/50 p-3 shadow-lg space-y-2.5 animate-popover-in">
+                        <div className="flex items-center justify-between text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                          <span>ربط «{proj.projectName}» باسم زبون</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLinkingId(null);
+                              setNewLinkName('');
+                            }}
+                            className="p-1 text-slate-400 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {savedClientNames.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                            {savedClientNames.map((cname) => (
+                              <button
+                                key={cname}
+                                type="button"
+                                onClick={() => handleLinkCustomer(proj.id, cname)}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                                  proj.customerName === cname
+                                    ? 'bg-blue-600 border-blue-500 text-white'
+                                    : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-200'
+                                }`}
+                              >
+                                {cname}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <div className="pt-2 border-t border-blue-200/70 dark:border-[#303947] space-y-1.5">
+                          <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                            {savedClientNames.length === 0
+                              ? 'لا توجد أسماء محفوظة — أضف اسماً جديداً للربط به مباشرة:'
+                              : 'أو إضافة اسم جديد والربط به مباشرة:'}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={newLinkName}
+                              onChange={(e) => setNewLinkName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleLinkCustomer(proj.id, newLinkName);
+                                }
+                              }}
+                              placeholder="اسم الزبون الجديد..."
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              disabled={!newLinkName.trim()}
+                              onClick={() => handleLinkCustomer(proj.id, newLinkName)}
+                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                            >
+                              إضافة وربط
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* New / Edit Customer File Modal */}
+        {showNewModal && (
+          <div
+            onClick={() => {
+              setShowNewModal(false);
+              setEditingListId(null);
+            }}
+            className="fixed inset-0 z-[70] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <form
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSaveNewOrEditFile}
+              className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                  {editingListId ? 'تعديل ملف الجرد' : 'إضافة زبون / ملف جرد جديد'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNewModal(false);
+                    setEditingListId(null);
+                  }}
+                  className="p-1 text-slate-400 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <label className="block font-bold text-slate-700 dark:text-slate-300">
+                اسم الملف / الموقع
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="مثال: بيت أبو علي - الطابق الأول"
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
+                />
+              </label>
+
+              <div className="space-y-1.5">
+                <span className="block font-bold text-slate-700 dark:text-slate-300">
+                  ربط باسم زبون (محفوظ أو جديد)
+                </span>
+                <input
+                  type="text"
+                  value={newCustomer}
+                  onChange={(e) => setNewCustomer(e.target.value)}
+                  placeholder="اكتب اسم زبون جديد أو اختر من الأسفل..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
+                />
+                {savedClientNames.length > 0 && (
+                  <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto pt-0.5">
+                    {savedClientNames.slice(0, 12).map((cname) => (
+                      <button
+                        key={cname}
+                        type="button"
+                        onClick={() => {
+                          setNewCustomer(cname);
+                          if (!newName.trim()) setNewName(cname);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                          newCustomer === cname
+                            ? 'bg-blue-600 border-blue-500 text-white'
+                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {cname}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold cursor-pointer"
+              >
+                {editingListId ? 'حفظ التعديل' : 'إنشاء والبدء بإضافة المواد'}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Delete Confirm Modal */}
+        {deleteTarget && (
+          <div
+            onClick={() => setDeleteTarget(null)}
+            className="fixed inset-0 z-[80] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#222831] border border-red-200 dark:border-red-900/60 p-5 shadow-2xl space-y-4 text-right"
+            >
+              <div className="space-y-1">
+                <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                  حذف ملف الجرد؟
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  هل أنت متأكد من حذف ملف «{deleteTarget.projectName}»؟
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteProject}
+                  className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  نعم، حذف
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {toastMsg && (
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl flex items-center gap-1.5">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{toastMsg}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ================= VIEW 2: 3-STAGE FAST MATERIAL CHECKLIST EDITOR =================
+  if (!activeProject) return null;
+  const isFavActive = favIds.includes(activeProject.id);
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
+      {/* Single-Row Icon-Only Toolbar */}
+      <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleRequestExitEditor}
+            title="رجوع لملفات الزبائن"
+            aria-label="رجوع"
+            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
+          >
+            <ArrowRight className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDrawer((s) => !s)}
+            title="إضافة مواد من القائمة الجانبية"
+            aria-label="إضافة مواد"
+            className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
+              showDrawer
+                ? 'bg-blue-600 border-blue-500 text-white'
+                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
+            }`}
+          >
+            {showDrawer ? (
+              <PanelRightClose className="w-4 h-4" />
+            ) : (
+              <ListPlus className="w-4 h-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            title="تراجع"
+            aria-label="تراجع"
+            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleSmartImport}
+            title="استيراد تلقائي من النقاط ومخطط السقف"
+            aria-label="استيراد ذكي"
+            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-amber-600 dark:text-amber-400 flex items-center justify-center cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => toggleFav(activeProject.id)}
+            title={isFavActive ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+            aria-label="المفضلة"
+            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex items-center justify-center cursor-pointer"
+          >
+            <Star
+              className={`w-4 h-4 ${
+                isFavActive ? 'text-amber-400 fill-amber-400' : 'text-slate-400'
+              }`}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={activeProject.lines.length === 0}
+            title="تنزيل PDF"
+            aria-label="تنزيل PDF"
+            className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white flex items-center justify-center cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleSharePdf}
+            disabled={activeProject.lines.length === 0}
+            title="إرسال / مشاركة PDF"
+            aria-label="إرسال PDF"
+            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 disabled:opacity-40 flex items-center justify-center cursor-pointer"
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Project Name + 3 Work Stages Switcher */}
+      <div className="px-3 py-2 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/70 dark:border-[#303947] space-y-2 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+            {activeProject.projectName}
+            {activeProject.customerName && activeProject.customerName !== activeProject.projectName && (
+              <span className="text-blue-600 dark:text-blue-400 font-bold mr-1.5">
+                ({activeProject.customerName})
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] font-mono-tech font-extrabold text-slate-600 dark:text-slate-300 shrink-0">
+            {activeProject.lines.length} مادة
+          </span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          {STAGE_ORDER.map((sid) => {
+            const count = activeProject.lines.filter(
+              (l) => getStageForCategory(l.category) === sid
+            ).length;
+            const active = activeStage === sid;
+            return (
+              <button
+                key={sid}
+                type="button"
+                onClick={() => setActiveStage(sid)}
+                className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold border cursor-pointer transition-colors truncate ${
+                  active
+                    ? 'bg-blue-600 border-blue-500 text-white shadow-xs'
+                    : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {STAGE_META[sid].label} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Main Content + Side Materials Drawer */}
+      <div className="relative flex flex-1 min-h-0 overflow-hidden">
+        {showDrawer && (
+          <div
+            onClick={() => setShowDrawer(false)}
+            className="fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-[1px] lg:hidden"
+          />
+        )}
+
+        {/* Slide-Over Electrician Materials Drawer */}
+        {showDrawer && (
+          <aside className="fixed inset-y-0 right-0 lg:static lg:inset-auto z-50 lg:z-auto w-[min(92vw,370px)] lg:w-96 shrink-0 flex flex-col h-full bg-white dark:bg-[#222831] border-l border-blue-200 dark:border-[#303947] shadow-2xl lg:shadow-none">
+            <div className="px-3 py-2.5 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200 dark:border-[#303947] flex items-center justify-between gap-2 shrink-0">
+              <span className="text-xs font-extrabold text-blue-950 dark:text-blue-200">
+                مواد {STAGE_META[activeStage].shortLabel} (اضغط للإضافة)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMatStage(activeStage);
+                    setShowAddMatForm((s) => !s);
+                  }}
+                  title="إضافة مادة مخصصة"
+                  className="px-2 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>مادة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowDrawer(false)}
+                  className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer lg:hidden"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="p-3 border-t border-blue-100 dark:border-[#303947] flex gap-2 shrink-0">
+            <div className="p-2.5 border-b border-blue-200/70 dark:border-[#303947] space-y-2 shrink-0">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-blue-500 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={drawerSearch}
+                  onChange={(e) => setDrawerSearch(e.target.value)}
+                  placeholder="ابحث في المواد..."
+                  className="w-full pr-8 pl-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                />
+              </div>
+
+              {showAddMatForm && (
+                <form
+                  onSubmit={handleAddCustomMat}
+                  className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={matName}
+                    onChange={(e) => setMatName(e.target.value)}
+                    placeholder="اسم المادة الجديدة..."
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <AppSelect
+                      value={matUnit}
+                      onChange={(val) => setMatUnit(val as InventoryUnit)}
+                      options={UNIT_OPTIONS}
+                    />
+                    <AppSelect
+                      value={matStage}
+                      onChange={(val) => setMatStage(val as WorkStageId)}
+                      options={STAGE_ORDER.map((sid) => ({
+                        value: sid,
+                        label: STAGE_META[sid].shortLabel,
+                      }))}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full py-1.5 rounded-lg bg-blue-600 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    حفظ وإضافة للجرد
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2.5 pb-20 space-y-1.5">
+              {drawerMaterials.map((mat) => {
+                const existing = activeProject.lines.find(
+                  (l) => l.name === mat.name && getStageForCategory(l.category) === mat.stage
+                );
+                return (
+                  <button
+                    key={mat.id}
+                    type="button"
+                    onClick={() => handleQuickAddMaterial(mat)}
+                    className="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 active:scale-[0.99] text-right cursor-pointer transition-all"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                        {mat.name}
+                      </div>
+                      <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                        {STAGE_META[mat.stage].shortLabel} · {mat.unit}
+                      </div>
+                    </div>
+                    {existing ? (
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white font-mono-tech text-xs font-extrabold shrink-0">
+                        {existing.finalQty}
+                      </span>
+                    ) : (
+                      <span className="w-7 h-7 rounded-lg bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                        <Plus className="w-4 h-4" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        {/* Active Stage Checklist */}
+        <main className="flex-1 overflow-y-auto p-3 sm:p-4 pb-24 space-y-2.5">
+          {activeStageLines.length === 0 ? (
+            <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3 shadow-sm">
+              <Package className="w-10 h-10 text-blue-500/70 mx-auto" />
+              <div className="text-sm font-extrabold text-slate-800 dark:text-slate-100">
+                لا توجد مواد في مرحلة {STAGE_META[activeStage].shortLabel} بعد
+              </div>
               <button
                 type="button"
-                onClick={handleConfirmImportSuggestions}
-                className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
+                onClick={() => setShowDrawer(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
               >
-                تأكيد وإضافة لقائمة المشروع
+                <ListPlus className="w-4 h-4" />
+                <span>فتح قائمة المواد الجانبية</span>
+              </button>
+            </div>
+          ) : (
+            activeStageLines.map((line) => {
+              const isDone = line.disbursedQty >= line.finalQty;
+              return (
+                <div
+                  key={line.id}
+                  className={`rounded-2xl border p-3 flex items-center justify-between gap-2 transition-colors ${
+                    isDone
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-300 dark:border-emerald-700/70'
+                      : 'bg-white dark:bg-[#222831] border-blue-200/80 dark:border-[#303947]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleToggleLineDone(line.id)}
+                    title={isDone ? 'إلغاء التجهيز' : 'تحديد كمُجهّز'}
+                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer ${
+                      isDone
+                        ? 'bg-emerald-600 border-emerald-500 text-white'
+                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-transparent'
+                    }`}
+                  >
+                    <Check className="w-4 h-4" />
+                  </button>
+
+                  <div className="flex-1 min-w-0">
+                    <div
+                      className={`text-xs sm:text-sm font-extrabold truncate ${
+                        isDone
+                          ? 'line-through text-slate-500 dark:text-slate-400'
+                          : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
+                      {line.name}
+                    </div>
+                    <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      {line.unit}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleAdjustLineQty(line.id, -1)}
+                      className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="min-w-[28px] text-center font-mono-tech text-sm font-extrabold text-blue-700 dark:text-blue-300">
+                      {line.finalQty}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleAdjustLineQty(line.id, 1)}
+                      className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveLine(line.id)}
+                      title="حذف المادة"
+                      className="w-8 h-8 rounded-xl text-slate-400 hover:text-red-500 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </main>
+      </div>
+
+      {/* File-Level Exit Confirmation (NOT section-level!) */}
+      {showExitConfirm && (
+        <div
+          onClick={() => setShowExitConfirm(false)}
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] p-5 shadow-2xl space-y-4 text-right"
+          >
+            <div className="space-y-1">
+              <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                حفظ ملف الجرد قبل الرجوع؟
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                لديك تعديلات جديدة في «{activeProject.projectName}».
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorSavedSnapshot(JSON.stringify(activeProject));
+                  setShowExitConfirm(false);
+                  setScreenMode('list');
+                  setActiveProjectId(null);
+                  showToast('تم حفظ ملف الجرد بنجاح');
+                }}
+                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold cursor-pointer"
+              >
+                حفظ والرجوع
               </button>
               <button
                 type="button"
-                onClick={() => setImportSuggestions(null)}
-                className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                onClick={() => {
+                  if (editorSavedSnapshot) {
+                    try {
+                      const original = JSON.parse(editorSavedSnapshot) as InventoryProjectList;
+                      setProjects((prev) =>
+                        prev.map((p) => (p.id === original.id ? original : p))
+                      );
+                    } catch {
+                      // ignore
+                    }
+                  }
+                  setShowExitConfirm(false);
+                  setScreenMode('list');
+                  setActiveProjectId(null);
+                }}
+                className="w-full py-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 text-sm font-bold cursor-pointer"
+              >
+                رجوع بدون حفظ التعديلات
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                className="w-full py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl flex items-center gap-1.5">
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          <span>{toastMsg}</span>
         </div>
       )}
     </div>

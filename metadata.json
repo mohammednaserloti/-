@@ -2,5 +2,5 @@
   "name": "ورشة الكهربائي",
   "description": "برنامج محاكاة تعليمي تفاعلي للدوائر الكهربائية وفق معايير IEC وحساب الأحمال وكشف الأعطال",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

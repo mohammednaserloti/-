@@ -30,8 +30,9 @@ import {
   SavedProjectMeta,
   SECTION_NAMES_AR,
 } from '../utils/projectStore';
+import { useSubBackHandler } from '../utils/subBackRegistry';
 import { CeilingSavedPayload } from './CeilingPlanWorkspace';
-import { DebtEntry } from './DebtLedgerWorkspace';
+import { DebtBillingMode, DebtDirection, DebtEntry } from './DebtLedgerWorkspace';
 import { EngineeringCalcSavedPayload } from './EngineeringCalcWorkspace';
 import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 
@@ -108,6 +109,72 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
   const [formPhone, setFormPhone] = useState('');
   const [formAddress, setFormAddress] = useState('');
   const [formNotes, setFormNotes] = useState('');
+
+  // Inline Edit Debt Modal from Customer Profile
+  const [editingDebt, setEditingDebt] = useState<DebtEntry | null>(null);
+  const [editDebtDirection, setEditDebtDirection] = useState<DebtDirection>('receivable');
+  const [editDebtBilling, setEditDebtBilling] = useState<DebtBillingMode>('lump_sum');
+  const [editDebtReason, setEditDebtReason] = useState('');
+  const [editDebtTotal, setEditDebtTotal] = useState('');
+  const [editDebtPaid, setEditDebtPaid] = useState('');
+  const [newLinkName, setNewLinkName] = useState('');
+
+  useSubBackHandler(Boolean(editingDebt), () => setEditingDebt(null));
+  useSubBackHandler(Boolean(linkingSource), () => setLinkingSource(null));
+  useSubBackHandler(showClientForm, () => setShowClientForm(false));
+
+  const openEditDebtModal = (debt: DebtEntry) => {
+    setEditingDebt(debt);
+    setEditDebtDirection(debt.direction);
+    setEditDebtBilling(debt.billingMode ?? 'lump_sum');
+    setEditDebtReason(debt.projectOrReason);
+    setEditDebtTotal(debt.totalAmount > 0 ? String(debt.totalAmount) : '');
+    setEditDebtPaid(debt.paidAmount > 0 ? String(debt.paidAmount) : '');
+  };
+
+  const handleSaveEditedDebt = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDebt) return;
+    const total = Math.max(0, Number(editDebtTotal) || 0);
+    const paid =
+      editDebtBilling === 'points'
+        ? Math.max(0, Number(editDebtPaid) || 0)
+        : Math.min(total, Math.max(0, Number(editDebtPaid) || 0));
+    const finalTotal = editDebtBilling === 'points' ? Math.max(total, paid) : total;
+
+    const current = readDebtEntriesFromStorage();
+    const updated = current.map((d) =>
+      d.id === editingDebt.id
+        ? {
+            ...d,
+            direction: editDebtDirection,
+            billingMode: editDebtBilling,
+            projectOrReason: editDebtReason.trim() || d.projectOrReason,
+            totalAmount: finalTotal,
+            paidAmount: paid,
+          }
+        : d
+    );
+    try {
+      localStorage.setItem(LEDGER_STORAGE_KEY, JSON.stringify({ entries: updated }));
+    } catch {
+      // ignore
+    }
+    setDebtEntries(updated);
+    setEditingDebt(null);
+  };
+
+  const appendThreeZeros = (
+    setter: React.Dispatch<React.SetStateAction<string>>,
+    current: string
+  ) => {
+    const clean = current.replace(/[^\d.]/g, '');
+    if (!clean || clean === '0') {
+      setter('1000');
+      return;
+    }
+    setter(`${clean}000`);
+  };
 
   useEffect(() => {
     saveClientProfiles(profiles);
@@ -659,15 +726,23 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                           {folder.debts.map((d) => {
                             const rem = Math.max(0, d.totalAmount - d.paidAmount);
                             return (
-                              <div
+                              <button
                                 key={d.id}
-                                className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]"
+                                type="button"
+                                onClick={() => openEditDebtModal(d)}
+                                title="اضغط لتعديل الدين"
+                                className="w-full flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:border-blue-500 border border-blue-200 dark:border-[#303947] cursor-pointer text-right transition-colors"
                               >
-                                <span className="truncate">{d.projectOrReason}</span>
-                                <span className="font-mono-tech font-bold">
-                                  متبقي: {rem.toLocaleString()} د.ع
+                                <span className="truncate font-bold text-slate-900 dark:text-white">
+                                  {d.projectOrReason}
                                 </span>
-                              </div>
+                                <span className="flex items-center gap-2 shrink-0">
+                                  <span className="font-mono-tech font-bold text-blue-700 dark:text-blue-300">
+                                    متبقي: {rem.toLocaleString()} د.ع
+                                  </span>
+                                  <Edit3 className="w-3.5 h-3.5 text-slate-500" />
+                                </span>
+                              </button>
                             );
                           })}
                         </div>
@@ -706,11 +781,11 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
             </div>
 
             {savedTargetCustomerNames.filter((t) => t.key !== linkingSource.key).length === 0 ? (
-              <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">
-                لا توجد أسماء زبائن أخرى محفوظة للربط بها حالياً.
+              <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
+                لا توجد أسماء أخرى محفوظة — أضف اسماً جديداً أدناه للربط به.
               </div>
             ) : (
-              <div className="max-h-64 overflow-y-auto space-y-1.5">
+              <div className="max-h-52 overflow-y-auto space-y-1.5">
                 {savedTargetCustomerNames
                   .filter((t) => t.key !== linkingSource.key)
                   .map((target) => (
@@ -728,7 +803,173 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   ))}
               </div>
             )}
+
+            <div className="pt-2 border-t border-blue-100 dark:border-[#303947] flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newLinkName}
+                onChange={(e) => setNewLinkName(e.target.value)}
+                placeholder="إضافة اسم جديد للربط..."
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold text-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                disabled={!newLinkName.trim()}
+                onClick={() => {
+                  const target = newLinkName.trim();
+                  if (!target) return;
+                  handleLinkCustomerToExisting(linkingSource.key, target);
+                  setNewLinkName('');
+                }}
+                className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-white text-xs font-extrabold cursor-pointer shrink-0"
+              >
+                ربط
+              </button>
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* Inline Edit Customer Debt Modal */}
+      {editingDebt && (
+        <div
+          onClick={() => setEditingDebt(null)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveEditedDebt}
+            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                تعديل دين: {editingDebt.personName}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingDebt(null)}
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+              <button
+                type="button"
+                onClick={() => setEditDebtDirection('receivable')}
+                className={`flex-1 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                  editDebtDirection === 'receivable'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                لي (أطلب الزبون)
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditDebtDirection('payable')}
+                className={`flex-1 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                  editDebtDirection === 'payable'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                عليّ
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+              <button
+                type="button"
+                onClick={() => setEditDebtBilling('lump_sum')}
+                className={`flex-1 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                  editDebtBilling === 'lump_sum'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                بالمجمل
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditDebtBilling('points')}
+                className={`flex-1 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                  editDebtBilling === 'points'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                بالنقاط
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="block font-bold text-slate-700 dark:text-slate-300">
+                المشروع / السبب
+                <input
+                  type="text"
+                  value={editDebtReason}
+                  onChange={(e) => setEditDebtReason(e.target.value)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                />
+              </label>
+              <label className="block font-bold text-slate-700 dark:text-slate-300">
+                المبلغ الكلي (د.ع)
+                <div className="flex items-center gap-1 mt-1">
+                  <input
+                    type="number"
+                    min={0}
+                    value={editDebtTotal}
+                    onChange={(e) => setEditDebtTotal(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => appendThreeZeros(setEditDebtTotal, editDebtTotal)}
+                    className="shrink-0 px-2.5 py-2 rounded-xl bg-blue-600/15 border border-blue-300 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 font-mono-tech font-extrabold cursor-pointer"
+                  >
+                    000
+                  </button>
+                </div>
+              </label>
+              <label className="block font-bold text-slate-700 dark:text-slate-300">
+                الواصل / المدفوع (د.ع)
+                <div className="flex items-center gap-1 mt-1">
+                  <input
+                    type="number"
+                    min={0}
+                    value={editDebtPaid}
+                    onChange={(e) => setEditDebtPaid(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => appendThreeZeros(setEditDebtPaid, editDebtPaid)}
+                    className="shrink-0 px-2.5 py-2 rounded-xl bg-blue-600/15 border border-blue-300 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 font-mono-tech font-extrabold cursor-pointer"
+                  >
+                    000
+                  </button>
+                </div>
+              </label>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="submit"
+                className="flex-1 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                حفظ تعديل الدين
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingDebt(null)}
+                className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-[#191f28] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

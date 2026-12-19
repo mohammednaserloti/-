@@ -5,14 +5,18 @@ import {
   CheckCircle2,
   ChevronLeft,
   Cpu,
+  FilePlus2,
   FolderOpen,
   GraduationCap,
   MonitorPlay,
   Plus,
+  Redo2,
   RotateCcw,
   Sparkles,
   Star,
+  Trash2,
   Trophy,
+  Undo2,
   Wrench,
   X,
 } from 'lucide-react';
@@ -28,6 +32,8 @@ import {
   PlcInputConfig,
   PlcSimulationSnapshot,
 } from '../types/plc';
+import { loadSavedProjects, SavedProjectMeta } from '../utils/projectStore';
+import { useSubBackHandler } from '../utils/subBackRegistry';
 import { PlcIoBoard } from './PlcIoBoard';
 import { PlcLadderEditor } from './PlcLadderEditor';
 import { PlcRealisticWiringView } from './PlcRealisticWiringView';
@@ -47,7 +53,24 @@ interface PlcWorkspaceProps {
   onStopPlc: () => void;
   externalSeed?: PlcSavedPayload | null;
   courseLaunch?: { open: boolean; nonce: number };
+  savedProjects?: SavedProjectMeta[];
+  onSelectSavedProject?: (proj: SavedProjectMeta) => void;
+  onDeleteSavedProject?: (proj: SavedProjectMeta) => void;
+  onStartNewProject?: () => void;
   onStateSnapshot?: (payload: PlcSavedPayload) => void;
+}
+
+function clonePlcPayload(payload: PlcSavedPayload): PlcSavedPayload {
+  return {
+    exerciseId: payload.exerciseId,
+    inputs: payload.inputs.map((i) => ({ ...i })),
+    rungs: payload.rungs.map((r) => ({
+      ...r,
+      contacts: r.contacts.map((c) => (c ? { ...c } : null)),
+      branchContacts: r.branchContacts.map((c) => (c ? { ...c } : null)),
+      output: r.output ? { ...r.output } : null,
+    })),
+  };
 }
 
 function clonePlcExercise(ex: PlcExercise): {
@@ -85,6 +108,10 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
   onStopPlc,
   externalSeed,
   courseLaunch,
+  savedProjects,
+  onSelectSavedProject,
+  onDeleteSavedProject,
+  onStartNewProject,
   onStateSnapshot,
 }) => {
   const initialPlc = useMemo<PlcSavedPayload>(() => {
@@ -118,6 +145,65 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
   const [showToolbox, setShowToolbox] = useState(false);
   const [showIoBoard, setShowIoBoard] = useState(false);
   const [showExamplePicker, setShowExamplePicker] = useState(false);
+  const [pickerTab, setPickerTab] = useState<'examples' | 'saved'>('examples');
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+
+  // 1-step Undo / Redo snapshot history
+  const [undoSnap, setUndoSnap] = useState<PlcSavedPayload | null>(null);
+  const [redoSnap, setRedoSnap] = useState<PlcSavedPayload | null>(null);
+
+  const plcSavedList = useMemo(() => {
+    const src = savedProjects ?? loadSavedProjects();
+    return src.filter((p) => p.section === 'plc');
+  }, [savedProjects, showExamplePicker]);
+
+  const pushUndoSnap = () => {
+    setUndoSnap(clonePlcPayload({ inputs, rungs, exerciseId: activeExerciseId }));
+    setRedoSnap(null);
+  };
+
+  const handleUndo = () => {
+    if (!undoSnap) return;
+    setRedoSnap(clonePlcPayload({ inputs, rungs, exerciseId: activeExerciseId }));
+    setInputs(undoSnap.inputs);
+    setRungs(undoSnap.rungs);
+    setActiveExerciseId(undoSnap.exerciseId);
+    setUndoSnap(null);
+    notifyHint('تم التراجع خطوة واحدة');
+  };
+
+  const handleRedo = () => {
+    if (!redoSnap) return;
+    setUndoSnap(clonePlcPayload({ inputs, rungs, exerciseId: activeExerciseId }));
+    setInputs(redoSnap.inputs);
+    setRungs(redoSnap.rungs);
+    setActiveExerciseId(redoSnap.exerciseId);
+    setRedoSnap(null);
+    notifyHint('تمت الإعادة خطوة واحدة');
+  };
+
+  useSubBackHandler(
+    showResetConfirm || showExamplePicker || showToolbox || showIoBoard,
+    () => {
+      if (showResetConfirm) {
+        setShowResetConfirm(false);
+        return true;
+      }
+      if (showExamplePicker) {
+        setShowExamplePicker(false);
+        return true;
+      }
+      if (showToolbox) {
+        setShowToolbox(false);
+        return true;
+      }
+      if (showIoBoard) {
+        setShowIoBoard(false);
+        return true;
+      }
+      return false;
+    }
+  );
 
   // Brief icon-purpose helper toast
   const [iconHint, setIconHint] = useState<string | null>(null);
@@ -254,6 +340,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
   };
 
   const loadExercise = (ex: PlcExercise) => {
+    pushUndoSnap();
     onStopPlc();
     const cloned = clonePlcExercise(ex);
     setInputs(cloned.inputs);
@@ -263,7 +350,25 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
     setShowExamplePicker(false);
   };
 
+  const handleOpenSavedPlc = (proj: SavedProjectMeta) => {
+    pushUndoSnap();
+    onStopPlc();
+    setShowExamplePicker(false);
+    if (onSelectSavedProject) {
+      onSelectSavedProject(proj);
+      return;
+    }
+    const p = proj.payload as PlcSavedPayload | undefined;
+    if (p && Array.isArray(p.rungs) && Array.isArray(p.inputs)) {
+      setInputs(p.inputs);
+      setRungs(p.rungs);
+      setActiveExerciseId(p.exerciseId ?? null);
+      setSnapshot(createInitialPlcSnapshot(p.inputs, p.rungs, false));
+    }
+  };
+
   const handleEmptyProgram = () => {
+    pushUndoSnap();
     onStopPlc();
     const emptyRung: LadderRung = {
       id: `rung_${Date.now()}`,
@@ -276,7 +381,13 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
     setInputs(resetInputs);
     setRungs([emptyRung]);
     setActiveExerciseId(null);
+    setShowResetConfirm(false);
     notifyHint('تصفير السلم: بدء برنامج PLC فارغ');
+  };
+
+  const handleNewBlankFile = () => {
+    handleEmptyProgram();
+    onStartNewProject?.();
   };
 
   const handlePlaceElement = (
@@ -285,6 +396,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
     slotIndex: number,
     kind: LadderElementKind
   ) => {
+    pushUndoSnap();
     const newCell = createLadderCell(kind);
     setRungs((prev) =>
       prev.map((r) => {
@@ -311,6 +423,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
     slotIndex: number,
     patch: Partial<LadderCell>
   ) => {
+    pushUndoSnap();
     setRungs((prev) =>
       prev.map((r) => {
         if (r.id !== rungId) return r;
@@ -334,6 +447,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
     zone: 'main' | 'branch' | 'output',
     slotIndex: number
   ) => {
+    pushUndoSnap();
     setRungs((prev) =>
       prev.map((r) => {
         if (r.id !== rungId) return r;
@@ -351,6 +465,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
   };
 
   const handleAddRung = () => {
+    pushUndoSnap();
     setRungs((prev) => [
       ...prev,
       {
@@ -365,6 +480,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
   };
 
   const handleDeleteRung = (rungId: string) => {
+    pushUndoSnap();
     setRungs((prev) => prev.filter((r) => r.id !== rungId));
   };
 
@@ -454,15 +570,27 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             <Wrench className="w-4 h-4" />
           </button>
 
-          {/* Example Picker Icon */}
+          {/* New Blank Program Icon */}
+          <button
+            type="button"
+            onClick={handleNewBlankFile}
+            title="ملف جديد"
+            aria-label="ملف جديد"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
+          >
+            <FilePlus2 className="w-4 h-4" />
+          </button>
+
+          {/* Saved Files & Examples Picker Icon */}
           <div className="relative">
             <button
               type="button"
               onClick={() => {
                 setShowExamplePicker((s) => !s);
-                notifyHint('أمثلة PLC جاهزة: التشغيل الذاتي والمؤقتات والعدادات');
+                notifyHint('الملفات المحفوظة وأمثلة PLC الجاهزة');
               }}
-              title="فتح مثال PLC"
+              title="المحفوظات والأمثلة"
+              aria-label="المحفوظات والأمثلة"
               className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
                 showExamplePicker
                   ? 'bg-blue-600 border-blue-500 text-white'
@@ -473,36 +601,125 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             </button>
 
             {showExamplePicker && (
-              <div className="absolute right-0 top-10 z-50 w-64 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-2xl space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white pb-1 border-b border-blue-200 dark:border-[#303947]">
-                  <span>أمثلة PLC الجاهزة</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowExamplePicker(false)}
-                    className="p-0.5 text-slate-500 dark:text-slate-400 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="max-h-52 overflow-y-auto space-y-1">
-                  {PLC_EXERCISES.map((ex) => (
+              <>
+                <div
+                  onClick={() => setShowExamplePicker(false)}
+                  className="fixed inset-0 z-40"
+                />
+                <div className="absolute right-0 top-10 z-50 w-68 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-2xl space-y-2">
+                  <div className="flex items-center justify-between gap-1 pb-1 border-b border-blue-200 dark:border-[#303947]">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setPickerTab('examples')}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                          pickerTab === 'examples'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        الأمثلة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPickerTab('saved')}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                          pickerTab === 'saved'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        المحفوظة ({plcSavedList.length})
+                      </button>
+                    </div>
                     <button
-                      key={ex.id}
                       type="button"
-                      onClick={() => loadExercise(ex)}
-                      className={`w-full text-right px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                        activeExerciseId === ex.id
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2b3545] text-slate-900 dark:text-slate-100'
-                      }`}
+                      onClick={() => setShowExamplePicker(false)}
+                      className="p-0.5 text-slate-500 dark:text-slate-400 cursor-pointer"
                     >
-                      {ex.titleAr}
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  ))}
+                  </div>
+
+                  {pickerTab === 'examples' ? (
+                    <div className="max-h-52 overflow-y-auto space-y-1">
+                      {PLC_EXERCISES.map((ex) => (
+                        <button
+                          key={ex.id}
+                          type="button"
+                          onClick={() => loadExercise(ex)}
+                          className={`w-full text-right px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                            activeExerciseId === ex.id
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2b3545] text-slate-900 dark:text-slate-100'
+                          }`}
+                        >
+                          {ex.titleAr}
+                        </button>
+                      ))}
+                    </div>
+                  ) : plcSavedList.length === 0 ? (
+                    <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                      لا توجد ملفات PLC محفوظة بعد
+                    </div>
+                  ) : (
+                    <div className="max-h-52 overflow-y-auto space-y-1">
+                      {plcSavedList.map((proj) => (
+                        <div
+                          key={proj.id}
+                          className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSavedPlc(proj)}
+                            className="flex-1 min-w-0 text-right cursor-pointer"
+                          >
+                            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {proj.nameAr}
+                            </div>
+                          </button>
+                          {onDeleteSavedProject && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSavedProject(proj)}
+                              title="حذف"
+                              className="p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
+              </>
             )}
           </div>
+
+          {/* Undo 1 step */}
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={!undoSnap}
+            title="تراجع خطوة"
+            aria-label="تراجع خطوة"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Redo 1 step */}
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={!redoSnap}
+            title="إعادة خطوة"
+            aria-label="إعادة خطوة"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
 
           {/* Add Rung Icon */}
           <button
@@ -531,11 +748,11 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             <GraduationCap className="w-4 h-4" />
           </button>
 
-          {/* Reset/Empty Ladder Icon */}
+          {/* Reset/Empty Ladder Icon (with Confirmation Modal) */}
           <button
             type="button"
-            onClick={handleEmptyProgram}
-            title="تصفير السلم"
+            onClick={() => setShowResetConfirm(true)}
+            title="تصفير السلم بالكامل"
             className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-600 dark:text-slate-300 hover:text-red-600 cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
@@ -810,6 +1027,41 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
                 className="py-2 px-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 متابعة
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Clear All / Reset Confirmation Modal */}
+      {showResetConfirm && (
+        <div
+          onClick={() => setShowResetConfirm(false)}
+          className="fixed inset-0 z-[70] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 shadow-2xl space-y-3 text-right"
+          >
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              تصفير سلم الـ PLC بالكامل؟
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              سيتم مسح جميع الأسطر والملامسات وإعادة تصفير المداخل. يمكنك التراجع خطوة واحدة بعدها.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(false)}
+                className="px-3.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleEmptyProgram}
+                className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                تأكيد التصفير
               </button>
             </div>
           </div>

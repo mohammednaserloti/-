@@ -27,7 +27,9 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  StickyNote,
   Sun,
+  Trash2,
   Upload,
   User as UserIcon,
   Users,
@@ -93,6 +95,9 @@ interface StartScreenProps {
   settings: WorkshopSettings;
   onUpdateSettings: (next: WorkshopSettings) => void;
   onBackupRestored?: () => void;
+  trashTotalCount?: number;
+  trashExpiringCount?: number;
+  onOpenRecycleBin?: () => void;
 }
 
 const DEFAULT_ORDER: AppSectionId[] = [
@@ -105,6 +110,8 @@ const DEFAULT_ORDER: AppSectionId[] = [
   'calculator',
   'ledger',
   'clients',
+  'notes',
+  'faults',
 ];
 
 const SECTION_CARDS: {
@@ -127,7 +134,7 @@ const SECTION_CARDS: {
     iconHaloLight: 'bg-orange-50/90 shadow-[0_6px_18px_rgba(249,115,22,0.16)]',
     iconHaloDark: 'bg-orange-500/12 shadow-[0_6px_18px_rgba(249,115,22,0.12)]',
     iconBadgeClass: 'bg-gradient-to-br from-orange-400 to-orange-600 text-white shadow-[0_4px_12px_rgba(234,88,12,0.35)]',
-    accentBtnClass: 'bg-blue-600 hover:bg-blue-500',
+    accentBtnClass: 'bg-gradient-to-l from-teal-600 via-emerald-500 to-cyan-500 hover:brightness-105',
     icon: <Zap className="w-5 h-5" />,
   },
   {
@@ -135,6 +142,7 @@ const SECTION_CARDS: {
     titleAr: 'التحكم PLC',
     subtitleAr: 'سلم لادر ودورة تعليمية',
     hasExamples: true,
+    directLaunch: true,
     iconHaloLight: 'bg-emerald-50/90 shadow-[0_6px_18px_rgba(16,185,129,0.16)]',
     iconHaloDark: 'bg-emerald-500/12 shadow-[0_6px_18px_rgba(16,185,129,0.12)]',
     iconBadgeClass: 'bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-[0_4px_12px_rgba(13,148,136,0.35)]',
@@ -146,6 +154,7 @@ const SECTION_CARDS: {
     titleAr: 'الطاقة الشمسية',
     subtitleAr: 'ألواح · إنفرتر · بطاريات',
     hasExamples: true,
+    directLaunch: true,
     iconHaloLight: 'bg-amber-50/90 shadow-[0_6px_18px_rgba(245,158,11,0.16)]',
     iconHaloDark: 'bg-amber-500/12 shadow-[0_6px_18px_rgba(245,158,11,0.12)]',
     iconBadgeClass: 'bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-[0_4px_12px_rgba(217,119,6,0.35)]',
@@ -169,6 +178,7 @@ const SECTION_CARDS: {
     titleAr: 'السقف 360°',
     subtitleAr: 'توزيع الأنابيب والمعاينة',
     hasExamples: false,
+    directLaunch: true,
     iconHaloLight: 'bg-indigo-50/90 shadow-[0_6px_18px_rgba(99,102,241,0.16)]',
     iconHaloDark: 'bg-indigo-500/12 shadow-[0_6px_18px_rgba(99,102,241,0.12)]',
     iconBadgeClass: 'bg-gradient-to-br from-indigo-400 to-blue-600 text-white shadow-[0_4px_12px_rgba(79,70,229,0.35)]',
@@ -223,6 +233,30 @@ const SECTION_CARDS: {
     accentBtnClass: 'bg-teal-600 hover:bg-teal-500',
     icon: <Package className="w-5 h-5" />,
   },
+  {
+    id: 'notes',
+    titleAr: 'الملاحظات',
+    subtitleAr: 'نصوص · قوائم · قياسات · صور',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-yellow-50/90 shadow-[0_6px_18px_rgba(234,179,8,0.18)]',
+    iconHaloDark: 'bg-yellow-500/12 shadow-[0_6px_18px_rgba(234,179,8,0.14)]',
+    iconBadgeClass: 'bg-gradient-to-br from-yellow-400 to-amber-500 text-white shadow-[0_4px_12px_rgba(217,119,6,0.35)]',
+    accentBtnClass: 'bg-amber-600 hover:bg-amber-500',
+    icon: <StickyNote className="w-5 h-5" />,
+  },
+  {
+    id: 'faults',
+    titleAr: 'الأعطال الكهربائية',
+    subtitleAr: '26 عطل · تشخيص · حلول',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-red-50/90 shadow-[0_6px_18px_rgba(239,68,68,0.16)]',
+    iconHaloDark: 'bg-red-500/12 shadow-[0_6px_18px_rgba(239,68,68,0.12)]',
+    iconBadgeClass: 'bg-gradient-to-br from-red-500 to-orange-600 text-white shadow-[0_4px_12px_rgba(220,38,38,0.35)]',
+    accentBtnClass: 'bg-red-600 hover:bg-red-500',
+    icon: <Wrench className="w-5 h-5" />,
+  },
 ];
 
 export const StartScreen: React.FC<StartScreenProps> = ({
@@ -247,6 +281,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   settings,
   onUpdateSettings,
   onBackupRestored,
+  trashTotalCount = 0,
+  trashExpiringCount = 0,
+  onOpenRecycleBin,
 }) => {
   const [activeBranch, setActiveBranch] = useState<CircuitBranchId>('residential');
 
@@ -277,6 +314,18 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   useEffect(() => {
     setDraftSettings(settings);
   }, [settings]);
+
+  const isSettingsDirty = useMemo(
+    () =>
+      draftSettings.ownerDisplayName !== settings.ownerDisplayName ||
+      draftSettings.workshopName !== settings.workshopName ||
+      draftSettings.ownerPhone !== settings.ownerPhone ||
+      draftSettings.defaultPaperSize !== settings.defaultPaperSize ||
+      draftSettings.defaultPointPrice !== settings.defaultPointPrice ||
+      draftSettings.currencyLabel !== settings.currencyLabel ||
+      draftSettings.showQuickFab !== settings.showQuickFab,
+    [draftSettings, settings]
+  );
 
   const gridRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Partial<Record<AppSectionId, HTMLDivElement | null>>>({});
@@ -609,7 +658,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   );
 
   return (
-    <div className="relative h-dvh flex flex-col overflow-hidden workshop-start-bg text-slate-900 dark:text-slate-100 transition-colors duration-300">
+    <div className="relative h-[100svh] flex flex-col overflow-hidden workshop-start-bg text-slate-900 dark:text-slate-100 transition-colors duration-300">
       {/* Animated Electrical Circuit Trace Pattern in Luminous Top Gradient */}
       <div className="pointer-events-none fixed inset-x-0 top-0 h-72 overflow-hidden z-0 select-none">
         <svg
@@ -846,16 +895,22 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     key={branch.id}
                     type="button"
                     onClick={() => setActiveBranch(branch.id)}
-                    className={`p-3 rounded-2xl border transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer ${
+                    className={`relative overflow-visible p-3 rounded-2xl border transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer ${
                       isSel
-                        ? 'bg-blue-600 border-blue-500 text-white shadow-md -translate-y-0.5'
-                        : 'bg-white dark:bg-[#222831] border-blue-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-blue-400 shadow-xs'
+                        ? 'circuits-branch-active -translate-y-0.5'
+                        : 'bg-white dark:bg-[#222831] border-blue-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-cyan-400 shadow-xs'
                     }`}
                   >
+                    {isSel && (
+                      <>
+                        <span className="circuits-spark-left" aria-hidden="true" />
+                        <span className="circuits-spark-right" aria-hidden="true" />
+                      </>
+                    )}
                     <div
                       className={`w-10 h-10 rounded-xl flex items-center justify-center ${
                         isSel
-                          ? 'bg-white/20 text-white'
+                          ? 'bg-white/25 text-white'
                           : 'bg-blue-50 dark:bg-[#1b222c] text-blue-600 dark:text-blue-400'
                       }`}
                     >
@@ -866,7 +921,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     </div>
                     <div
                       className={`text-[10px] font-semibold ${
-                        isSel ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
+                        isSel ? 'text-cyan-50' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {branch.sub}
@@ -890,7 +945,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   });
                 }
               }}
-              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-display font-extrabold text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer"
+              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl circuits-branch-active text-white font-display font-extrabold text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105"
             >
               <span className="flex items-center gap-2.5">
                 <FilePlus2 className="w-5 h-5" />
@@ -1502,9 +1557,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       setAuthBusy(true);
                       try {
                         await onSignInGoogle();
-                      } catch {
-                        setSettingsMsg('لم يتم تسجيل الدخول — يمكنك المحاولة مجدداً');
-                        window.setTimeout(() => setSettingsMsg(null), 2600);
+                      } catch (err) {
+                        const msg =
+                          err instanceof Error && err.message
+                            ? err.message
+                            : 'تعذر تسجيل الدخول بـ Google — يمكنك العمل بالملف الشخصي المحلي';
+                        setSettingsMsg(msg);
+                        window.setTimeout(() => setSettingsMsg(null), 4200);
                       } finally {
                         setAuthBusy(false);
                       }
@@ -1517,8 +1576,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 )}
               </div>
 
-              {/* Authenticated User Summary Banner */}
-              {authUser && (
+              {/* Authenticated User Summary Banner or Local Offline Profile Banner */}
+              {authUser ? (
                 <div className="flex items-center gap-3 p-2.5 rounded-xl bg-blue-50/70 dark:bg-[#1a222d] border border-blue-200/70 dark:border-[#2e3b4e]">
                   {authUser.photoURL ? (
                     <img
@@ -1539,6 +1598,20 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono-tech" dir="ltr">
                       {authUser.email}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50/75 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-800/60">
+                  <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold shrink-0">
+                    {ownerInitials}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <span>ملف شخصي محلي (يعمل بدون إنترنت)</span>
+                    </div>
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">
+                      تُحفظ بياناتك تلقائياً على هذا الجهاز ويمكنك الربط بحساب Google عند توفر الإنترنت.
                     </div>
                   </div>
                 </div>
@@ -1667,15 +1740,44 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     />
                   </label>
                 </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/70 dark:border-[#2f3744]">
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-700 dark:text-slate-200 text-xs">
+                      الزر العائم السريع (+)
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      إظهار أو إزالة زر الاختصارات السريعة من الشاشات
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextVal = !(draftSettings.showQuickFab ?? true);
+                      const updated = { ...draftSettings, showQuickFab: nextVal };
+                      setDraftSettings(updated);
+                      onUpdateSettings(updated);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 transition-colors border ${
+                      draftSettings.showQuickFab !== false
+                        ? 'bg-blue-600 border-blue-500 text-white'
+                        : 'bg-slate-100 dark:bg-[#181c22] border-slate-300 dark:border-[#2f3744] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {draftSettings.showQuickFab !== false ? 'ظاهر' : 'مُزال'}
+                  </button>
+                </div>
               </div>
 
-              <button
-                type="submit"
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer shadow-xs"
-              >
-                <Save className="w-4 h-4" />
-                <span>حفظ الإعدادات ومعلومات الحساب</span>
-              </button>
+              {isSettingsDirty && (
+                <button
+                  type="submit"
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer shadow-xs"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>حفظ الإعدادات ومعلومات الحساب</span>
+                </button>
+              )}
             </form>
 
             {/* 2. Practical Tools: Backup, Restore & Reset */}
@@ -1721,6 +1823,35 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
             {/* 3. Android App Install, Offline Cache & Internal Update */}
             <PWAStatusSettingsCard />
+
+            {/* 3.5 Recycle Bin Entry Card */}
+            {onOpenRecycleBin && (
+              <button
+                type="button"
+                onClick={onOpenRecycleBin}
+                className="w-full text-right bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-rose-400 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>سلة المحذوفات</span>
+                      <span className="font-mono-tech text-[11px] font-extrabold bg-rose-600 text-white rounded-full px-2 py-0.5">
+                        {trashTotalCount}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                      {trashExpiringCount > 0
+                        ? `تنبيه: ${trashExpiringCount} عناصر ستُحذف نهائياً خلال 3 أيام`
+                        : 'استرجاع الملاحظات والأعطال والمشاريع ومواد الجرد'}
+                    </div>
+                  </div>
+                </div>
+                <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+            )}
 
             {/* 4. Designer Attribution Card */}
             <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-md space-y-1.5">

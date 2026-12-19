@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpRight,
   CheckSquare,
   ChevronDown,
@@ -12,18 +13,22 @@ import {
   Download,
   Eye,
   EyeOff,
+  FolderOpen,
   ImagePlus,
   Layers,
   Lightbulb,
   Maximize2,
   Move,
   Plus,
-  Printer,
   RotateCcw,
   Route,
+  Share2,
   SlidersHorizontal,
+  Sparkles,
   Square,
+  Star,
   Trash2,
+  Undo2,
   Wrench,
   X,
   ZoomIn,
@@ -36,6 +41,12 @@ import {
   DEFAULT_PRE_POUR_CHECKLIST,
   findPowerSignalProximityCm,
 } from '../data/ceilingCatalog';
+import { jsPDF } from 'jspdf';
+import { buildApiUrl } from '../utils/apiUrl';
+import {
+  downloadPdfBlob,
+  shareOrDownloadPdf,
+} from '../utils/exportHelpers';
 import {
   CeilingElement,
   CeilingElementType,
@@ -46,6 +57,13 @@ import {
   PrePourCheckItem,
 } from '../types/ceiling';
 import { ATTRIBUTION_TEXT, ProjectPointEntry } from '../types/points';
+import {
+  loadClientProfiles,
+  loadSavedProjects,
+  saveProjectToStore,
+  SavedProjectMeta,
+} from '../utils/projectStore';
+import { useSubBackHandler } from '../utils/subBackRegistry';
 import { usePinchZoom } from '../utils/usePinchZoom';
 import { Ceiling360Viewer } from './Ceiling360Viewer';
 
@@ -96,13 +114,31 @@ function resolveBgLayersFromPayload(p: Partial<CeilingSavedPayload>): Background
 }
 
 interface CeilingPlanWorkspaceProps {
-  onTransferToPoints: (newEntries: ProjectPointEntry[]) => void;
+  onTransferToPoints?: (newEntries: ProjectPointEntry[]) => void;
+  onSavePointsProjectDirectly?: (
+    entries: ProjectPointEntry[],
+    customerName: string,
+    title: string
+  ) => void;
+  savedProjects?: SavedProjectMeta[];
+  favoriteProjectIds?: string[];
+  onToggleFavoriteProject?: (id: string) => void;
+  onDeleteSavedProject?: (proj: SavedProjectMeta) => void;
+  onSelectSavedProject?: (proj: SavedProjectMeta) => void;
+  onStartNewProject?: () => void;
   externalSeed?: CeilingSavedPayload | null;
   onStateSnapshot?: (payload: CeilingSavedPayload) => void;
 }
 
 export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   onTransferToPoints,
+  onSavePointsProjectDirectly,
+  savedProjects,
+  favoriteProjectIds = [],
+  onToggleFavoriteProject,
+  onDeleteSavedProject,
+  onSelectSavedProject,
+  onStartNewProject,
   externalSeed,
   onStateSnapshot,
 }) => {
@@ -161,6 +197,56 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   const [bgMoveMode, setBgMoveMode] = useState(false);
   const [showBgPopover, setShowBgPopover] = useState(false);
 
+  const [screenMode, setScreenMode] = useState<'saved_list' | 'editor'>(() =>
+    externalSeed ? 'editor' : 'saved_list'
+  );
+  const [undoStack, setUndoStack] = useState<
+    { rooms: CeilingRoom[]; walls: CeilingWall[]; elements: CeilingElement[]; pipes: PipePath[] }[]
+  >([]);
+  const pushUndo = () => {
+    setUndoStack((prev) => [
+      ...prev.slice(-14),
+      {
+        rooms: rooms.map((r) => ({ ...r })),
+        walls: walls.map((w) => ({ ...w })),
+        elements: elements.map((e) => ({ ...e })),
+        pipes: pipes.map((p) => ({ ...p, points: p.points.map((pt) => ({ ...pt })) })),
+      },
+    ]);
+  };
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRooms(prev.rooms);
+    setWalls(prev.walls);
+    setElements(prev.elements);
+    setPipes(prev.pipes);
+    setSelectedElementId(null);
+  };
+
+  // Inline Transfer-to-Points modal state (saves directly WITHOUT leaving Ceiling Plan)
+  const [transferModalItems, setTransferModalItems] = useState<ProjectPointEntry[] | null>(null);
+  const [transferCustomerName, setTransferCustomerName] = useState('');
+  const [transferProjectTitle, setTransferProjectTitle] = useState('كشف نقاط مخطط السقف');
+  const [isAiConverting, setIsAiConverting] = useState(false);
+
+  const ceilingSavedList = useMemo(() => {
+    const src = savedProjects ?? loadSavedProjects();
+    return src.filter((p) => p.section === 'ceiling');
+  }, [savedProjects, screenMode]);
+
+  const savedClientNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of loadClientProfiles()) {
+      if (c.nameAr.trim()) set.add(c.nameAr.trim());
+    }
+    for (const p of savedProjects ?? loadSavedProjects()) {
+      if (p.customerName?.trim()) set.add(p.customerName.trim());
+    }
+    return Array.from(set);
+  }, [savedProjects, transferModalItems]);
+
   const activeBgLayer = useMemo(
     () => bgLayers.find((b) => b.id === selectedBgId) ?? bgLayers[0] ?? null,
     [bgLayers, selectedBgId]
@@ -178,6 +264,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       setBgLayers(nextLayers);
       setSelectedBgId(nextLayers[0]?.id ?? null);
       setSelectedRoomId(externalSeed.rooms[0]?.id ?? null);
+      setScreenMode('editor');
     }
   }, [externalSeed]);
 
@@ -189,6 +276,12 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   // 360° Viewer Modal & Lighting feedback
   const [show360, setShow360] = useState(false);
   const [lightToast, setLightToast] = useState<string | null>(null);
+  const showNotice = (msg: string) => {
+    setLightToast(msg);
+    window.setTimeout(() => {
+      setLightToast((cur) => (cur === msg ? null : cur));
+    }, 3000);
+  };
 
   const [visibleTypes, setVisibleTypes] = useState<Record<string, boolean>>(() => {
     const map: Record<string, boolean> = { pipe_power: true, pipe_signal: true };
@@ -252,13 +345,53 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   }, []);
 
   const dragRef = useRef<
-    | { kind: 'element'; id: string; startXM: number; startYM: number; origXM: number; origYM: number }
+    | { kind: 'element'; id: string; startXM: number; startYM: number; origXM: number; origYM: number; moved?: boolean }
     | { kind: 'room'; id: string; startXM: number; startYM: number; origXM: number; origYM: number }
     | { kind: 'resize_room'; id: string; origXM: number; origYM: number }
     | { kind: 'bg'; id: string; startXM: number; startYM: number; origXM: number; origYM: number }
+    | { kind: 'pipe_draw'; pipeKind: 'power' | 'signal' }
     | { kind: 'pan'; startClientX: number; startClientY: number; origPanX: number; origPanY: number }
     | null
   >(null);
+
+  useSubBackHandler(
+    Boolean(transferModalItems) ||
+      Boolean(addModalTab) ||
+      showBgPopover ||
+      show360 ||
+      (showToolsDrawer && typeof window !== 'undefined' && window.innerWidth < 1024) ||
+      (showSummaryDrawer && typeof window !== 'undefined' && window.innerWidth < 1280) ||
+      screenMode === 'editor',
+    () => {
+      if (transferModalItems) {
+        setTransferModalItems(null);
+        return;
+      }
+      if (addModalTab) {
+        setAddModalTab(null);
+        return;
+      }
+      if (showBgPopover) {
+        setShowBgPopover(false);
+        return;
+      }
+      if (show360) {
+        setShow360(false);
+        return;
+      }
+      if (showToolsDrawer && typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setShowToolsDrawer(false);
+        return;
+      }
+      if (showSummaryDrawer && typeof window !== 'undefined' && window.innerWidth < 1280) {
+        setShowSummaryDrawer(false);
+        return;
+      }
+      if (screenMode === 'editor') {
+        setScreenMode('saved_list');
+      }
+    }
+  );
 
   useEffect(() => {
     const primaryBg = bgLayers[0] ?? null;
@@ -417,10 +550,56 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         setBgLayers((prev) => [...prev, newLayer]);
         setSelectedBgId(newLayer.id);
         setBgMoveMode(true);
+        showNotice('تم إدراج الصورة كخلفية جاهزة للرسم فوقها');
       }
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const handleAnalyzeBgWithAi = async () => {
+    if (!activeBgLayer) {
+      showNotice('ارفع صورة السقف أو الرسم الورقي أولاً');
+      return;
+    }
+    if (!navigator.onLine) {
+      setBgMoveMode(false);
+      showNotice('لا يوجد إنترنت — تم تفعيل وضع الرسم اليدوي فوق الصورة');
+      return;
+    }
+    setIsAiConverting(true);
+    try {
+      const res = await fetch(buildApiUrl('/api/ceiling-analyze'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl: activeBgLayer.url }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'unavailable');
+      }
+      const data = (await res.json()) as {
+        rooms?: CeilingRoom[];
+        elements?: CeilingElement[];
+      };
+      if (Array.isArray(data.rooms) && data.rooms.length > 0) {
+        pushUndo();
+        setRooms(data.rooms);
+        if (Array.isArray(data.elements)) setElements(data.elements);
+        showNotice('تم تحويل الصورة إلى مخطط تفاعلي بنجاح');
+      } else {
+        throw new Error('لم يُعثر على غرف واضحة في الصورة');
+      }
+    } catch (err) {
+      setBgMoveMode(false);
+      const msg =
+        err instanceof Error && err.message && err.message !== 'unavailable'
+          ? err.message
+          : 'الذكاء الاصطناعي غير متوفر حالياً';
+      showNotice(`${msg} — تم الإبقاء على الصورة للرسم اليدوي فوقها`);
+    } finally {
+      setIsAiConverting(false);
+    }
   };
 
   const handleAddRoom = (e: React.FormEvent) => {
@@ -473,6 +652,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         });
       }
     }
+    pushUndo();
     setElements((prev) => [...prev, ...created]);
     setLightToast(`مساحة ${room.nameAr} (${areaM2} م²): تم توزيع ${created.length} نقطة إنارة`);
     window.setTimeout(() => setLightToast(null), 3200);
@@ -518,6 +698,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     const pos = clientToMeters(e.clientX, e.clientY);
 
     if (activeTool.kind === 'element') {
+      pushUndo();
       const def = CEILING_ELEMENTS[activeTool.type];
       const countSame = elements.filter((el) => el.type === activeTool.type).length;
       const newId = `el_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -536,7 +717,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       ]);
       setSelectedElementId(newId);
     } else if (activeTool.kind === 'pipe') {
-      setPendingPipePoints((prev) => [...prev, pos]);
+      // Pipe drawing handled via smooth finger drag onPointerDown/Move/Up
+      setSelectedElementId(null);
     } else {
       setSelectedElementId(null);
     }
@@ -805,10 +987,44 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       });
     }
 
-    onTransferToPoints(transferred);
+    if (transferred.length === 0) {
+      showNotice('لا توجد عناصر أو أنابيب للترحيل بعد');
+      return;
+    }
+    setTransferModalItems(transferred);
+    setTransferProjectTitle(`كشف نقاط السقف — ${new Date().toLocaleDateString('ar-IQ')}`);
   };
 
-  const handleExportCeilingPng = () => {
+  const handleConfirmInlineTransfer = () => {
+    if (!transferModalItems || transferModalItems.length === 0) return;
+    const cleanTitle = transferProjectTitle.trim() || 'كشف نقاط مخطط السقف';
+    const cleanCustomer = transferCustomerName.trim();
+    if (onSavePointsProjectDirectly) {
+      onSavePointsProjectDirectly(transferModalItems, cleanCustomer, cleanTitle);
+    } else {
+      const totalPts = transferModalItems.reduce(
+        (acc, item) => acc + item.quantity * item.selectedPointsPerUnit,
+        0
+      );
+      saveProjectToStore({
+        id: `pts_ceil_${Date.now()}`,
+        nameAr: cleanTitle,
+        customerName: cleanCustomer || undefined,
+        section: 'points',
+        updatedAt: Date.now(),
+        summaryAr: `${totalPts} نقطة · ${transferModalItems.length} بند (من مخطط السقف)`,
+        payload: {
+          entries: transferModalItems,
+          title: cleanTitle,
+          pointPrice: 5000,
+        },
+      });
+    }
+    setTransferModalItems(null);
+    showNotice('تم حفظ الكشف داخل ملفات حاسبة النقاط بنجاح دون مغادرة المخطط');
+  };
+
+  const handleExportCeilingPng = (mode: 'download' | 'share' = 'download') => {
     const svgEl = svgRef.current;
     if (!svgEl) return;
 
@@ -822,14 +1038,17 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     const url = URL.createObjectURL(svgBlob);
 
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
       const w = 1120;
       const h = 860;
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+      if (!ctx) {
+        URL.revokeObjectURL(url);
+        return;
+      }
 
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(0, 0, w, h);
@@ -861,10 +1080,33 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       ctx.fillText(ATTRIBUTION_TEXT, w / 2, h - 19);
 
       URL.revokeObjectURL(url);
-      const link = document.createElement('a');
-      link.download = `ceiling_plan_${Date.now()}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+      const dataUrl = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const pdfW = pdf.internal.pageSize.getWidth();
+      const pdfH = pdf.internal.pageSize.getHeight();
+      const margin = 6;
+      const maxW = pdfW - margin * 2;
+      const maxH = pdfH - margin * 2;
+      const imgAspect = w / h;
+      let drawW = maxW;
+      let drawH = drawW / imgAspect;
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = drawH * imgAspect;
+      }
+      pdf.addImage(dataUrl, 'PNG', (pdfW - drawW) / 2, (pdfH - drawH) / 2, drawW, drawH);
+      const fileName = `ceiling_plan_${Date.now()}.pdf`;
+      if (mode === 'share') {
+        await shareOrDownloadPdf(
+          pdf,
+          fileName,
+          'مخطط السقف قبل الصب',
+          `مخطط السقف قبل الصب — ${ATTRIBUTION_TEXT}`
+        );
+      } else {
+        downloadPdfBlob(pdf, fileName);
+        showNotice('تم تنزيل مخطط السقف بصيغة PDF بنجاح');
+      }
     };
     img.src = url;
   };
@@ -879,11 +1121,168 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     lengthM: 9,
   };
 
+  const handleNewCeilingPlan = () => {
+    pushUndo();
+    setRooms(DEFAULT_CEILING_ROOMS);
+    setWalls([]);
+    setElements([]);
+    setPipes([]);
+    setBgLayers([]);
+    setSelectedBgId(null);
+    setSelectedElementId(null);
+    setSelectedRoomId(DEFAULT_CEILING_ROOMS[0]?.id ?? null);
+    onStartNewProject?.();
+    setScreenMode('editor');
+  };
+
+  const handleOpenSavedCeiling = (proj: SavedProjectMeta) => {
+    const p = proj.payload as CeilingSavedPayload | undefined;
+    if (p) {
+      setRooms(p.rooms ?? DEFAULT_CEILING_ROOMS);
+      setWalls(p.walls ?? []);
+      setActiveStage(p.stage ?? 'ceiling');
+      setElements(p.elements ?? []);
+      setPipes(p.pipes ?? []);
+      setChecklist(p.checklist ?? DEFAULT_PRE_POUR_CHECKLIST);
+      const nextLayers = resolveBgLayersFromPayload(p);
+      setBgLayers(nextLayers);
+      setSelectedBgId(nextLayers[0]?.id ?? null);
+      setSelectedRoomId(p.rooms?.[0]?.id ?? null);
+    }
+    setUndoStack([]);
+    setSelectedElementId(null);
+    onSelectSavedProject?.(proj);
+    setScreenMode('editor');
+  };
+
+  if (screenMode === 'saved_list') {
+    return (
+      <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 overflow-y-auto">
+        <div className="max-w-2xl w-full mx-auto px-3 sm:px-5 py-4 pb-20 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base sm:text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <FolderOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                <span>مخططات السقف المحفوظة ({ceilingSavedList.length})</span>
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                افتح مخططاً سابقاً أو اضغط (+) لإنشاء مخطط جديد
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleNewCeilingPlan}
+              className="flex items-center gap-1.5 px-4 h-11 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold shadow-md cursor-pointer shrink-0 active:scale-95 transition-transform"
+            >
+              <Plus className="w-5 h-5" />
+              <span>جديد</span>
+            </button>
+          </div>
+
+          {ceilingSavedList.length === 0 ? (
+            <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3 shadow-sm">
+              <Layers className="w-11 h-11 text-blue-500/70 mx-auto" />
+              <div className="space-y-1">
+                <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                  لا توجد مخططات سقف محفوظة بعد
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  اضغط على (+) لبدء رسم مخطط سقف جديد.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleNewCeilingPlan}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>إنشاء مخطط جديد</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {ceilingSavedList.map((proj) => {
+                const isFav = favoriteProjectIds.includes(proj.id);
+                return (
+                  <div
+                    key={proj.id}
+                    onClick={() => handleOpenSavedCeiling(proj)}
+                    className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-blue-500/80 rounded-2xl p-3.5 flex items-center justify-between gap-2 cursor-pointer shadow-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {proj.nameAr}
+                        </span>
+                        {isFav && <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                        {proj.customerName ? `${proj.customerName} · ` : ''}
+                        {new Date(proj.updatedAt).toLocaleDateString('ar-IQ')}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavoriteProject?.(proj.id);
+                        }}
+                        className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-blue-50 dark:hover:bg-[#2a3340] cursor-pointer"
+                      >
+                        <Star
+                          className={`w-4 h-4 ${
+                            isFav ? 'text-amber-400 fill-amber-400' : 'text-slate-400'
+                          }`}
+                        />
+                      </button>
+                      {onDeleteSavedProject && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteSavedProject(proj);
+                          }}
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
       {/* Compact Icon-Only Top Action Toolbar */}
       <div className="relative flex items-center justify-between gap-2 px-3 py-1.5 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 print:hidden">
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setScreenMode('saved_list')}
+            title="رجوع إلى قائمة المخططات"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            <ArrowRight className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            title="تراجع خطوة"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 disabled:opacity-35 cursor-pointer"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={() => setShowToolsDrawer((s) => !s)}
@@ -975,6 +1374,15 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               </button>
               <button
                 type="button"
+                onClick={handleAnalyzeBgWithAi}
+                disabled={isAiConverting}
+                title="تحويل الصورة إلى مخطط بالذكاء الاصطناعي (أو الرسم اليدوي بدون إنترنت)"
+                className="flex items-center justify-center w-8 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white cursor-pointer"
+              >
+                <Sparkles className={`w-4 h-4 ${isAiConverting ? 'animate-pulse' : ''}`} />
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowBgPopover((p) => !p)}
                 title="تعديل حجم وشفافية وموقع الصورة"
                 className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
@@ -1031,19 +1439,21 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           </button>
           <button
             type="button"
-            onClick={handleExportCeilingPng}
-            title="حفظ المخطط كصورة PNG"
+            onClick={() => handleExportCeilingPng('download')}
+            title="تنزيل المخطط PDF"
+            aria-label="تنزيل المخطط PDF"
             className="flex items-center justify-center w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
           >
             <Download className="w-4 h-4" />
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            title="طباعة أو حفظ PDF"
-            className="flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-800 dark:text-slate-100 cursor-pointer"
+            onClick={() => handleExportCeilingPng('share')}
+            title="مشاركة المخطط PDF"
+            aria-label="مشاركة المخطط PDF"
+            className="flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-blue-700 dark:text-blue-400 cursor-pointer"
           >
-            <Printer className="w-4 h-4" />
+            <Share2 className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -1662,6 +2072,14 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleSvgDrop}
               onPointerDown={(e) => {
+                if (activeTool.kind === 'pipe') {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setSelectedElementId(null);
+                  const pos = clientToMeters(e.clientX, e.clientY);
+                  setPendingPipePoints([pos]);
+                  dragRef.current = { kind: 'pipe_draw', pipeKind: activeTool.pipeKind };
+                  return;
+                }
                 if (activeTool.kind === 'select') {
                   e.currentTarget.setPointerCapture(e.pointerId);
                   dragRef.current = {
@@ -1676,6 +2094,17 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               onPointerMove={(e) => {
                 const drag = dragRef.current;
                 if (!drag) return;
+                if (drag.kind === 'pipe_draw') {
+                  const pos = clientToMeters(e.clientX, e.clientY);
+                  setPendingPipePoints((prev) => {
+                    const last = prev[prev.length - 1];
+                    if (!last || Math.hypot(pos.xM - last.xM, pos.yM - last.yM) >= 0.2) {
+                      return [...prev, pos];
+                    }
+                    return prev;
+                  });
+                  return;
+                }
                 if (drag.kind === 'pan') {
                   setPan({
                     x: drag.origPanX + (e.clientX - drag.startClientX),
@@ -1711,6 +2140,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 const dx = pos.xM - drag.startXM;
                 const dy = pos.yM - drag.startYM;
                 if (drag.kind === 'element') {
+                  if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+                    drag.moved = true;
+                  }
                   setElements((prev) =>
                     prev.map((el) =>
                       el.id === drag.id
@@ -1739,6 +2171,22 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               onPointerUp={(e) => {
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                   e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                const drag = dragRef.current;
+                if (drag?.kind === 'pipe_draw') {
+                  setPendingPipePoints((pts) => {
+                    if (pts.length >= 2) {
+                      pushUndo();
+                      const newPipe: PipePath = {
+                        id: `pipe_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                        kind: drag.pipeKind,
+                        points: pts,
+                        labelAr: drag.pipeKind === 'power' ? 'مسار قدرة' : 'مسار إشارة',
+                      };
+                      setPipes((prev) => [...prev, newPipe]);
+                    }
+                    return [];
+                  });
                 }
                 dragRef.current = null;
               }}
@@ -1984,10 +2432,15 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     key={el.id}
                     transform={`translate(${cx}, ${cy})`}
                     onClick={(e) => {
+                      if (activeTool.kind === 'pipe') return;
                       e.stopPropagation();
-                      setSelectedElementId(el.id);
+                      setSelectedElementId((cur) => (cur === el.id ? null : el.id));
                     }}
                     onPointerDown={(e) => {
+                      if (activeTool.kind === 'pipe') {
+                        // Let pipe finger-drag start right on top of lamps/elements!
+                        return;
+                      }
                       e.stopPropagation();
                       setSelectedElementId(el.id);
                       const pos = clientToMeters(e.clientX, e.clientY);
@@ -1998,9 +2451,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                         startYM: pos.yM,
                         origXM: el.xM,
                         origYM: el.yM,
+                        moved: false,
                       };
                     }}
-                    className="cursor-move"
+                    className={activeTool.kind === 'pipe' ? 'cursor-crosshair' : 'cursor-move'}
                   >
                     {isSel && (
                       <circle r="20" fill="none" stroke="#38bdf8" strokeWidth="2.5" />
@@ -2551,6 +3005,145 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           }}
           onClose={() => setShow360(false)}
         />
+      )}
+
+      {/* Inline Transfer to Points Modal (Saves directly without leaving Ceiling Plan!) */}
+      {transferModalItems && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-3 backdrop-blur-[2px]"
+          onClick={() => setTransferModalItems(null)}
+        >
+          <div
+            className="w-full max-w-md max-h-[85vh] flex flex-col rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-2xl overflow-hidden text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-100 dark:border-[#303947]">
+              <h3 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                تحويل وحفظ في حاسبة النقاط
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTransferModalItems(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+              <div className="space-y-1.5">
+                <label className="font-bold text-slate-700 dark:text-slate-300">اسم الكشف</label>
+                <input
+                  type="text"
+                  value={transferProjectTitle}
+                  onChange={(e) => setTransferProjectTitle(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="font-bold text-slate-700 dark:text-slate-300">
+                  اسم الزبون (اختر أو اكتب اسماً جديداً)
+                </label>
+                <input
+                  type="text"
+                  value={transferCustomerName}
+                  onChange={(e) => setTransferCustomerName(e.target.value)}
+                  placeholder="مثال: أبو محمد"
+                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold"
+                />
+                {savedClientNames.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {savedClientNames.map((cn) => (
+                      <button
+                        key={cn}
+                        type="button"
+                        onClick={() => setTransferCustomerName(cn)}
+                        className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
+                          transferCustomerName === cn
+                            ? 'bg-blue-600 border-blue-500 text-white'
+                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {cn}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="font-extrabold text-slate-800 dark:text-slate-200">
+                  تعديل النقاط قبل الحفظ ({transferModalItems.length} بند)
+                </div>
+                {transferModalItems.map((entry, idx) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947]"
+                  >
+                    <div className="min-w-0 flex-1 font-bold text-slate-800 dark:text-slate-100 truncate">
+                      {entry.nameAr}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="number"
+                        min={0.5}
+                        step={0.5}
+                        value={entry.quantity}
+                        onChange={(e) => {
+                          const q = Math.max(0.5, Number(e.target.value) || 0.5);
+                          setTransferModalItems((prev) =>
+                            prev
+                              ? prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it))
+                              : null
+                          );
+                        }}
+                        title="الكمية"
+                        className="w-14 px-1.5 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-center font-mono-tech font-bold"
+                      />
+                      <span className="text-[10px] text-slate-500">×</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={entry.selectedPointsPerUnit}
+                        onChange={(e) => {
+                          const pts = Math.max(0, Number(e.target.value) || 0);
+                          setTransferModalItems((prev) =>
+                            prev
+                              ? prev.map((it, i) =>
+                                  i === idx ? { ...it, selectedPointsPerUnit: pts } : it
+                                )
+                              : null
+                          );
+                        }}
+                        title="النقاط"
+                        className="w-14 px-1.5 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-center font-mono-tech font-bold text-blue-600 dark:text-blue-400"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-3 border-t border-blue-100 dark:border-[#303947] flex gap-2">
+              <button
+                type="button"
+                onClick={handleConfirmInlineTransfer}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer"
+              >
+                حفظ في ملفات النقاط
+              </button>
+              <button
+                type="button"
+                onClick={() => setTransferModalItems(null)}
+                className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

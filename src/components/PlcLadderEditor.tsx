@@ -11,6 +11,7 @@ import {
   LadderRung,
   PlcSimulationSnapshot,
 } from '../types/plc';
+import { AppSelect } from './AppSelect';
 
 interface PlcLadderEditorProps {
   rungs: LadderRung[];
@@ -255,46 +256,43 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
             <span className="text-sm font-extrabold text-blue-700 dark:text-blue-300">
               تعديل العنصر:
             </span>
-            <select
+            <AppSelect
               value={editingCell.address}
-              onChange={(e) =>
+              onChange={(val) =>
                 onUpdateCell(editing.rungId, editing.zone, editing.slotIndex, {
-                  address: e.target.value,
+                  address: val,
                 })
               }
-              className="px-3 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-bold text-slate-900 dark:text-slate-100"
-            >
-              {(editingCell.kind === 'NO' || editingCell.kind === 'NC') &&
-                CONTACT_ADDRESSES.map((opt) => (
-                  <option key={opt.address} value={opt.address}>
-                    {opt.labelAr}
-                  </option>
-                ))}
-              {(editingCell.kind === 'COIL' || editingCell.kind === 'COIL_SET') &&
-                COIL_ADDRESSES.map((opt) => (
-                  <option key={opt.address} value={opt.address}>
-                    {opt.labelAr}
-                  </option>
-                ))}
-              {editingCell.kind === 'COIL_RESET' &&
-                RESET_ADDRESSES.map((opt) => (
-                  <option key={opt.address} value={opt.address}>
-                    {opt.labelAr}
-                  </option>
-                ))}
-              {editingCell.kind === 'TIMER_TON' && (
-                <>
-                  <option value="T0">T0 (مؤقت 0)</option>
-                  <option value="T1">T1 (مؤقت 1)</option>
-                </>
-              )}
-              {editingCell.kind === 'COUNTER_CTU' && (
-                <>
-                  <option value="C0">C0 (عدّاد 0)</option>
-                  <option value="C1">C1 (عدّاد 1)</option>
-                </>
-              )}
-            </select>
+              options={
+                editingCell.kind === 'NO' || editingCell.kind === 'NC'
+                  ? CONTACT_ADDRESSES.map((opt) => ({
+                      value: opt.address,
+                      label: opt.labelAr,
+                    }))
+                  : editingCell.kind === 'COIL' || editingCell.kind === 'COIL_SET'
+                  ? COIL_ADDRESSES.map((opt) => ({
+                      value: opt.address,
+                      label: opt.labelAr,
+                    }))
+                  : editingCell.kind === 'COIL_RESET'
+                  ? RESET_ADDRESSES.map((opt) => ({
+                      value: opt.address,
+                      label: opt.labelAr,
+                    }))
+                  : editingCell.kind === 'TIMER_TON'
+                  ? [
+                      { value: 'T0', label: 'T0 (مؤقت 0)' },
+                      { value: 'T1', label: 'T1 (مؤقت 1)' },
+                    ]
+                  : editingCell.kind === 'COUNTER_CTU'
+                  ? [
+                      { value: 'C0', label: 'C0 (عدّاد 0)' },
+                      { value: 'C1', label: 'C1 (عدّاد 1)' },
+                    ]
+                  : []
+              }
+              className="min-w-[160px]"
+            />
 
             {(editingCell.kind === 'TIMER_TON' || editingCell.kind === 'COUNTER_CTU') && (
               <label className="flex items-center gap-2 text-sm font-bold text-slate-800 dark:text-slate-200">

@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Bell,
   Box,
   Calculator,
   CheckSquare,
-  Copy,
   Download,
   Eraser,
   FilePlus2,
@@ -15,15 +15,14 @@ import {
   Moon,
   Play,
   Plus,
-  Printer,
   Redo2,
   RotateCcw,
   Save,
+  Share2,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Square,
-  Star,
   Sun,
   Trash2,
   Type,
@@ -50,12 +49,17 @@ import {
   EngineeringCalcSavedPayload,
   EngineeringCalcWorkspace,
 } from './components/EngineeringCalcWorkspace';
+import { FaultsWorkspace } from './components/FaultsWorkspace';
 import { InspectorCalculatorPanel } from './components/InspectorCalculatorPanel';
 import { InventoryWorkspace } from './components/InventoryWorkspace';
 import { MathCalculatorWorkspace } from './components/MathCalculatorModal';
+import { NotesWorkspace } from './components/NotesWorkspace';
 import { PanelBoardWorkspace } from './components/PanelBoardWorkspace';
 import { PlcSavedPayload, PlcWorkspace } from './components/PlcWorkspace';
 import { PointsCalculatorWorkspace } from './components/PointsCalculatorWorkspace';
+import { QuickFabActionId, QuickFabMenu } from './components/QuickFabMenu';
+import { QuickNoteModal } from './components/QuickNoteModal';
+import { RecycleBinModal, TrashFilterId } from './components/RecycleBinModal';
 import { SolarSavedPayload, SolarWorkspace } from './components/SolarWorkspace';
 import { StartLaunchAction, StartScreen } from './components/StartScreen';
 import { SwipeableSavedProjectCard } from './components/SwipeableSavedProjectCard';
@@ -88,6 +92,24 @@ import {
 } from './types/circuit';
 import { PanelSavedPayload } from './types/panel';
 import { ProjectPointEntry } from './types/points';
+import type { ElectricalFaultItem, FaultUsageMap } from './types/faults';
+import type { FieldNote, NoteTemplate } from './types/notes';
+import {
+  loadCustomFaults,
+  loadFaultUsage,
+  loadNotes,
+  saveCustomFaults,
+  saveFaultUsage,
+  saveNotes,
+} from './utils/notesFaultsStore';
+import {
+  getTrashCounts,
+  popStagedTrashEntry,
+  StagedTrashEntry,
+  stageItemForTrash,
+  TRASH_UPDATED_EVENT,
+} from './utils/trashStaging';
+import type { InventoryItem } from './types/inventory';
 import {
   AppSectionId,
   deleteProjectFromStore,
@@ -108,6 +130,7 @@ import {
   WorkshopSettings,
 } from './utils/workshopSettings';
 import { initPWAManager, PWAUpdateBanner } from './utils/pwaManager';
+import { runTopSubBackHandler } from './utils/subBackRegistry';
 
 const STORAGE_KEY = 'electrician_workshop_v1';
 const POINTS_ENTRIES_STORAGE_KEY = 'electrician_points_entries_v1';
@@ -168,6 +191,8 @@ const SECTION_THEMES: Record<
   panel: UNIFIED_LIGHT_THEME,
   inventory: UNIFIED_LIGHT_THEME,
   math_calc: UNIFIED_LIGHT_THEME,
+  notes: UNIFIED_LIGHT_THEME,
+  faults: UNIFIED_LIGHT_THEME,
 };
 
 function cloneExercise(ex: ExerciseDefinition): {
@@ -286,12 +311,23 @@ export default function App() {
   const [favoriteProjectIds, setFavoriteProjectIds] = useState<string[]>(() =>
     loadFavoriteProjectIds()
   );
-  const [deletedProjectUndo, setDeletedProjectUndo] = useState<SavedProjectMeta | null>(null);
+  const [deletedProjectUndo, setDeletedProjectUndo] = useState<{
+    project: SavedProjectMeta;
+    trashId?: string;
+  } | null>(null);
   const deletedProjectTimerRef = useRef<number | null>(null);
 
   const handleDeleteSavedProjectWithUndo = useCallback((proj: SavedProjectMeta) => {
+    const staged = stageItemForTrash({
+      originalId: proj.id,
+      itemName: proj.nameAr,
+      itemType: 'project',
+      sourceSection: proj.section,
+      locationLabel: proj.customerName || SECTION_NAMES_AR[proj.section],
+      payload: proj,
+    });
     setRecentProjects(deleteProjectFromStore(proj.id));
-    setDeletedProjectUndo(proj);
+    setDeletedProjectUndo({ project: proj, trashId: staged.id });
     if (deletedProjectTimerRef.current !== null) {
       window.clearTimeout(deletedProjectTimerRef.current);
     }
@@ -303,7 +339,10 @@ export default function App() {
 
   const handleUndoDeletedProject = useCallback(() => {
     if (!deletedProjectUndo) return;
-    setRecentProjects(saveProjectToStore(deletedProjectUndo));
+    if (deletedProjectUndo.trashId) {
+      popStagedTrashEntry(deletedProjectUndo.trashId);
+    }
+    setRecentProjects(saveProjectToStore(deletedProjectUndo.project));
     setDeletedProjectUndo(null);
     if (deletedProjectTimerRef.current !== null) {
       window.clearTimeout(deletedProjectTimerRef.current);
@@ -425,6 +464,268 @@ export default function App() {
   const [pointsTitleSeed, setPointsTitleSeed] = useState<string | undefined>(undefined);
   const [pointsPriceSeed, setPointsPriceSeed] = useState<number | undefined>(undefined);
 
+  // Phase 1: Notes & Electrical Faults offline state
+  const [notesList, setNotesList] = useState<FieldNote[]>(() => loadNotes());
+  const [customFaultsList, setCustomFaultsList] = useState<ElectricalFaultItem[]>(() =>
+    loadCustomFaults()
+  );
+  const [faultUsageMap, setFaultUsageMap] = useState<FaultUsageMap>(() => loadFaultUsage());
+  const [quickNoteModal, setQuickNoteModal] = useState<{
+    open: boolean;
+    note: FieldNote | null;
+    template: NoteTemplate | null;
+  }>({ open: false, note: null, template: null });
+  const [faultSeedFromNote, setFaultSeedFromNote] = useState<FieldNote | null>(null);
+  const [activeReminderNote, setActiveReminderNote] = useState<FieldNote | null>(null);
+  const [phase1Undo, setPhase1Undo] = useState<{
+    trashId: string;
+    label: string;
+    kind: 'note' | 'fault';
+  } | null>(null);
+  const phase1UndoTimerRef = useRef<number | null>(null);
+
+  const handleSaveNote = useCallback((note: FieldNote) => {
+    setNotesList((prev) => {
+      const exists = prev.some((n) => n.id === note.id);
+      const next = exists
+        ? prev.map((n) => (n.id === note.id ? note : n))
+        : [note, ...prev];
+      saveNotes(next);
+      return next;
+    });
+  }, []);
+
+  const handleDeleteNoteSoft = useCallback((note: FieldNote) => {
+    const staged = stageItemForTrash({
+      originalId: note.id,
+      itemName: note.title?.trim() || 'ملاحظة',
+      itemType: 'note',
+      sourceSection: 'notes',
+      locationLabel: note.location || note.projectName,
+      payload: note,
+    });
+    setNotesList((prev) => {
+      const next = prev.filter((n) => n.id !== note.id);
+      saveNotes(next);
+      return next;
+    });
+    setPhase1Undo({
+      trashId: staged.id,
+      label: staged.itemName,
+      kind: 'note',
+    });
+    if (phase1UndoTimerRef.current) window.clearTimeout(phase1UndoTimerRef.current);
+    phase1UndoTimerRef.current = window.setTimeout(() => setPhase1Undo(null), 5500);
+  }, []);
+
+  const handleSaveCustomFault = useCallback((fault: ElectricalFaultItem) => {
+    setCustomFaultsList((prev) => {
+      const exists = prev.some((f) => f.id === fault.id);
+      const next = exists
+        ? prev.map((f) => (f.id === fault.id ? fault : f))
+        : [fault, ...prev];
+      saveCustomFaults(next);
+      return next;
+    });
+  }, []);
+
+  const handleDeleteCustomFaultSoft = useCallback((fault: ElectricalFaultItem) => {
+    const staged = stageItemForTrash({
+      originalId: fault.id,
+      itemName: fault.name,
+      itemType: 'fault',
+      sourceSection: 'faults',
+      locationLabel: fault.location || fault.projectName,
+      payload: fault,
+    });
+    setCustomFaultsList((prev) => {
+      const next = prev.filter((f) => f.id !== fault.id);
+      saveCustomFaults(next);
+      return next;
+    });
+    setPhase1Undo({
+      trashId: staged.id,
+      label: staged.itemName,
+      kind: 'fault',
+    });
+    if (phase1UndoTimerRef.current) window.clearTimeout(phase1UndoTimerRef.current);
+    phase1UndoTimerRef.current = window.setTimeout(() => setPhase1Undo(null), 5500);
+  }, []);
+
+  const handleUndoPhase1Delete = useCallback(() => {
+    if (!phase1Undo) return;
+    const popped = popStagedTrashEntry(phase1Undo.trashId);
+    if (popped && popped.payload) {
+      if (popped.itemType === 'note') {
+        const restored = popped.payload as FieldNote;
+        setNotesList((prev) => {
+          const next = [restored, ...prev.filter((x) => x.id !== restored.id)];
+          saveNotes(next);
+          return next;
+        });
+      } else if (popped.itemType === 'fault') {
+        const restored = popped.payload as ElectricalFaultItem;
+        setCustomFaultsList((prev) => {
+          const next = [restored, ...prev.filter((x) => x.id !== restored.id)];
+          saveCustomFaults(next);
+          return next;
+        });
+      }
+    }
+    setPhase1Undo(null);
+  }, [phase1Undo]);
+
+  const handleLogFaultOccurrence = useCallback((faultId: string) => {
+    const nowIso = new Date().toISOString();
+    setFaultUsageMap((prev) => {
+      const cur = prev[faultId] ?? { count: 0, dates: [] };
+      const next: FaultUsageMap = {
+        ...prev,
+        [faultId]: {
+          count: cur.count + 1,
+          dates: [nowIso, ...cur.dates].slice(0, 50),
+        },
+      };
+      saveFaultUsage(next);
+      return next;
+    });
+  }, []);
+
+  const handleImportCustomFaults = useCallback((imported: ElectricalFaultItem[]) => {
+    setCustomFaultsList((prev) => {
+      const existingIds = new Set(prev.map((x) => x.id));
+      const merged = [
+        ...imported.map((f) => ({
+          ...f,
+          id: existingIds.has(f.id)
+            ? `custom_imp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+            : f.id,
+          isCustom: true,
+        })),
+        ...prev,
+      ];
+      saveCustomFaults(merged);
+      return merged;
+    });
+  }, []);
+
+  const handleConvertNoteToFault = useCallback((note: FieldNote) => {
+    setFaultSeedFromNote(note);
+    setActiveWorkName(SECTION_NAMES_AR.faults);
+    setActiveSection('faults');
+    setShowStartScreen(false);
+    if (!inWorkspaceHistoryRef.current) {
+      try {
+        window.history.pushState({ workshopSection: 'faults' }, '');
+        inWorkspaceHistoryRef.current = true;
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  // Offline in-app reminder watcher for Notes
+  useEffect(() => {
+    const checkDueReminders = () => {
+      const now = Date.now();
+      const due = notesList.find(
+        (n) =>
+          !n.done &&
+          n.reminderAt &&
+          !n.reminderNotified &&
+          new Date(n.reminderAt).getTime() <= now
+      );
+      if (due) {
+        const updatedNote: FieldNote = { ...due, reminderNotified: true };
+        setNotesList((prev) => {
+          const next = prev.map((x) => (x.id === due.id ? updatedNote : x));
+          saveNotes(next);
+          return next;
+        });
+        setActiveReminderNote(updatedNote);
+      }
+    };
+    checkDueReminders();
+    const timer = window.setInterval(checkDueReminders, 30000);
+    return () => window.clearInterval(timer);
+  }, [notesList]);
+
+  // Phase 2: Recycle Bin live counts, modal state, and universal restore handler
+  const [trashCounts, setTrashCounts] = useState(() => getTrashCounts());
+  const [recycleBinModal, setRecycleBinModal] = useState<{
+    open: boolean;
+    filter: TrashFilterId;
+  }>({ open: false, filter: 'all' });
+  const [inventoryReloadNonce, setInventoryReloadNonce] = useState(0);
+
+  useEffect(() => {
+    const syncTrash = () => setTrashCounts(getTrashCounts());
+    syncTrash();
+    window.addEventListener(TRASH_UPDATED_EVENT, syncTrash);
+    return () => window.removeEventListener(TRASH_UPDATED_EVENT, syncTrash);
+  }, []);
+
+  const handleOpenRecycleBin = useCallback((filter: TrashFilterId = 'all') => {
+    setRecycleBinModal({ open: true, filter });
+  }, []);
+
+  const handleRestoreTrashEntry = useCallback(
+    (entry: StagedTrashEntry, replacementProject?: { id?: string; name?: string }) => {
+      const popped = popStagedTrashEntry(entry.id);
+      if (!popped || !popped.payload) return;
+
+      if (popped.itemType === 'note') {
+        const rawNote = popped.payload as FieldNote;
+        const restoredNote: FieldNote = replacementProject
+          ? {
+              ...rawNote,
+              projectId: replacementProject.id,
+              projectName: replacementProject.name,
+              updatedAt: new Date().toISOString(),
+            }
+          : rawNote;
+        setNotesList((prev) => {
+          const next = [restoredNote, ...prev.filter((x) => x.id !== restoredNote.id)];
+          saveNotes(next);
+          return next;
+        });
+      } else if (popped.itemType === 'fault') {
+        const rawFault = popped.payload as ElectricalFaultItem;
+        const restoredFault: ElectricalFaultItem = replacementProject
+          ? {
+              ...rawFault,
+              projectName: replacementProject.name,
+              updatedAt: new Date().toISOString(),
+            }
+          : rawFault;
+        setCustomFaultsList((prev) => {
+          const next = [restoredFault, ...prev.filter((x) => x.id !== restoredFault.id)];
+          saveCustomFaults(next);
+          return next;
+        });
+      } else if (popped.itemType === 'project') {
+        const restoredProj = popped.payload as SavedProjectMeta;
+        setRecentProjects(saveProjectToStore(restoredProj));
+      } else if (popped.itemType === 'inventory_item') {
+        const restoredItem = popped.payload as InventoryItem;
+        try {
+          const key = 'electrician_inventory_items_v1';
+          const raw = localStorage.getItem(key);
+          const list = raw ? (JSON.parse(raw) as InventoryItem[]) : [];
+          const next = [
+            restoredItem,
+            ...(Array.isArray(list) ? list.filter((x) => x.id !== restoredItem.id) : []),
+          ];
+          localStorage.setItem(key, JSON.stringify(next));
+          setInventoryReloadNonce((n) => n + 1);
+        } catch {
+          // ignore
+        }
+      }
+    },
+    []
+  );
+
   // Live snapshots from child workspaces for Save Project
   const plcLiveRef = useRef<PlcSavedPayload | null>(null);
   const solarLiveRef = useRef<SolarSavedPayload | null>(null);
@@ -466,26 +767,44 @@ export default function App() {
     null | 'diagnostics' | 'calculator' | 'safety'
   >(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [circuitConfirmAction, setCircuitConfirmAction] = useState<
+    | null
+    | { type: 'new' }
+    | { type: 'clear_wires' }
+    | { type: 'clear_all' }
+    | { type: 'open_example'; example: ExerciseDefinition }
+    | { type: 'open_saved'; project: SavedProjectMeta }
+  >(null);
+  const circuitViewportCenterRef = useRef<{ x: number; y: number }>({ x: 320, y: 220 });
 
   const inWorkspaceHistoryRef = useRef(false);
   const ignoreNextPopRef = useRef(false);
+  const [showCircuitPalette, setShowCircuitPalette] = useState(false);
   const popStateSnapshotRef = useRef({
     showStartScreen: true,
+    showCircuitsHub: false,
+    bottomTab: 'home' as BottomNavTab,
     hasUnsavedChanges: false,
     showSaveModal: false,
     showSettingsModal: false,
     showOpenPicker: false,
     hasFloatingTool: false,
     showExportMenu: false,
+    showCircuitPalette: false,
+    hasCircuitConfirm: false,
   });
   popStateSnapshotRef.current = {
     showStartScreen,
+    showCircuitsHub,
+    bottomTab,
     hasUnsavedChanges,
     showSaveModal,
     showSettingsModal,
     showOpenPicker,
     hasFloatingTool: activeFloatingTool !== null,
     showExportMenu,
+    showCircuitPalette,
+    hasCircuitConfirm: circuitConfirmAction !== null,
   };
 
   const [pointsEntries, setPointsEntries] = useState<ProjectPointEntry[]>(() => {
@@ -562,7 +881,6 @@ export default function App() {
   const [activeWireColor, setActiveWireColor] = useState<WireColor>('#dc2626');
 
   // Toggleable Slim Side Dropdown & Standalone Floating Export Flag
-  const [showCircuitPalette, setShowCircuitPalette] = useState(false);
   const [isExportingSheet, setIsExportingSheet] = useState(false);
 
   const circuitSheetRef = useRef<HTMLDivElement | null>(null);
@@ -591,28 +909,17 @@ export default function App() {
       comps: PlacedComponent[],
       wrs: Wire[],
       anns: TextAnnotation[],
-      tb: SchematicTitleBlock
+      _tb: SchematicTitleBlock
     ) =>
       JSON.stringify({
-        components: comps.map((c) => ({
-          id: c.id,
-          type: c.type,
-          x: c.x,
-          y: c.y,
-          label: c.label,
-          settings: c.settings,
-          closed: c.state.closed,
-          spdtPos: c.state.spdtPos,
-          selectorPos: c.state.selectorPos,
-          isDark: c.state.isDark,
-          motionActive: c.state.motionActive,
-          leakageSim: c.state.leakageSim,
-          floatHigh: c.state.floatHigh,
-          timer24On: c.state.timer24On,
-        })),
-        wires: wrs,
-        annotations: anns,
-        titleBlock: tb,
+        componentIds: comps.map((c) => `${c.id}:${c.type}`).sort(),
+        wireIds: wrs
+          .map(
+            (w) =>
+              `${w.fromComponentId}.${w.fromTerminalId}->${w.toComponentId}.${w.toTerminalId}`
+          )
+          .sort(),
+        annotationIds: anns.map((a) => a.id).sort(),
       }),
     []
   );
@@ -649,21 +956,8 @@ export default function App() {
 
   useEffect(() => {
     if (showStartScreen || activeSection !== 'points') return;
-    const fp = JSON.stringify({
-      entries: pointsEntries,
-      title: pointsMetaRef.current.title,
-      pointPrice: pointsMetaRef.current.pointPrice,
-    });
-    if (baselineJsonRef.current === null) {
-      baselineJsonRef.current = fp;
-      baselineSnapshotRef.current = {
-        entries: pointsEntries.map((e) => ({ ...e })),
-        title: pointsMetaRef.current.title,
-        pointPrice: pointsMetaRef.current.pointPrice,
-      };
-    } else {
-      setHasUnsavedChanges(fp !== baselineJsonRef.current);
-    }
+    // Points manages its own save/discard prompt when exiting an open file back to saved_list
+    setHasUnsavedChanges(false);
   }, [showStartScreen, activeSection, pointsEntries]);
 
   const handleChildSnapshot = useCallback(
@@ -675,6 +969,11 @@ export default function App() {
       if (sec === 'panel') panelLiveRef.current = snap as PanelSavedPayload;
       if (sec === 'ledger') {
         ledgerLiveRef.current = snap as DebtLedgerSavedPayload;
+        return;
+      }
+
+      // Skip global section-exit confirmation for multi-file/branch sections
+      if (sec === 'calculator' || sec === 'ceiling') {
         return;
       }
 
@@ -942,10 +1241,11 @@ export default function App() {
 
   const handleAddTextAnnotation = () => {
     pushHistory();
+    const center = circuitViewportCenterRef.current;
     const newAnn: TextAnnotation = {
       id: `txt_${Date.now()}`,
-      x: 160 + (annotations.length % 4) * 30,
-      y: 80 + (annotations.length % 4) * 30,
+      x: center.x + ((annotations.length % 3) - 1) * 14,
+      y: center.y + ((annotations.length % 3) - 1) * 14,
       text: 'ملاحظة فنية',
       color: '#1e293b',
       fontSize: 14,
@@ -954,7 +1254,7 @@ export default function App() {
     setSelectedAnnotationId(newAnn.id);
     setSelectedComponentId(null);
     setSelectedWireId(null);
-    announceIconBenefit('إضافة نص: يمكنك سحبه وتعديل نصه ولونه فوق المخطط');
+    announceIconBenefit('تمت إضافة النص في منتصف الشاشة — اسحبه أو عدّل نصه');
   };
 
   const handleMoveAnnotation = (id: string, x: number, y: number) => {
@@ -1132,54 +1432,36 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [showStartScreen, activeSection, handleSelectAllComponents]);
 
-  const handleDeleteCurrentSelection = () => {
-    if (selectedWireId) {
-      handleDeleteWire(selectedWireId);
-      announceIconBenefit('تم حذف السلك المحدد');
-    } else if (selectedAnnotationId) {
-      handleDeleteAnnotation(selectedAnnotationId);
-      announceIconBenefit('تم حذف النص المحدد');
-    } else if (selectedComponentIds.length > 1) {
-      handleDeleteMultipleComponents(selectedComponentIds);
-    } else if (selectedComponentId) {
-      handleDeleteComponent(selectedComponentId);
-      announceIconBenefit('تم حذف القطعة المحددة');
-    } else {
-      announceIconBenefit('حذف العنصر: حدد قطعة أو سلكاً أولاً ثم اضغط حذف');
-    }
-  };
 
-  const handleDuplicateCurrentSelection = () => {
-    if (selectedComponentIds.length > 1) {
-      handleDuplicateMultipleComponents(selectedComponentIds);
-    } else if (selectedComponentId) {
-      handleDuplicateComponent(selectedComponentId);
-    } else {
-      announceIconBenefit('نسخ العنصر: حدد قطعة أولاً ثم اضغط نسخ');
-    }
-  };
-
-  const handleExportCircuitPdfOrImage = async (format: 'pdf' | 'png') => {
+  const handleExportCircuitPdfOrImage = async (format: 'pdf' | 'png' | 'share') => {
     if (!circuitSheetRef.current || isExportingSheet) return;
     setShowExportMenu(false);
     setIsExportingSheet(true);
     announceIconBenefit(
-      format === 'pdf'
+      format === 'share'
+        ? 'جاري تجهيز المخطط للإرسال...'
+        : format === 'pdf'
         ? `جاري تصدير ورقة المخطط (${titleBlock.paperSize ?? 'A4'}) بصيغة PDF...`
         : `جاري تصدير ورقة المخطط (${titleBlock.paperSize ?? 'A4'}) كصورة PNG...`
     );
     try {
-      await exportEngineeringSheetFile(
+      const result = await exportEngineeringSheetFile(
         circuitSheetRef.current,
         titleBlock.paperSize ?? 'A4',
         titleBlock.drawingNo || titleBlock.projectName || 'circuit',
         format
       );
       announceIconBenefit(
-        format === 'pdf' ? 'تم تنزيل ملف PDF الهندسي بنجاح' : 'تم تنزيل صورة المخطط بنجاح'
+        format === 'share'
+          ? result === 'shared'
+            ? 'تم فتح خيارات الإرسال'
+            : 'تم تنزيل ملف PDF للمشاركة'
+          : format === 'pdf'
+          ? 'تم تنزيل ملف PDF الهندسي بنجاح'
+          : 'تم تنزيل صورة المخطط بنجاح'
       );
     } catch {
-      announceIconBenefit('تعذر التصدير المباشر، استخدم زر الطباعة كبديل');
+      announceIconBenefit('تعذر تجهيز ملف المخطط حالياً، حاول مرة أخرى');
     } finally {
       setIsExportingSheet(false);
     }
@@ -1842,7 +2124,22 @@ export default function App() {
     [activeSection, hasUnsavedChanges, executeNavigation]
   );
 
-  // Support standard phone hardware/gesture Back button to exit workspace cleanly
+  // Keep a browser history guard when inside StartScreen sub-views (Circuits Hub / secondary tabs)
+  useEffect(() => {
+    if (!showStartScreen) return;
+    if (showCircuitsHub || bottomTab !== 'home') {
+      if (!inWorkspaceHistoryRef.current) {
+        try {
+          window.history.pushState({ workshopSection: 'start_subview' }, '');
+          inWorkspaceHistoryRef.current = true;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [showStartScreen, showCircuitsHub, bottomTab]);
+
+  // Support standard phone hardware/gesture Back button to exit sub-views & workspaces cleanly
   useEffect(() => {
     const onPopState = () => {
       if (ignoreNextPopRef.current) {
@@ -1850,15 +2147,45 @@ export default function App() {
         return;
       }
       const snap = popStateSnapshotRef.current;
-      if (snap.showStartScreen) return;
 
+      // 1. Always allow active nested views/modals inside any section to consume Back first
+      if (runTopSubBackHandler()) {
+        try {
+          window.history.pushState({ workshopSection: 'sub_back' }, '');
+          inWorkspaceHistoryRef.current = true;
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      // 2. If inside StartScreen secondary screens (Circuits Hub or non-home tab), go back to Home tab
+      if (snap.showStartScreen) {
+        if (snap.showCircuitsHub) {
+          setShowCircuitsHub(false);
+          inWorkspaceHistoryRef.current = false;
+          return;
+        }
+        if (snap.bottomTab !== 'home') {
+          setBottomTab('home');
+          inWorkspaceHistoryRef.current = false;
+          return;
+        }
+        return;
+      }
+
+      // 3. Close open App-level overlays/palettes before leaving the workspace
       if (
+        snap.hasCircuitConfirm ||
+        snap.showCircuitPalette ||
         snap.showSaveModal ||
         snap.showSettingsModal ||
         snap.showOpenPicker ||
         snap.hasFloatingTool ||
         snap.showExportMenu
       ) {
+        setCircuitConfirmAction(null);
+        setShowCircuitPalette(false);
         setShowSaveModal(false);
         setShowSettingsModal(false);
         setShowOpenPicker(false);
@@ -2045,6 +2372,80 @@ export default function App() {
     }
   }, [showStartScreen, activeSection, bottomTab, requestNavigation]);
 
+  const handleQuickFabAction = (action: QuickFabActionId) => {
+    switch (action) {
+      case 'new_note':
+        setQuickNoteModal({ open: true, note: null, template: null });
+        return;
+      case 'math_calc':
+        handleOpenMathCalcSection();
+        return;
+      case 'trash':
+        handleOpenRecycleBin('all');
+        return;
+      case 'points':
+        handleStartLaunch({ section: 'points', mode: 'new' });
+        return;
+      case 'new_debt':
+        handleStartLaunch({ section: 'ledger', mode: 'new' });
+        return;
+      case 'home_loads':
+        baselineJsonRef.current = null;
+        baselineSnapshotRef.current = null;
+        setHasUnsavedChanges(false);
+        activeProjectIdRef.current = null;
+        activeProjectNameRef.current = null;
+        activeCustomerNameRef.current = null;
+        setCalcSeed({
+          systemMode: 'ac_1ph',
+          calcTab: 'sizing',
+          loads: [],
+          voltage: 230,
+          cosPhi: 0.85,
+          lengthM: 20,
+          material: 'copper',
+          maxDropPct: 3,
+          ohmsKnownPair: 'VI',
+          ohmsV: 230,
+          ohmsI: 12,
+          ohmsR: 19.17,
+          ohmsP: 2760,
+          activeBranch: 'home_loads',
+          homePhase: '1ph',
+          homeVoltage: 230,
+          homeDiversityPct: 80,
+          homeLengthM: 25,
+          homeLoads: [],
+        });
+        setActiveWorkName('حساب الأحمال المنزلية');
+        setActiveSection('calculator');
+        setShowStartScreen(false);
+        if (!inWorkspaceHistoryRef.current) {
+          try {
+            window.history.pushState({ workshopSection: 'calculator' }, '');
+            inWorkspaceHistoryRef.current = true;
+          } catch {
+            // ignore history error
+          }
+        }
+        return;
+      case 'notes_section':
+        handleStartLaunch({ section: 'notes', mode: 'resume' });
+        return;
+      case 'calculator':
+      case 'faults':
+      case 'inventory':
+      case 'clients':
+      case 'ceiling':
+      case 'panel':
+      case 'solar':
+      case 'circuits':
+      case 'plc':
+        handleStartLaunch({ section: action, mode: 'resume' });
+        return;
+    }
+  };
+
   const activeTheme = SECTION_THEMES[activeSection];
   const headerDisplayTitle =
     activeWorkName ||
@@ -2053,22 +2454,6 @@ export default function App() {
       : null) ||
     SECTION_NAMES_AR[activeSection];
 
-  const isWorkspaceFavorited = activeProjectIdRef.current
-    ? favoriteProjectIds.includes(activeProjectIdRef.current)
-    : favoriteSections.includes(activeSection);
-
-  const handleToggleWorkspaceFavorite = () => {
-    const projId = activeProjectIdRef.current;
-    if (projId) {
-      const willAdd = !favoriteProjectIds.includes(projId);
-      handleToggleFavoriteProject(projId);
-      announceIconBenefit(willAdd ? 'تمت إضافة المشروع إلى المفضلة' : 'تمت إزالة المشروع من المفضلة');
-    } else {
-      const willAdd = !favoriteSections.includes(activeSection);
-      handleToggleFavoriteSection(activeSection);
-      announceIconBenefit(willAdd ? 'تمت إضافة القسم إلى المفضلة' : 'تمت إزالة القسم من المفضلة');
-    }
-  };
 
   const isCanvasWorkspace =
     !showStartScreen &&
@@ -2111,10 +2496,13 @@ export default function App() {
             setFavoriteSections(loadFavoriteSections());
             setFavoriteProjectIds(loadFavoriteProjectIds());
           }}
+          trashTotalCount={trashCounts.total}
+          trashExpiringCount={trashCounts.expiringSoon}
+          onOpenRecycleBin={() => handleOpenRecycleBin('all')}
         />
       ) : (
         <div
-          className={`flex flex-col h-dvh w-screen ${activeTheme.bg} text-slate-900 dark:text-slate-100 overflow-hidden transition-colors duration-300 ${
+          className={`flex flex-col h-[100svh] w-screen ${activeTheme.bg} text-slate-900 dark:text-slate-100 overflow-hidden transition-colors duration-300 ${
             !isCanvasWorkspace ? 'pb-[72px]' : ''
           } print:h-auto print:overflow-visible print:bg-white print:text-slate-900 print:pb-0`}
         >
@@ -2138,21 +2526,6 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {/* Universal Favorite Button in Every Workspace */}
-              <button
-                type="button"
-                onClick={handleToggleWorkspaceFavorite}
-                title={isWorkspaceFavorited ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
-                aria-label={isWorkspaceFavorited ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
-                className={`flex items-center justify-center w-8 h-8 rounded-xl border transition-colors cursor-pointer ${
-                  isWorkspaceFavorited
-                    ? 'bg-amber-50 dark:bg-amber-500/20 border-amber-400 text-amber-500'
-                    : 'bg-slate-100 dark:bg-[#2a313c] hover:bg-amber-50 dark:hover:bg-[#353f4e] border-slate-200 dark:border-[#394252] text-slate-500 dark:text-slate-300'
-                }`}
-              >
-                <Star className={`w-4 h-4 ${isWorkspaceFavorited ? 'fill-amber-400' : ''}`} />
-              </button>
-
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -2166,7 +2539,9 @@ export default function App() {
               {activeSection !== 'clients' &&
                 activeSection !== 'calculator' &&
                 activeSection !== 'inventory' &&
-                activeSection !== 'math_calc' && (
+                activeSection !== 'math_calc' &&
+                activeSection !== 'notes' &&
+                activeSection !== 'faults' && (
                 <button
                   type="button"
                   onClick={handleOpenSaveModal}
@@ -2310,8 +2685,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      handleClearCanvas();
-                      announceIconBenefit('صفحة جديدة: مسح اللوحة لبدء مخطط جديد');
+                      if (components.length > 0 || wires.length > 0 || annotations.length > 0) {
+                        setCircuitConfirmAction({ type: 'new' });
+                      } else {
+                        handleClearCanvas();
+                        announceIconBenefit('صفحة جديدة جاهزة للرسم');
+                      }
                     }}
                     title="صفحة جديدة"
                     className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
@@ -2339,7 +2718,7 @@ export default function App() {
 
                   <span className="shrink-0 h-5 w-px bg-blue-200 dark:bg-[#343e4d] mx-0.5" />
 
-                  {/* Add Text / Undo / Redo / Select All / Duplicate / Delete / Clear Wires / Reset */}
+                  {/* Add Text / Undo / Redo / Select All / Clear Wires / Reset */}
                   <button
                     type="button"
                     onClick={handleAddTextAnnotation}
@@ -2385,41 +2764,10 @@ export default function App() {
                     <CheckSquare className="w-4 h-4" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleDuplicateCurrentSelection}
-                    title="نسخ العنصر المحدد"
-                    aria-label="نسخ العنصر المحدد"
-                    className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
-                      selectedComponentId || selectedComponentIds.length > 0
-                        ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300'
-                        : 'border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] text-slate-400'
-                    }`}
-                  >
-                    <Copy className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleDeleteCurrentSelection}
-                    title="حذف العنصر المحدد"
-                    aria-label="حذف العنصر المحدد"
-                    className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
-                      selectedComponentId ||
-                      selectedComponentIds.length > 0 ||
-                      selectedWireId ||
-                      selectedAnnotationId
-                        ? 'border-red-500 bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300'
-                        : 'border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] text-slate-400'
-                    }`}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-
                   {wires.length > 0 && (
                     <button
                       type="button"
-                      onClick={handleClearWiresOnly}
+                      onClick={() => setCircuitConfirmAction({ type: 'clear_wires' })}
                       title="فك الأسلاك فقط"
                       className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-amber-400 dark:border-amber-700 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 cursor-pointer"
                     >
@@ -2430,10 +2778,7 @@ export default function App() {
                   {components.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => {
-                        handleClearCanvas();
-                        announceIconBenefit('تصفير اللوحة: مسح جميع العناصر والأسلاك');
-                      }}
+                      onClick={() => setCircuitConfirmAction({ type: 'clear_all' })}
                       title="مسح اللوحة"
                       className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] hover:text-red-600 text-slate-700 dark:text-slate-200 cursor-pointer"
                     >
@@ -2550,15 +2895,13 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      announceIconBenefit('طباعة ورقة الرسم الهندسي');
-                      window.setTimeout(() => window.print(), 120);
-                    }}
-                    title="طباعة المخطط"
-                    aria-label="طباعة المخطط"
-                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+                    disabled={isExportingSheet}
+                    onClick={() => handleExportCircuitPdfOrImage('share')}
+                    title="إرسال / مشاركة المخطط PDF"
+                    aria-label="إرسال / مشاركة المخطط PDF"
+                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] text-blue-700 dark:text-blue-400 hover:border-blue-500 disabled:opacity-50 cursor-pointer"
                   >
-                    <Printer className="w-4 h-4" />
+                    <Share2 className="w-4 h-4" />
                   </button>
 
                   <input
@@ -2577,17 +2920,19 @@ export default function App() {
                     <Upload className="w-4 h-4" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowSettingsModal(true);
-                      announceIconBenefit('إعدادات ورقة الرسم (A4/A3) وجدول المعلومات والمراجعات');
-                    }}
-                    title="إعدادات ورقة الرسم وجدول المعلومات"
-                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-4 h-4" />
-                  </button>
+                  {activeCircuitBranch !== 'residential' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSettingsModal(true);
+                        announceIconBenefit('إعدادات ورقة الرسم (A4/A3) وجدول المعلومات والمراجعات');
+                      }}
+                      title="إعدادات ورقة الرسم وجدول المعلومات"
+                      className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
 
                 {/* Unclipped Popovers anchored cleanly outside overflow-x-auto */}
@@ -2611,7 +2956,14 @@ export default function App() {
                         <button
                           key={ex.id}
                           type="button"
-                          onClick={() => loadExercise(ex)}
+                          onClick={() => {
+                            if (components.length > 0 || wires.length > 0) {
+                              setShowOpenPicker(false);
+                              setCircuitConfirmAction({ type: 'open_example', example: ex });
+                            } else {
+                              loadExercise(ex);
+                            }
+                          }}
                           className={`w-full text-right px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
                             activeExerciseId === ex.id
                               ? 'bg-blue-600 text-white'
@@ -2633,12 +2985,16 @@ export default function App() {
                               compact
                               isFavorite={favoriteProjectIds.includes(proj.id)}
                               onOpen={(p) => {
-                                handleStartLaunch({
-                                  section: 'circuits',
-                                  mode: 'saved',
-                                  savedProject: p,
-                                });
                                 setShowOpenPicker(false);
+                                if (components.length > 0 || wires.length > 0) {
+                                  setCircuitConfirmAction({ type: 'open_saved', project: p });
+                                } else {
+                                  handleStartLaunch({
+                                    section: 'circuits',
+                                    mode: 'saved',
+                                    savedProject: p,
+                                  });
+                                }
                               }}
                               onToggleFavorite={(id) => handleToggleFavoriteProject(id)}
                               onDelete={handleDeleteSavedProjectWithUndo}
@@ -2686,15 +3042,24 @@ export default function App() {
               </div>
 
           <div className="relative flex flex-1 min-h-0 overflow-hidden">
-            {/* Slim Side Dropdown for Electrical Components */}
+            {/* Slim Side Dropdown for Electrical Components with click-outside close */}
             {showCircuitPalette && (
-              <div className="absolute right-2 top-2 bottom-2 w-48 sm:w-56 z-40 rounded-2xl border border-blue-200 dark:border-[#343e4d] shadow-2xl overflow-hidden animate-popover-in print:hidden">
-                <ComponentPalette
-                  viewMode={circuitViewMode}
-                  onAddComponent={handleAddComponentFromPalette}
-                  onClose={() => setShowCircuitPalette(false)}
+              <>
+                <div
+                  className="absolute inset-0 z-30 bg-transparent print:hidden"
+                  onClick={() => setShowCircuitPalette(false)}
                 />
-              </div>
+                <div
+                  className="absolute right-2 top-2 bottom-2 w-48 sm:w-56 z-40 rounded-2xl border border-blue-200 dark:border-[#343e4d] shadow-2xl overflow-hidden animate-popover-in print:hidden"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <ComponentPalette
+                    viewMode={circuitViewMode}
+                    onAddComponent={handleAddComponentFromPalette}
+                    onClose={() => setShowCircuitPalette(false)}
+                  />
+                </div>
+              </>
             )}
 
             {/* Maximized Interactive Circuit Engineering Sheet Canvas */}
@@ -2733,6 +3098,7 @@ export default function App() {
                 onComponentInteractiveAction={handleComponentInteractiveAction}
                 onOpenTitleBlockSettings={() => setShowSettingsModal(true)}
                 fitTrigger={circuitFitTrigger}
+                viewportCenterRef={circuitViewportCenterRef}
               />
 
               {simulation.isRunning && simulation.faults.length > 0 && (
@@ -2766,6 +3132,23 @@ export default function App() {
           onStopPlc={() => setIsPlcRunning(false)}
           externalSeed={plcSeed}
           courseLaunch={plcCourseLaunch}
+          savedProjects={recentProjects}
+          onDeleteSavedProject={handleDeleteSavedProjectWithUndo}
+          onSelectSavedProject={(proj) =>
+            handleStartLaunch({
+              section: 'plc',
+              mode: 'saved',
+              savedProject: proj,
+            })
+          }
+          onStartNewProject={() => {
+            activeProjectIdRef.current = null;
+            activeProjectNameRef.current = null;
+            activeCustomerNameRef.current = null;
+            setActiveWorkName('مشروع PLC جديد');
+            baselineJsonRef.current = null;
+            setHasUnsavedChanges(false);
+          }}
           onStateSnapshot={(snap) => handleChildSnapshot('plc', snap)}
         />
       ) : activeSection === 'solar' ? (
@@ -2812,9 +3195,17 @@ export default function App() {
               savedProject: proj,
             })
           }
-          onDeleteSavedProject={(proj) =>
-            setRecentProjects(deleteProjectFromStore(proj.id))
-          }
+          onDeleteSavedProject={(proj) => {
+            stageItemForTrash({
+              originalId: proj.id,
+              itemName: proj.nameAr,
+              itemType: 'project',
+              sourceSection: proj.section,
+              locationLabel: proj.customerName || SECTION_NAMES_AR[proj.section],
+              payload: proj,
+            });
+            setRecentProjects(deleteProjectFromStore(proj.id));
+          }}
           onRestoreSavedProject={(proj) =>
             setRecentProjects(saveProjectToStore(proj))
           }
@@ -2833,15 +3224,51 @@ export default function App() {
           }}
           onMetaChange={(title, pointPrice) => {
             pointsMetaRef.current = { title, pointPrice };
-            if (activeSection === 'points' && baselineJsonRef.current !== null) {
-              const fp = JSON.stringify({ entries: pointsEntries, title, pointPrice });
-              setHasUnsavedChanges(fp !== baselineJsonRef.current);
-            }
           }}
+          onRequestSaveProject={handleOpenSaveModal}
         />
       ) : activeSection === 'ceiling' ? (
         <CeilingPlanWorkspace
           externalSeed={ceilingSeed}
+          savedProjects={recentProjects}
+          favoriteProjectIds={favoriteProjectIds}
+          onToggleFavoriteProject={(id) => handleToggleFavoriteProject(id)}
+          onDeleteSavedProject={handleDeleteSavedProjectWithUndo}
+          onSelectSavedProject={(proj) =>
+            handleStartLaunch({
+              section: 'ceiling',
+              mode: 'saved',
+              savedProject: proj,
+            })
+          }
+          onStartNewProject={() => {
+            activeProjectIdRef.current = null;
+            activeProjectNameRef.current = null;
+            activeCustomerNameRef.current = null;
+            setActiveWorkName('مخطط سقف جديد');
+            baselineJsonRef.current = null;
+            setHasUnsavedChanges(false);
+          }}
+          onSavePointsProjectDirectly={(transferred, customerName, title) => {
+            const totalPts = transferred.reduce(
+              (acc, item) => acc + item.quantity * item.selectedPointsPerUnit,
+              0
+            );
+            const updated = saveProjectToStore({
+              id: `proj_points_ceiling_${Date.now()}`,
+              section: 'points',
+              nameAr: title.trim() || `نقاط ${customerName || 'مخطط سقف'}`,
+              customerName: customerName.trim() || undefined,
+              updatedAt: Date.now(),
+              summaryAr: `${totalPts} نقطة · ${transferred.length} بند (من مخطط السقف)`,
+              payload: {
+                entries: transferred,
+                title: title.trim() || `نقاط ${customerName || 'مخطط سقف'}`,
+                pointPrice: workshopSettings.defaultPointPrice,
+              },
+            });
+            setRecentProjects(updated);
+          }}
           onStateSnapshot={(snap) => handleChildSnapshot('ceiling', snap)}
           onTransferToPoints={(transferred) => {
             setPointsEntries((prev) => [...prev, ...transferred]);
@@ -2907,7 +3334,38 @@ export default function App() {
           onProjectsUpdated={() => setRecentProjects(loadSavedProjects())}
         />
       ) : activeSection === 'inventory' ? (
-        <InventoryWorkspace savedProjects={recentProjects} />
+        <InventoryWorkspace
+          savedProjects={recentProjects}
+          favoriteProjectIds={favoriteProjectIds}
+          onToggleFavoriteProject={(id) => handleToggleFavoriteProject(id)}
+          reloadNonce={inventoryReloadNonce}
+        />
+      ) : activeSection === 'notes' ? (
+        <NotesWorkspace
+          notes={notesList}
+          savedProjects={recentProjects}
+          onSaveNote={handleSaveNote}
+          onDeleteNote={handleDeleteNoteSoft}
+          onOpenQuickAdd={(template) =>
+            setQuickNoteModal({ open: true, note: null, template: template ?? null })
+          }
+          onEditNote={(note) =>
+            setQuickNoteModal({ open: true, note, template: null })
+          }
+          onConvertToFault={handleConvertNoteToFault}
+        />
+      ) : activeSection === 'faults' ? (
+        <FaultsWorkspace
+          customFaults={customFaultsList}
+          usageMap={faultUsageMap}
+          savedProjects={recentProjects}
+          seedFromNote={faultSeedFromNote}
+          onClearSeedFromNote={() => setFaultSeedFromNote(null)}
+          onSaveCustomFault={handleSaveCustomFault}
+          onDeleteCustomFault={handleDeleteCustomFaultSoft}
+          onLogOccurrence={handleLogFaultOccurrence}
+          onImportCustomFaults={handleImportCustomFaults}
+        />
       ) : activeSection === 'math_calc' ? (
         <MathCalculatorWorkspace />
       ) : (
@@ -2937,61 +3395,127 @@ export default function App() {
         />
       )}
 
-      {/* Standalone Floating Message Modal for Diagnostics / Calculator / Safety */}
+      {/* Anchored Floating Popover for Diagnostics / Calculator / Safety (non-blocking for circuit view) */}
       {activeFloatingTool && activeSection === 'circuits' && (
         <div
-          onClick={() => setActiveFloatingTool(null)}
-          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 print:hidden"
+          className={`fixed z-50 w-[min(92vw,360px)] max-h-[62dvh] flex flex-col bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl shadow-2xl overflow-hidden animate-popover-in print:hidden ${
+            activeFloatingTool === 'diagnostics'
+              ? 'top-[98px] left-3'
+              : 'top-[98px] left-1/2 -translate-x-1/2'
+          }`}
+        >
+          <div
+            className={`flex items-center justify-between px-3.5 py-2 border-b border-blue-200/30 shrink-0 ${
+              activeFloatingTool === 'diagnostics'
+                ? 'bg-blue-600 text-white'
+                : activeFloatingTool === 'calculator'
+                ? 'bg-sky-600 text-white'
+                : 'bg-rose-600 text-white'
+            }`}
+          >
+            <span className="flex items-center gap-2 font-display text-xs sm:text-sm font-extrabold">
+              {activeFloatingTool === 'diagnostics' ? (
+                <>
+                  <Activity className="w-4 h-4" />
+                  <span>الفحص والأعطال</span>
+                </>
+              ) : activeFloatingTool === 'calculator' ? (
+                <>
+                  <Calculator className="w-4 h-4" />
+                  <span>حاسبة الأسلاك والقاطع</span>
+                </>
+              ) : (
+                <>
+                  <ShieldAlert className="w-4 h-4" />
+                  <span>السلامة الكهربائية</span>
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveFloatingTool(null)}
+              className="p-1 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <InspectorCalculatorPanel
+              activeMode={activeFloatingTool}
+              selectedComponent={selectedComponent}
+              simulation={simulation}
+              activeExercise={activeExercise}
+              onUpdateComponent={handleUpdateComponent}
+              onDeleteComponent={handleDeleteComponent}
+              onDuplicateComponent={handleDuplicateComponent}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Circuits Confirmation Modal for New / Open / Clear Wires / Clear All */}
+      {circuitConfirmAction && activeSection === 'circuits' && (
+        <div
+          onClick={() => setCircuitConfirmAction(null)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 print:hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[84dvh] flex flex-col bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl shadow-2xl overflow-hidden animate-popover-in"
+            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 shadow-2xl space-y-3 animate-popover-in"
           >
-            <div
-              className={`flex items-center justify-between px-4 py-2.5 border-b border-blue-200/30 shrink-0 ${
-                activeFloatingTool === 'diagnostics'
-                  ? 'bg-blue-600 text-white'
-                  : activeFloatingTool === 'calculator'
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-rose-600 text-white'
-              }`}
-            >
-              <span className="flex items-center gap-2 font-display text-sm font-extrabold">
-                {activeFloatingTool === 'diagnostics' ? (
-                  <>
-                    <Activity className="w-4 h-4" />
-                    <span>الفحص والأعطال</span>
-                  </>
-                ) : activeFloatingTool === 'calculator' ? (
-                  <>
-                    <Calculator className="w-4 h-4" />
-                    <span>حاسبة الأسلاك والقاطع</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert className="w-4 h-4" />
-                    <span>السلامة الكهربائية</span>
-                  </>
-                )}
-              </span>
+            <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+              {circuitConfirmAction.type === 'new'
+                ? 'تأكيد فتح صفحة جديدة'
+                : circuitConfirmAction.type === 'clear_wires'
+                ? 'تأكيد حذف جميع الأسلاك'
+                : circuitConfirmAction.type === 'clear_all'
+                ? 'تأكيد التصفير الكلي للوحة'
+                : 'تأكيد فتح مشروع آخر'}
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {circuitConfirmAction.type === 'new'
+                ? 'هل تريد مسح اللوحة الحالية والبدء بمخطط جديد؟ يمكنك التراجع خطوة بعد ذلك.'
+                : circuitConfirmAction.type === 'clear_wires'
+                ? 'سيتم فك جميع التوصيلات والأسلاك مع إبقاء العناصر في أماكنها. هل أنت متأكد؟'
+                : circuitConfirmAction.type === 'clear_all'
+                ? 'سيتم حذف جميع القطع والأسلاك والملاحظات من اللوحة الحالية. هل أنت متأكد؟'
+                : 'سيتم استبدال المخطط الحالي بالمشروع المختار. هل تريد المتابعة؟'}
+            </p>
+            <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setActiveFloatingTool(null)}
-                className="p-1 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                onClick={() => {
+                  const act = circuitConfirmAction;
+                  setCircuitConfirmAction(null);
+                  if (act.type === 'new') {
+                    handleClearCanvas();
+                    announceIconBenefit('تم فتح صفحة جديدة');
+                  } else if (act.type === 'clear_wires') {
+                    handleClearWiresOnly();
+                  } else if (act.type === 'clear_all') {
+                    handleClearCanvas();
+                    announceIconBenefit('تم تصفير اللوحة');
+                  } else if (act.type === 'open_example') {
+                    loadExercise(act.example);
+                  } else if (act.type === 'open_saved') {
+                    handleStartLaunch({
+                      section: 'circuits',
+                      mode: 'saved',
+                      savedProject: act.project,
+                    });
+                  }
+                }}
+                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                نعم، تأكيد
               </button>
-            </div>
-            <div className="flex-1 min-h-0 overflow-hidden">
-              <InspectorCalculatorPanel
-                activeMode={activeFloatingTool}
-                selectedComponent={selectedComponent}
-                simulation={simulation}
-                activeExercise={activeExercise}
-                onUpdateComponent={handleUpdateComponent}
-                onDeleteComponent={handleDeleteComponent}
-                onDuplicateComponent={handleDuplicateComponent}
-              />
+              <button
+                type="button"
+                onClick={() => setCircuitConfirmAction(null)}
+                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
             </div>
           </div>
         </div>
@@ -3531,9 +4055,9 @@ export default function App() {
 
       {/* Global Undo Toast for Swiped / Deleted Saved Projects */}
       {deletedProjectUndo && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white shadow-2xl border border-slate-700 animate-popover-in print:hidden">
+        <div className="fixed bottom-[132px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white shadow-2xl border border-slate-700 animate-popover-in print:hidden">
           <span className="text-xs font-bold truncate max-w-[200px]">
-            تم حذف «{deletedProjectUndo.nameAr}»
+            تم نقل «{deletedProjectUndo.project.nameAr}» للمحذوفات
           </span>
           <button
             type="button"
@@ -3552,6 +4076,92 @@ export default function App() {
           </button>
         </div>
       )}
+      {/* Icon-Only Quick Speed-Dial Floating Button — shown everywhere EXCEPT fullscreen canvases or when hidden in Settings */}
+      {!isCanvasWorkspace && workshopSettings.showQuickFab !== false && (
+        <QuickFabMenu onTriggerAction={handleQuickFabAction} />
+      )}
+
+      {/* Quick Note Capture / Edit Modal */}
+      {quickNoteModal.open && (
+        <QuickNoteModal
+          initialNote={quickNoteModal.note}
+          initialTemplate={quickNoteModal.template}
+          savedProjects={recentProjects}
+          onSaveNote={handleSaveNote}
+          onClose={() => setQuickNoteModal({ open: false, note: null, template: null })}
+        />
+      )}
+
+      {/* In-App Note Reminder Alert Banner */}
+      {activeReminderNote && (
+        <div className="fixed top-3 inset-x-3 z-50 mx-auto max-w-md bg-amber-500 text-slate-950 rounded-2xl shadow-2xl border border-amber-300 p-3 flex items-center justify-between gap-2.5 animate-popover-in print:hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            <Bell className="w-5 h-5 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-[11px] font-extrabold">تذكير ملاحظة</div>
+              <div className="text-xs font-bold truncate">
+                {activeReminderNote.title || activeReminderNote.text || 'ملاحظة ميدانية'}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveWorkName(SECTION_NAMES_AR.notes);
+                setActiveSection('notes');
+                setShowStartScreen(false);
+                setActiveReminderNote(null);
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-950 text-white text-[11px] font-extrabold cursor-pointer"
+            >
+              فتح
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveReminderNote(null)}
+              className="p-1 rounded-lg bg-slate-950/15 hover:bg-slate-950/25 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Global Undo Toast for Soft-Deleted Notes / Custom Faults */}
+      {phase1Undo && (
+        <div className="fixed bottom-[132px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white shadow-2xl border border-slate-700 animate-popover-in print:hidden">
+          <span className="text-xs font-bold truncate max-w-[200px]">
+            تم حذف «{phase1Undo.label}»
+          </span>
+          <button
+            type="button"
+            onClick={handleUndoPhase1Delete}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer shrink-0"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span>تراجع</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPhase1Undo(null)}
+            className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Phase 2: Global Recycle Bin Modal */}
+      {recycleBinModal.open && (
+        <RecycleBinModal
+          initialFilter={recycleBinModal.filter}
+          savedProjects={recentProjects}
+          onRestoreEntry={handleRestoreTrashEntry}
+          onClose={() => setRecycleBinModal((s) => ({ ...s, open: false }))}
+        />
+      )}
+
       {/* In-App Update Notification Banner */}
       <PWAUpdateBanner />
     </>

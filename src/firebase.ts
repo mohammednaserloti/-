@@ -1,9 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User,
 } from 'firebase/auth';
@@ -98,12 +100,37 @@ export interface CloudUserProfile {
 }
 
 export function subscribeToAuth(callback: (user: User | null) => void): () => void {
+  void getRedirectResult(auth).catch(() => undefined);
   return onAuthStateChanged(auth, callback);
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+export async function signInWithGoogle(): Promise<User | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('لا يوجد اتصال بالإنترنت حالياً — يمكنك استخدام الملف الشخصي المحلي بدون إنترنت');
+  }
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('تم إلغاء نافذة تسجيل الدخول');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error('هذا النطاق غير مصرح به في Google — استخدم الملف الشخصي المحلي أو المتصفح الرسمي');
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error('تعذر الاتصال بالإنترنت — يمكنك العمل بالملف الشخصي المحلي');
+    }
+    throw new Error('تعذر تسجيل الدخول بـ Google حالياً — يمكنك استخدام الملف الشخصي المحلي');
+  }
 }
 
 export async function signOutAccount(): Promise<void> {

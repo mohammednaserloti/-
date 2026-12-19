@@ -9,8 +9,8 @@ import {
   Maximize2,
   Package,
   Plus,
-  Printer,
   RotateCcw,
+  Share2,
   SlidersHorizontal,
   Trash2,
   X,
@@ -30,7 +30,9 @@ import {
   PlacedPanelModule,
 } from '../types/panel';
 import { ATTRIBUTION_TEXT, ProjectPointEntry } from '../types/points';
+import { shareOrDownloadDataUrl } from '../utils/exportHelpers';
 import { usePinchZoom } from '../utils/usePinchZoom';
+import { AppSelect } from './AppSelect';
 
 const PANEL_STORAGE_KEY = 'electrician_panel_board_v1';
 
@@ -471,14 +473,14 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
     onTransferToPoints(entries);
   };
 
-  const handleExportPng = () => {
+  const buildPanelExportDataUrl = () => {
     const w = 1080;
     const h = 420 + (bomItems.length + customAccessories.length) * 26;
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return null;
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
@@ -544,10 +546,29 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
     ctx.textAlign = 'center';
     ctx.fillText(ATTRIBUTION_TEXT, w / 2, h - 18);
 
+    return canvas.toDataURL('image/png');
+  };
+
+  const handleExportPng = () => {
+    const dataUrl = buildPanelExportDataUrl();
+    if (!dataUrl) return;
     const link = document.createElement('a');
     link.download = `panel_board_${Date.now()}.png`;
-    link.href = canvas.toDataURL('image/png');
+    link.href = dataUrl;
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleSharePanel = async () => {
+    const dataUrl = buildPanelExportDataUrl();
+    if (!dataUrl) return;
+    await shareOrDownloadDataUrl(
+      dataUrl,
+      `panel_board_${Date.now()}.png`,
+      `لوحة التوزيع: ${titleAr}`,
+      `قائمة مواد وتوزيع لوحة: ${titleAr} — ${ATTRIBUTION_TEXT}`
+    );
   };
 
   return (
@@ -638,31 +659,31 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                      عدد الخطوط
-                      <select
-                        value={totalSlots}
-                        onChange={(e) => setTotalSlots(Number(e.target.value) as 12 | 18 | 24 | 36)}
-                        className="w-full mt-1 px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-blue-700 dark:text-blue-300"
-                      >
-                        <option value={12}>12 خط</option>
-                        <option value={18}>18 خط</option>
-                        <option value={24}>24 خط</option>
-                        <option value={36}>36 خط</option>
-                      </select>
-                    </label>
+                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                      <span className="block mb-1">عدد الخطوط</span>
+                      <AppSelect
+                        value={String(totalSlots)}
+                        onChange={(val) => setTotalSlots(Number(val) as 12 | 18 | 24 | 36)}
+                        options={[
+                          { value: '12', label: '12 خط' },
+                          { value: '18', label: '18 خط' },
+                          { value: '24', label: '24 خط' },
+                          { value: '36', label: '36 خط' },
+                        ]}
+                      />
+                    </div>
 
-                    <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                      نوع التركيب
-                      <select
+                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                      <span className="block mb-1">نوع التركيب</span>
+                      <AppSelect
                         value={mountType}
-                        onChange={(e) => setMountType(e.target.value as 'flush' | 'surface_ip65')}
-                        className="w-full mt-1 px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-800 dark:text-slate-200"
-                      >
-                        <option value="flush">غاطس</option>
-                        <option value="surface_ip65">ظاهري IP65</option>
-                      </select>
-                    </label>
+                        onChange={(val) => setMountType(val as 'flush' | 'surface_ip65')}
+                        options={[
+                          { value: 'flush', label: 'غاطس' },
+                          { value: 'surface_ip65', label: 'ظاهري IP65' },
+                        ]}
+                      />
+                    </div>
                   </div>
 
                   <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
@@ -809,11 +830,12 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            title="طباعة / PDF"
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a3340] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 cursor-pointer"
+            onClick={handleSharePanel}
+            title="إرسال / مشاركة"
+            aria-label="إرسال / مشاركة"
+            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a3340] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 cursor-pointer"
           >
-            <Printer className="w-4 h-4" />
+            <Share2 className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -1208,48 +1230,40 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                     className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
                   />
                 </label>
-                <label className="text-slate-700 dark:text-slate-300">
-                  مقطع السلك
-                  <select
-                    value={selectedMod.wireMm2}
-                    onChange={(e) =>
+                <div className="text-slate-700 dark:text-slate-300">
+                  <span className="block mb-1">مقطع السلك</span>
+                  <AppSelect
+                    value={String(selectedMod.wireMm2)}
+                    onChange={(val) =>
                       setModules((prev) =>
                         prev.map((x) =>
-                          x.id === selectedMod.id ? { ...x, wireMm2: Number(e.target.value) } : x
+                          x.id === selectedMod.id ? { ...x, wireMm2: Number(val) } : x
                         )
                       )
                     }
-                    className="w-full mt-1 px-1.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
-                  >
-                    {[1.5, 2.5, 4, 6, 10, 16, 25].map((mm) => (
-                      <option key={mm} value={mm}>
-                        {mm}mm²
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-slate-700 dark:text-slate-300">
-                  الصف (DIN)
-                  <select
-                    value={selectedMod.railIndex}
-                    onChange={(e) =>
+                    options={[1.5, 2.5, 4, 6, 10, 16, 25].map((mm) => ({
+                      value: String(mm),
+                      label: `${mm}mm²`,
+                    }))}
+                  />
+                </div>
+                <div className="text-slate-700 dark:text-slate-300">
+                  <span className="block mb-1">الصف (DIN)</span>
+                  <AppSelect
+                    value={String(selectedMod.railIndex)}
+                    onChange={(val) =>
                       setModules((prev) =>
                         prev.map((x) =>
-                          x.id === selectedMod.id
-                            ? { ...x, railIndex: Number(e.target.value) }
-                            : x
+                          x.id === selectedMod.id ? { ...x, railIndex: Number(val) } : x
                         )
                       )
                     }
-                    className="w-full mt-1 px-1.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white"
-                  >
-                    {Array.from({ length: railCount }).map((_, rIdx) => (
-                      <option key={rIdx} value={rIdx}>
-                        صف {rIdx + 1}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={Array.from({ length: railCount }).map((_, rIdx) => ({
+                      value: String(rIdx),
+                      label: `صف ${rIdx + 1}`,
+                    }))}
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -1332,49 +1346,41 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                   />
                 </label>
 
-                <label className="text-slate-700 dark:text-slate-300">
-                  مقطع السلك
-                  <select
-                    value={selectedMod.wireMm2}
-                    onChange={(e) =>
+                <div className="text-slate-700 dark:text-slate-300">
+                  <span className="block mb-1">مقطع السلك</span>
+                  <AppSelect
+                    value={String(selectedMod.wireMm2)}
+                    onChange={(val) =>
                       setModules((prev) =>
                         prev.map((x) =>
-                          x.id === selectedMod.id ? { ...x, wireMm2: Number(e.target.value) } : x
+                          x.id === selectedMod.id ? { ...x, wireMm2: Number(val) } : x
                         )
                       )
                     }
-                    className="w-full mt-1 px-1.5 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
-                  >
-                    {[1.5, 2.5, 4, 6, 10, 16, 25].map((mm) => (
-                      <option key={mm} value={mm}>
-                        {mm}mm²
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={[1.5, 2.5, 4, 6, 10, 16, 25].map((mm) => ({
+                      value: String(mm),
+                      label: `${mm}mm²`,
+                    }))}
+                  />
+                </div>
 
-                <label className="text-slate-700 dark:text-slate-300">
-                  الصف (DIN)
-                  <select
-                    value={selectedMod.railIndex}
-                    onChange={(e) =>
+                <div className="text-slate-700 dark:text-slate-300">
+                  <span className="block mb-1">الصف (DIN)</span>
+                  <AppSelect
+                    value={String(selectedMod.railIndex)}
+                    onChange={(val) =>
                       setModules((prev) =>
                         prev.map((x) =>
-                          x.id === selectedMod.id
-                            ? { ...x, railIndex: Number(e.target.value) }
-                            : x
+                          x.id === selectedMod.id ? { ...x, railIndex: Number(val) } : x
                         )
                       )
                     }
-                    className="w-full mt-1 px-1.5 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white"
-                  >
-                    {Array.from({ length: railCount }).map((_, rIdx) => (
-                      <option key={rIdx} value={rIdx}>
-                        صف {rIdx + 1}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={Array.from({ length: railCount }).map((_, rIdx) => ({
+                      value: String(rIdx),
+                      label: `صف ${rIdx + 1}`,
+                    }))}
+                  />
+                </div>
               </div>
             </div>
           )}

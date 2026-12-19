@@ -9,6 +9,8 @@ export type AppSectionId =
   | 'clients'
   | 'panel'
   | 'inventory'
+  | 'notes'
+  | 'faults'
   | 'math_calc';
 
 export interface SavedProjectMeta {
@@ -44,6 +46,8 @@ export const SECTION_NAMES_AR: Record<AppSectionId, string> = {
   clients: 'ملفات الزبائن',
   panel: 'لوحة توزيع',
   inventory: 'الجرد',
+  notes: 'الملاحظات',
+  faults: 'الأعطال الكهربائية',
   math_calc: 'الحاسبة الرياضية',
 };
 

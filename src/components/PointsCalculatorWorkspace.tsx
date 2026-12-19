@@ -15,9 +15,9 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
-  Printer,
   RotateCcw,
   Search,
+  Share2,
   Star,
   Trash2,
   Undo2,
@@ -37,8 +37,16 @@ import {
 import {
   loadClientProfiles,
   loadSavedProjects,
+  saveClientProfiles,
+  saveProjectToStore,
   SavedProjectMeta,
 } from '../utils/projectStore';
+import {
+  exportReportRowsToPdf,
+  shareReportRowsPdf,
+} from '../utils/exportHelpers';
+import { useSubBackHandler } from '../utils/subBackRegistry';
+import { AppSelect } from './AppSelect';
 
 const CATALOG_STORAGE_KEY = 'electrician_points_catalog_v1';
 const PRICE_STORAGE_KEY = 'electrician_points_price_v1';
@@ -61,6 +69,7 @@ interface PointsCalculatorWorkspaceProps {
   onLinkSavedProjectClient?: (projectId: string, customerName: string) => void;
   onStartNewProject?: () => void;
   onMetaChange?: (title: string, pointPrice: number) => void;
+  onRequestSaveProject?: () => void;
 }
 
 export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps> = ({
@@ -80,6 +89,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
   onLinkSavedProjectClient,
   onStartNewProject,
   onMetaChange,
+  onRequestSaveProject,
 }) => {
   const [screenMode, setScreenMode] = useState<'saved_list' | 'editor'>(initialViewMode);
 
@@ -141,8 +151,22 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
   } | null>(null);
   const justSwipedRef = useRef<boolean>(false);
   const [linkingProjectId, setLinkingProjectId] = useState<string | null>(null);
+  const [newLinkClientName, setNewLinkClientName] = useState('');
   const [deletedUndoItem, setDeletedUndoItem] = useState<SavedProjectMeta | null>(null);
   const deletedUndoTimerRef = useRef<number | null>(null);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [pointsStatusMsg, setPointsStatusMsg] = useState<string | null>(null);
+  const activeSavedProjIdRef = useRef<string | null>(null);
+  const [savedSnapshotStr, setSavedSnapshotStr] = useState<string>(() =>
+    JSON.stringify({ entries, projectTitle: initialTitle ?? 'حساب مشروع كهرباء', pointPrice: initialPointPrice ?? defaultPointPrice ?? 5000 })
+  );
+  const showPointsToast = (msg: string) => {
+    setPointsStatusMsg(msg);
+    window.setTimeout(() => {
+      setPointsStatusMsg((cur) => (cur === msg ? null : cur));
+    }, 2200);
+  };
 
   const pointsSavedList = useMemo(() => {
     const src = savedProjects ?? loadSavedProjects();
@@ -176,35 +200,95 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
   };
 
   const handleNewPointsFile = () => {
+    activeSavedProjIdRef.current = null;
     setEntriesUndoStack([]);
     onChangeEntries([]);
-    setProjectTitle('مشروع نقاط جديد');
+    const nextTitle = 'مشروع نقاط جديد';
+    const nextPrice =
+      defaultPointPrice !== undefined ? Math.max(0, defaultPointPrice) : pointPrice;
+    setProjectTitle(nextTitle);
     if (defaultPointPrice !== undefined) {
-      setPointPrice(Math.max(0, defaultPointPrice));
+      setPointPrice(nextPrice);
     }
+    setSavedSnapshotStr(
+      JSON.stringify({ entries: [], projectTitle: nextTitle, pointPrice: nextPrice })
+    );
     onStartNewProject?.();
     setScreenMode('editor');
   };
 
   const handleOpenSavedPoints = (proj: SavedProjectMeta) => {
+    activeSavedProjIdRef.current = proj.id;
     setEntriesUndoStack([]);
-    if (onSelectSavedProject) {
-      onSelectSavedProject(proj);
-      setScreenMode('editor');
-      return;
-    }
     const p = proj.payload as {
       entries?: ProjectPointEntry[];
       title?: string;
       pointPrice?: number;
     } | undefined;
+    if (onSelectSavedProject) {
+      onSelectSavedProject(proj);
+      setSavedSnapshotStr(
+        JSON.stringify({
+          entries: p?.entries ?? [],
+          projectTitle: p?.title ?? proj.nameAr,
+          pointPrice: p?.pointPrice ?? pointPrice,
+        })
+      );
+      setScreenMode('editor');
+      return;
+    }
     if (p) {
       onChangeEntries(p.entries ?? []);
       if (p.title) setProjectTitle(p.title);
       if (p.pointPrice !== undefined) setPointPrice(p.pointPrice);
+      setSavedSnapshotStr(
+        JSON.stringify({
+          entries: p.entries ?? [],
+          projectTitle: p.title ?? proj.nameAr,
+          pointPrice: p.pointPrice ?? pointPrice,
+        })
+      );
     }
     setScreenMode('editor');
   };
+
+  const isEditorDirty = useMemo(
+    () =>
+      JSON.stringify({ entries, projectTitle, pointPrice }) !== savedSnapshotStr,
+    [entries, projectTitle, pointPrice, savedSnapshotStr]
+  );
+
+  const handleRequestExitEditor = () => {
+    if (showCatalogDrawer && typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setShowCatalogDrawer(false);
+      return;
+    }
+    if (isEditorDirty && entries.length > 0) {
+      setShowExitConfirm(true);
+      return;
+    }
+    setScreenMode('saved_list');
+  };
+
+  useSubBackHandler(
+    screenMode === 'editor' || showExitConfirm || showClearConfirm || Boolean(linkingProjectId),
+    () => {
+      if (showClearConfirm) {
+        setShowClearConfirm(false);
+        return;
+      }
+      if (showExitConfirm) {
+        setShowExitConfirm(false);
+        return;
+      }
+      if (linkingProjectId) {
+        setLinkingProjectId(null);
+        setNewLinkClientName('');
+        return;
+      }
+      handleRequestExitEditor();
+    }
+  );
 
   const triggerDeleteWithUndo = (proj: SavedProjectMeta) => {
     onDeleteSavedProject?.(proj);
@@ -333,6 +417,39 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     setDraftAgreedAmt(0);
   };
 
+  const handleQuickAddCatalogItem = (item: PointCatalogItem) => {
+    if (item.isAgreedByContract) {
+      setExpandedCatalogId(item.id);
+      setDraftQty(item.unit === 'meter' ? item.unitStep ?? 1 : 1);
+      setDraftHeight(3);
+      setDraftAgreedAmt(0);
+      return;
+    }
+    const useAlt = Boolean(chosenAltMap[item.id] && item.altPoints !== undefined);
+    const chosenPts =
+      useAlt && item.altPoints !== undefined ? item.altPoints : item.basePoints ?? 0;
+
+    const newEntry: ProjectPointEntry = {
+      id: `pe_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      catalogId: item.id,
+      number: item.number,
+      nameAr: item.nameAr,
+      quantity: item.unit === 'meter' ? item.unitStep ?? 1 : 1,
+      unit: item.unit,
+      unitStep: item.unitStep ?? 1,
+      selectedPointsPerUnit: chosenPts,
+      isAgreedByContract: false,
+      heightMeters: 3,
+    };
+
+    pushEntriesUndo(entries);
+    onChangeEntries((prev) => [...prev, newEntry]);
+    setJustAddedId(item.id);
+    window.setTimeout(() => {
+      setJustAddedId((cur) => (cur === item.id ? null : cur));
+    }, 1000);
+  };
+
   const handleAddExpandedEntry = (item: PointCatalogItem) => {
     const useAlt = Boolean(chosenAltMap[item.id] && item.altPoints !== undefined);
     const chosenPts = item.isAgreedByContract
@@ -368,10 +485,40 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     onChangeEntries((prev) => prev.filter((e) => e.id !== id));
   };
 
+  const adjustEntryQty = (id: string, delta: number) => {
+    pushEntriesUndo(entries);
+    onChangeEntries((prev) =>
+      prev.map((e) => {
+        if (e.id !== id) return e;
+        const step = e.unit === 'meter' ? e.unitStep || 1 : 1;
+        const nextQty = Math.max(step, Number((e.quantity + delta * step).toFixed(2)));
+        return { ...e, quantity: nextQty };
+      })
+    );
+  };
+
+  const handleLinkNewClientName = (projId: string, rawName: string) => {
+    const clean = rawName.trim();
+    if (!clean) return;
+    const existing = loadClientProfiles();
+    if (!existing.some((c) => c.nameAr.trim() === clean)) {
+      saveClientProfiles([
+        { id: `cli_${Date.now()}`, nameAr: clean, updatedAt: Date.now() },
+        ...existing,
+      ]);
+    }
+    onLinkSavedProjectClient?.(projId, clean);
+    setNewLinkClientName('');
+    setLinkingProjectId(null);
+    showPointsToast(`تم الربط باسم «${clean}»`);
+  };
+
   const clearAllEntries = () => {
     if (entries.length === 0) return;
     pushEntriesUndo(entries);
     onChangeEntries([]);
+    setShowClearConfirm(false);
+    showPointsToast('تم تفريغ الكشف (يمكنك التراجع)');
   };
 
   const startEditCatalogItem = (item: PointCatalogItem) => {
@@ -422,7 +569,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     setExpandedCatalogId(item.id);
   };
 
-  const handleExportPng = () => {
+  const buildPointsReportDataUrl = () => {
     const rowH = 38;
     const headerH = 140;
     const footerH = 165;
@@ -433,7 +580,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return null;
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
@@ -511,10 +658,47 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     ctx.textAlign = 'center';
     ctx.fillText(ATTRIBUTION_TEXT, w / 2, h - 18);
 
-    const link = document.createElement('a');
-    link.download = `points_report_${Date.now()}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
+    return canvas.toDataURL('image/png');
+  };
+
+  const buildPointsPdfData = () => {
+    const rows = entries.map((e, idx) => {
+      const pts = computeEntryPoints(
+        e.quantity,
+        e.unitStep,
+        e.selectedPointsPerUnit,
+        e.heightMeters
+      );
+      const amt = pts * pointPrice + (e.agreedFixedAmount ?? 0);
+      return {
+        label: `${idx + 1}. ${e.nameAr}`,
+        detail: `${e.quantity} ${e.unit === 'meter' ? 'متر' : 'عدد'} · ${pts} نقطة`,
+        value: `${amt.toLocaleString()} د.ع`,
+      };
+    });
+    const cards = [
+      { label: 'سعر النقطة', value: `${pointPrice.toLocaleString()} د.ع`, tone: 'amber' as const },
+      { label: 'مجموع النقاط', value: `${totals.totalPoints} نقطة`, tone: 'blue' as const },
+      { label: 'الإجمالي النهائي', value: `${totals.grandTotal.toLocaleString()} د.ع`, tone: 'emerald' as const },
+    ];
+    return {
+      title: `كشف حساب النقاط — ${projectTitle}`,
+      subtitle: 'ملاحظة: ارتفاع النقطة >5م يُضرب ×3 و>8م يُضرب ×5 تلقائياً (السكلة على صاحب العمل).',
+      rows,
+      cards,
+    };
+  };
+
+  const handleExportPdf = () => {
+    const data = buildPointsPdfData();
+    exportReportRowsToPdf(data.title, data.subtitle, data.rows, data.cards);
+    showPointsToast('تم تنزيل ملف PDF بنجاح');
+  };
+
+  const handleSharePoints = async () => {
+    const data = buildPointsPdfData();
+    const res = await shareReportRowsPdf(data.title, data.subtitle, data.rows, data.cards);
+    showPointsToast(res === 'shared' ? 'تم فتح المشاركة بنجاح' : 'تم تنزيل ملف PDF بنجاح');
   };
 
   // ================= VIEW 1: SAVED ACCOUNTS LIST ONLY + (+) NEW BUTTON =================
@@ -759,25 +943,24 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                       </div>
                     </div>
 
-                    {/* Inline Saved Client Picker Dropdown */}
+                    {/* Inline Saved Client Picker Dropdown (with Add New Name!) */}
                     {isLinking && (
-                      <div className="rounded-2xl bg-white dark:bg-[#222831] border border-blue-300 dark:border-blue-500/50 p-3 shadow-lg space-y-2 animate-popover-in">
+                      <div className="rounded-2xl bg-white dark:bg-[#222831] border border-blue-300 dark:border-blue-500/50 p-3 shadow-lg space-y-2.5 animate-popover-in">
                         <div className="flex items-center justify-between text-xs font-extrabold text-slate-800 dark:text-slate-100">
-                          <span>اختر اسماً محفوظاً سابقاً للربط</span>
+                          <span>ربط «{proj.nameAr}» باسم زبون</span>
                           <button
                             type="button"
-                            onClick={() => setLinkingProjectId(null)}
+                            onClick={() => {
+                              setLinkingProjectId(null);
+                              setNewLinkClientName('');
+                            }}
                             className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        {savedClientNames.length === 0 ? (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 py-1">
-                            لا توجد أسماء زبائن محفوظة مسبقاً. أضف زبوناً من قسم الزبائن أو عند الحفظ.
-                          </p>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+                        {savedClientNames.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
                             {savedClientNames.map((cname) => {
                               const selected = proj.customerName === cname;
                               return (
@@ -787,6 +970,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                                   onClick={() => {
                                     onLinkSavedProjectClient?.(proj.id, cname);
                                     setLinkingProjectId(null);
+                                    showPointsToast(`تم الربط باسم «${cname}»`);
                                   }}
                                   className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
                                     selected
@@ -800,6 +984,36 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                             })}
                           </div>
                         )}
+                        <div className="pt-2 border-t border-blue-200/70 dark:border-[#303947] space-y-1.5">
+                          <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                            {savedClientNames.length === 0
+                              ? 'لا توجد أسماء محفوظة — أضف اسماً جديداً للربط به مباشرة:'
+                              : 'أو إضافة اسم جديد والربط به مباشرة:'}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={newLinkClientName}
+                              onChange={(e) => setNewLinkClientName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleLinkNewClientName(proj.id, newLinkClientName);
+                                }
+                              }}
+                              placeholder="اسم الزبون الجديد..."
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              disabled={!newLinkClientName.trim()}
+                              onClick={() => handleLinkNewClientName(proj.id, newLinkClientName)}
+                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                            >
+                              إضافة وربط
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -830,15 +1044,15 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
   // ================= VIEW 2: POINTS STATEMENT EDITOR =================
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 print:h-auto print:overflow-visible print:bg-white print:text-slate-900">
-      {/* Compact Icon-First Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 print:hidden">
-        <div className="flex items-center gap-1.5 min-w-0">
+      {/* Single-Row Icon-Only Top Toolbar */}
+      <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 overflow-x-auto no-scrollbar print:hidden">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setScreenMode('saved_list')}
+            onClick={handleRequestExitEditor}
             title="رجوع إلى المحفوظات"
             aria-label="رجوع إلى المحفوظات"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer shrink-0"
+            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer shrink-0"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -848,7 +1062,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
             onClick={() => setShowCatalogDrawer((s) => !s)}
             title={showCatalogDrawer ? 'إخفاء قائمة البنود' : 'إظهار قائمة البنود'}
             aria-label={showCatalogDrawer ? 'إخفاء قائمة البنود' : 'إظهار قائمة البنود'}
-            className={`flex items-center justify-center w-8 h-8 rounded-xl cursor-pointer shrink-0 border ${
+            className={`flex items-center justify-center w-9 h-9 rounded-xl cursor-pointer shrink-0 border ${
               showCatalogDrawer
                 ? 'bg-blue-600 border-blue-500 text-white'
                 : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
@@ -866,7 +1080,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
             onClick={handleNewPointsFile}
             title="حساب نقاط جديد"
             aria-label="حساب نقاط جديد"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 hover:border-blue-500 cursor-pointer shrink-0"
+            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 hover:border-blue-500 cursor-pointer shrink-0"
           >
             <FilePlus2 className="w-4 h-4" />
           </button>
@@ -877,83 +1091,91 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
             disabled={entriesUndoStack.length === 0}
             title="تراجع عن آخر تعديل"
             aria-label="تراجع"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 disabled:opacity-35 hover:border-blue-500 cursor-pointer shrink-0"
+            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 disabled:opacity-35 hover:border-blue-500 cursor-pointer shrink-0"
           >
             <Undo2 className="w-4 h-4" />
           </button>
-
-          <input
-            type="text"
-            value={projectTitle}
-            onChange={(e) => setProjectTitle(e.target.value)}
-            className="px-2.5 py-1 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 w-24 sm:w-40"
-            placeholder="اسم الزبون / المشروع"
-          />
-
-          <label
-            title="سعر النقطة الواحدة"
-            className="flex items-center gap-1 text-xs font-bold text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/35 px-2 py-1 rounded-xl border border-amber-300 dark:border-amber-800/70 shrink-0"
-          >
-            <span className="hidden sm:inline">السعر:</span>
-            <input
-              type="number"
-              min={0}
-              step={250}
-              value={pointPrice}
-              onChange={(e) => setPointPrice(Math.max(0, Number(e.target.value)))}
-              className="w-16 sm:w-20 px-1.5 py-0.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#191f28] font-mono-tech text-xs sm:text-sm font-extrabold text-amber-700 dark:text-amber-300"
-            />
-          </label>
         </div>
 
-        {/* Live Totals + Icon-Only Actions */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 text-xs sm:text-sm font-mono-tech font-extrabold">
-            <span className="text-blue-700 dark:text-blue-300">{totals.totalPoints} ن</span>
-            <span className="text-slate-400">·</span>
-            <span className="text-emerald-700 dark:text-emerald-300">
-              {totals.grandTotal.toLocaleString()}
-            </span>
-          </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={entries.length === 0}
+            title="تنزيل كشف الحساب كملف PDF"
+            aria-label="تنزيل PDF"
+            className="flex items-center justify-center w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleSharePoints}
+            disabled={entries.length === 0}
+            title="إرسال / مشاركة"
+            aria-label="إرسال / مشاركة"
+            className="flex items-center justify-center w-9 h-9 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] disabled:opacity-40 text-blue-700 dark:text-blue-400 cursor-pointer"
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
+          {entries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowClearConfirm(true)}
+              title="تفريغ الكشف"
+              aria-label="تفريغ الكشف"
+              className="flex items-center justify-center w-9 h-9 rounded-xl border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
 
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={handleExportPng}
-              disabled={entries.length === 0}
-              title="حفظ كشف الحساب كصورة PNG"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              title="طباعة أو تصدير PDF"
-              className="flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] text-slate-800 dark:text-slate-100 cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-            </button>
-            {entries.length > 0 && (
-              <button
-                type="button"
-                onClick={clearAllEntries}
-                title="تفريغ الكشف"
-                className="flex items-center justify-center w-8 h-8 rounded-xl border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-          </div>
+      {/* Compact Title / Price / Totals Summary Strip */}
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/70 dark:border-[#303947] shrink-0 print:hidden">
+        <input
+          type="text"
+          value={projectTitle}
+          onChange={(e) => setProjectTitle(e.target.value)}
+          className="flex-1 min-w-0 px-2.5 py-1 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100"
+          placeholder="اسم الزبون / المشروع"
+        />
+        <label
+          title="سعر النقطة الواحدة"
+          className="flex items-center gap-1 text-xs font-bold text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/35 px-2 py-1 rounded-xl border border-amber-300 dark:border-amber-800/70 shrink-0"
+        >
+          <input
+            type="number"
+            min={0}
+            step={250}
+            value={pointPrice}
+            onChange={(e) => setPointPrice(Math.max(0, Number(e.target.value)))}
+            className="w-16 sm:w-20 px-1 py-0.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#191f28] font-mono-tech text-xs font-extrabold text-amber-700 dark:text-amber-300 text-center"
+          />
+        </label>
+        <div className="flex items-center gap-1 text-xs font-mono-tech font-extrabold shrink-0">
+          <span className="text-blue-700 dark:text-blue-300">{totals.totalPoints}ن</span>
+          <span className="text-slate-400">·</span>
+          <span className="text-emerald-700 dark:text-emerald-300">
+            {totals.grandTotal.toLocaleString()}
+          </span>
         </div>
       </div>
 
       {/* Main Split Workspace */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden print:overflow-visible">
-        {/* Right Column (RTL): Editable Points Catalog Drawer */}
+        {/* Mobile Backdrop for Side Drawer */}
         {showCatalogDrawer && (
-          <aside className="fixed inset-0 top-12 lg:static lg:inset-auto z-50 lg:z-auto flex w-full lg:w-96 xl:w-[430px] shrink-0 flex-col h-full bg-white dark:bg-[#222831] border-l border-blue-200/80 dark:border-[#303947] overflow-hidden print:hidden">
-            <div className="flex lg:hidden items-center justify-between px-3 py-2 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/80 dark:border-[#303947] shrink-0">
+          <div
+            onClick={() => setShowCatalogDrawer(false)}
+            className="fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-[1px] lg:hidden print:hidden"
+          />
+        )}
+        {/* Right Column (RTL): Editable Points Catalog Side Drawer */}
+        {showCatalogDrawer && (
+          <aside className="fixed inset-y-0 right-0 lg:static lg:inset-auto z-50 lg:z-auto flex w-[min(92vw,390px)] lg:w-96 xl:w-[430px] shrink-0 flex-col h-full bg-white dark:bg-[#222831] border-l border-blue-200/80 dark:border-[#303947] shadow-2xl lg:shadow-none overflow-hidden print:hidden">
+            <div className="flex lg:hidden items-center justify-between px-3 py-2.5 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/80 dark:border-[#303947] shrink-0">
               <span className="text-xs font-extrabold text-blue-950 dark:text-blue-200">
                 بنود النقاط الكهربائية ({catalog.length})
               </span>
@@ -969,7 +1191,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
             <div className="p-3.5 border-b border-blue-200/80 dark:border-[#303947] space-y-2.5 bg-[#f7faff] dark:bg-[#1c222b]">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
-                  بنود النقاط الكهربائية (اضغط لفتح الخيارات)
+                  بنود النقاط (اضغط للإضافة المباشرة)
                 </h2>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -1034,14 +1256,14 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                       placeholder="خيار ثاني"
                       className="px-2 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
                     />
-                    <select
+                    <AppSelect
                       value={newUnit}
-                      onChange={(e) => setNewUnit(e.target.value as 'count' | 'meter')}
-                      className="px-2 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 text-xs font-bold"
-                    >
-                      <option value="count">بالعدد</option>
-                      <option value="meter">بالمتر</option>
-                    </select>
+                      onChange={(val) => setNewUnit(val as 'count' | 'meter')}
+                      options={[
+                        { value: 'count', label: 'بالعدد' },
+                        { value: 'meter', label: 'بالمتر' },
+                      ]}
+                    />
                   </div>
                   <button
                     type="submit"
@@ -1140,16 +1362,23 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                     <div className="flex items-start justify-between gap-2 p-3">
                       <button
                         type="button"
-                        onClick={() => handleToggleExpandItem(item)}
+                        onClick={() => handleQuickAddCatalogItem(item)}
                         className="flex-1 text-right cursor-pointer"
                       >
                         <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 leading-relaxed flex items-center gap-1.5 flex-wrap">
                           <span className="font-mono-tech text-blue-600 dark:text-blue-400">{item.number}.</span>
                           <span>{item.nameAr}</span>
-                          {addedTimes > 0 && (
-                            <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-emerald-100 dark:bg-emerald-950 border border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300">
-                              مضاف ({addedTimes})
+                          {wasJustAdded ? (
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-blue-600 text-white inline-flex items-center gap-1">
+                              <Check className="w-3 h-3" />
+                              <span>أُضيف</span>
                             </span>
+                          ) : (
+                            addedTimes > 0 && (
+                              <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-emerald-100 dark:bg-emerald-950 border border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300">
+                                مضاف ({addedTimes})
+                              </span>
+                            )
                           )}
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 font-mono-tech">
@@ -1372,20 +1601,13 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
                   كشف الحساب ({entries.length} بند)
                 </h3>
-                <button
-                  type="button"
-                  onClick={clearAllEntries}
-                  className="text-xs sm:text-sm font-bold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
-                >
-                  تفريغ الكشف
-                </button>
               </div>
 
               <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl overflow-hidden shadow-sm print:bg-white print:border-slate-300">
-                <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 items-center px-4 py-3 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/80 dark:border-[#303947] text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-200 print:bg-slate-100 print:text-slate-900 print:border-slate-300">
+                <div className="grid grid-cols-[1fr_auto_auto_auto] gap-2 sm:gap-3 items-center px-3 sm:px-4 py-3 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/80 dark:border-[#303947] text-xs font-extrabold text-slate-900 dark:text-slate-200 print:bg-slate-100 print:text-slate-900 print:border-slate-300">
                   <div>اسم النقطة</div>
-                  <div className="text-center min-w-[78px]">عدد النقاط</div>
-                  <div className="text-left min-w-[100px]">مجموع السعر</div>
+                  <div className="text-center min-w-[76px]">العدد</div>
+                  <div className="text-left min-w-[82px]">السعر</div>
                   <div className="w-7 print:hidden" />
                 </div>
 
@@ -1403,20 +1625,41 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                     return (
                       <div
                         key={entry.id}
-                        className="grid grid-cols-[1fr_auto_auto_auto] gap-3 items-center px-4 py-3 hover:bg-blue-50/70 dark:hover:bg-[#29303b] transition-colors print:text-slate-900"
+                        className="grid grid-cols-[1fr_auto_auto_auto] gap-2 sm:gap-3 items-center px-3 sm:px-4 py-2.5 hover:bg-blue-50/70 dark:hover:bg-[#29303b] transition-colors print:text-slate-900"
                       >
-                        <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 print:text-slate-900 leading-snug">
-                          <span className="font-mono-tech text-blue-600 dark:text-blue-400 print:text-blue-700 ml-1.5">
-                            {idx + 1}.
+                        <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 print:text-slate-900 leading-snug min-w-0">
+                          <div>
+                            <span className="font-mono-tech text-blue-600 dark:text-blue-400 print:text-blue-700 ml-1">
+                              {idx + 1}.
+                            </span>
+                            {entry.nameAr}
+                          </div>
+                          <div className="text-[11px] font-mono-tech text-blue-600 dark:text-blue-400 mt-0.5">
+                            {entryPoints} نقطة
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 min-w-[76px] justify-center print:hidden">
+                          <button
+                            type="button"
+                            onClick={() => adjustEntryQty(entry.id, -1)}
+                            className="w-6 h-6 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 font-extrabold text-xs flex items-center justify-center cursor-pointer"
+                          >
+                            -
+                          </button>
+                          <span className="min-w-[24px] text-center text-xs font-mono-tech font-extrabold text-slate-900 dark:text-white">
+                            {entry.quantity}
                           </span>
-                          {entry.nameAr}
+                          <button
+                            type="button"
+                            onClick={() => adjustEntryQty(entry.id, 1)}
+                            className="w-6 h-6 rounded-lg bg-blue-600 text-white font-extrabold text-xs flex items-center justify-center cursor-pointer"
+                          >
+                            +
+                          </button>
                         </div>
 
-                        <div className="text-center min-w-[78px] text-xs sm:text-sm font-mono-tech font-extrabold text-blue-700 dark:text-blue-300 print:text-blue-800">
-                          {entryPoints} نقطة
-                        </div>
-
-                        <div className="text-left min-w-[100px] text-xs sm:text-sm font-mono-tech font-extrabold text-emerald-700 dark:text-emerald-400 print:text-emerald-700">
+                        <div className="text-left min-w-[82px] text-xs sm:text-sm font-mono-tech font-extrabold text-emerald-700 dark:text-emerald-400 print:text-emerald-700">
                           {entryAmount.toLocaleString()}
                         </div>
 
@@ -1455,6 +1698,126 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
           </div>
         </main>
       </div>
+
+      {/* Exit Save / Discard Confirmation Modal */}
+      {showExitConfirm && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={() => setShowExitConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] p-5 shadow-2xl space-y-4 text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                حفظ حساب النقاط قبل الخروج؟
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                لديك تعديلات غير محفوظة في «{projectTitle}».
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const totalPts = totals.totalPoints;
+                  const targetId = activeSavedProjIdRef.current ?? `pts_${Date.now()}`;
+                  activeSavedProjIdRef.current = targetId;
+                  saveProjectToStore({
+                    id: targetId,
+                    nameAr: projectTitle.trim() || 'حساب مشروع كهرباء',
+                    customerName: projectTitle.trim() || undefined,
+                    section: 'points',
+                    updatedAt: Date.now(),
+                    summaryAr: `${totalPts} نقطة · ${entries.length} بند`,
+                    payload: { entries, title: projectTitle, pointPrice },
+                  });
+                  setSavedSnapshotStr(
+                    JSON.stringify({ entries, projectTitle, pointPrice })
+                  );
+                  setShowExitConfirm(false);
+                  setScreenMode('saved_list');
+                  showPointsToast('تم حفظ كشف الحساب بنجاح');
+                  onRestoreSavedProject?.({
+                    id: targetId,
+                    nameAr: projectTitle.trim() || 'حساب مشروع كهرباء',
+                    customerName: projectTitle.trim() || undefined,
+                    section: 'points',
+                    updatedAt: Date.now(),
+                    summaryAr: `${totalPts} نقطة · ${entries.length} بند`,
+                    payload: { entries, title: projectTitle, pointPrice },
+                  });
+                }}
+                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold cursor-pointer"
+              >
+                حفظ والخروج
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExitConfirm(false);
+                  setScreenMode('saved_list');
+                }}
+                className="w-full py-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 text-sm font-bold cursor-pointer"
+              >
+                خروج بدون حفظ
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                className="w-full py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Clear Entries Modal */}
+      {showClearConfirm && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={() => setShowClearConfirm(false)}
+        >
+          <div
+            className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#222831] border border-red-200 dark:border-red-900/60 p-5 shadow-2xl space-y-4 text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                تفريغ كشف الحساب؟
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                سيتم حذف كل البنود ({entries.length}) من هذا الكشف، ويمكنك استرجاعها بزر التراجع.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={clearAllEntries}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                نعم، تفريغ الكشف
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm(false)}
+                className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pointsStatusMsg && (
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl">
+          {pointsStatusMsg}
+        </div>
+      )}
     </div>
   );
 };

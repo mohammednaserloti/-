@@ -9,15 +9,19 @@ import {
   Check,
   ChevronLeft,
   Cpu,
+  Download,
   FilePlus2,
   FolderOpen,
   Gauge,
   GitMerge,
   Home,
   Lightbulb,
+  Minus,
   Plus,
   Ruler,
   Save,
+  Share2,
+  Star,
   Sun,
   Table2,
   Thermometer,
@@ -26,6 +30,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { loadSavedProjects, SavedProjectMeta } from '../utils/projectStore';
+import { exportReportRowsToPdf, shareReportRowsPdf } from '../utils/exportHelpers';
+import { useSubBackHandler } from '../utils/subBackRegistry';
+import { AppSelect } from './AppSelect';
 import { MathCalculatorPad } from './MathCalculatorModal';
 import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 
@@ -345,8 +352,26 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
   );
   const [newHomeName, setNewHomeName] = useState('');
   const [newHomeWatts, setNewHomeWatts] = useState<number>(1500);
+  const [newHomeUnit, setNewHomeUnit] = useState<'W' | 'A'>('W');
   const [newHomeQty, setNewHomeQty] = useState<number>(1);
   const [showOpenPicker, setShowOpenPicker] = useState(false);
+  const [homeScreenMode, setHomeScreenMode] = useState<'saved_list' | 'editor'>(() =>
+    externalSeed ? 'editor' : 'saved_list'
+  );
+  const [homeSavedFingerprint, setHomeSavedFingerprint] = useState<string>(() =>
+    JSON.stringify({
+      homePhase: initial.homePhase ?? '1ph',
+      homeVoltage: initial.homeVoltage ?? 230,
+      homeDiversityPct: initial.homeDiversityPct ?? 80,
+      homeLengthM: initial.homeLengthM ?? 25,
+      homeLoads:
+        initial.homeLoads && initial.homeLoads.length > 0
+          ? initial.homeLoads
+          : DEFAULT_HOME_LOADS,
+    })
+  );
+  const [showHomeExitConfirm, setShowHomeExitConfirm] = useState(false);
+  const [homeStatusMsg, setHomeStatusMsg] = useState<string | null>(null);
 
   // Cable Sizing branch state
   const [cablePhase, setCablePhase] = useState<'1ph' | '3ph'>(() =>
@@ -514,31 +539,114 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
     setField2Raw(v2 === 'V' ? p.ohmsV : v2 === 'I' ? p.ohmsI : v2 === 'R' ? p.ohmsR : p.ohmsP);
   };
 
+  const computeHomeFingerprint = (
+    phase: '1ph' | '3ph',
+    v: number,
+    div: number,
+    len: number,
+    list: HomeLoadEntry[]
+  ) =>
+    JSON.stringify({
+      homePhase: phase,
+      homeVoltage: v,
+      homeDiversityPct: div,
+      homeLengthM: len,
+      homeLoads: list,
+    });
+
+  const isHomeDirty = useMemo(
+    () =>
+      computeHomeFingerprint(
+        homePhase,
+        homeVoltage,
+        homeDiversityPct,
+        homeLengthM,
+        homeLoads
+      ) !== homeSavedFingerprint,
+    [homePhase, homeVoltage, homeDiversityPct, homeLengthM, homeLoads, homeSavedFingerprint]
+  );
+
+  const showHomeToast = (msg: string) => {
+    setHomeStatusMsg(msg);
+    window.setTimeout(() => {
+      setHomeStatusMsg((cur) => (cur === msg ? null : cur));
+    }, 2400);
+  };
+
   const handleNewHomeLoadsFile = () => {
     setHomePhase('1ph');
     setHomeVoltage(230);
     setHomeDiversityPct(80);
     setHomeLengthM(25);
     setHomeLoads([]);
+    setHomeSavedFingerprint(computeHomeFingerprint('1ph', 230, 80, 25, []));
     setShowOpenPicker(false);
+    setHomeScreenMode('editor');
     onStartNewProject?.();
   };
 
   const handleOpenSavedHomeLoads = (proj: SavedProjectMeta) => {
     setShowOpenPicker(false);
     setViewMode('home_loads');
+    setHomeScreenMode('editor');
+    const p = proj.payload as EngineeringCalcSavedPayload | undefined;
+    if (p) {
+      applyCalcPayload(p);
+      setHomeSavedFingerprint(
+        computeHomeFingerprint(
+          p.homePhase ?? '1ph',
+          p.homeVoltage ?? 230,
+          p.homeDiversityPct ?? 80,
+          p.homeLengthM ?? 25,
+          Array.isArray(p.homeLoads) ? p.homeLoads : []
+        )
+      );
+    }
     if (onSelectSavedProject) {
       onSelectSavedProject(proj);
+    }
+  };
+
+  const handleRequestExitHomeEditor = () => {
+    if (isHomeDirty && homeLoads.length > 0) {
+      setShowHomeExitConfirm(true);
       return;
     }
-    const p = proj.payload as EngineeringCalcSavedPayload | undefined;
-    if (p) applyCalcPayload(p);
+    setHomeScreenMode('saved_list');
+    setShowOpenPicker(false);
   };
+
+  const handleBranchBack = () => {
+    if (showHomeExitConfirm) {
+      setShowHomeExitConfirm(false);
+      return;
+    }
+    if (viewMode === 'home_loads' && homeScreenMode === 'editor') {
+      handleRequestExitHomeEditor();
+      return;
+    }
+    setViewMode('hub');
+    setShowOpenPicker(false);
+  };
+
+  useSubBackHandler(viewMode !== 'hub' || showHomeExitConfirm, handleBranchBack);
 
   useEffect(() => {
     if (externalSeed) {
       applyCalcPayload(externalSeed);
       setViewMode(externalSeed.activeBranch ?? 'home_loads');
+      if ((externalSeed.activeBranch ?? 'home_loads') === 'home_loads') {
+        setHomeScreenMode('editor');
+        setHomeSavedFingerprint(
+          computeHomeFingerprint(
+            externalSeed.homePhase ?? '1ph',
+            externalSeed.homeVoltage ?? 230,
+            externalSeed.homeDiversityPct ?? 80,
+            externalSeed.homeLengthM ?? 25,
+            Array.isArray(externalSeed.homeLoads) ? externalSeed.homeLoads : []
+          )
+        );
+      }
     }
   }, [externalSeed]);
 
@@ -910,18 +1018,15 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
 
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 overflow-y-auto">
-      {/* Compact Branch Top Bar — Save/New/Open ONLY appear inside home_loads */}
+      {/* Compact Branch Top Bar */}
       {viewMode !== 'hub' && (
         <div className="relative flex items-center justify-between gap-2 px-3 sm:px-5 h-12 bg-white/90 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 z-30">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => {
-                setViewMode('hub');
-                setShowOpenPicker(false);
-              }}
-              title="رجوع إلى قائمة الفروع"
-              aria-label="رجوع إلى قائمة الفروع"
+              onClick={handleBranchBack}
+              title="رجوع"
+              aria-label="رجوع"
               className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer shrink-0"
             >
               <ArrowRight className="w-4 h-4" />
@@ -931,13 +1036,93 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
             </span>
           </div>
 
-          {/* Exclusive Save / New / Open controls ONLY in حساب أحمال المنزل */}
-          {viewMode === 'home_loads' && (
+          {viewMode === 'home_loads' && homeScreenMode === 'saved_list' && (
+            <button
+              type="button"
+              onClick={handleNewHomeLoadsFile}
+              title="ملف حساب أحمال جديد"
+              className="flex items-center gap-1.5 px-3 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer shadow-xs shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>ملف جديد</span>
+            </button>
+          )}
+
+          {viewMode === 'home_loads' && homeScreenMode === 'editor' && (
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = homeLoads.map((item) => ({
+                    label: item.nameAr,
+                    detail: `${item.watts} W × ${item.qty}`,
+                    value: `${(item.watts * item.qty).toLocaleString()} W`,
+                  }));
+                  const cards = [
+                    { label: 'الأحمال المركبة', value: `${homeLoadResult.connectedKw.toFixed(2)} kW`, tone: 'blue' as const },
+                    { label: `بعد التنوع (${homeDiversityPct}%)`, value: `${homeLoadResult.demandKw.toFixed(2)} kW`, tone: 'emerald' as const },
+                    { label: 'التيار الكلي', value: `${homeLoadResult.currentAmps.toFixed(1)} A`, tone: 'amber' as const },
+                    { label: 'القاطع / الكيبل', value: `${homeLoadResult.breakerAmps}A · ${homeLoadResult.cableMm2}mm²`, tone: 'blue' as const },
+                  ];
+                  exportReportRowsToPdf(
+                    'تقرير حساب الأحمال المنزلية',
+                    `${homePhase === '3ph' ? 'ثلاث فيز' : 'فيز واحد'} · ${homeVoltage}V · طول المغذي ${homeLengthM}م`,
+                    rows,
+                    cards
+                  );
+                  showHomeToast('تم تنزيل ملف PDF بنجاح');
+                }}
+                disabled={homeLoads.length === 0}
+                title="تنزيل PDF"
+                aria-label="تنزيل PDF"
+                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const rows = homeLoads.map((item) => ({
+                    label: item.nameAr,
+                    detail: `${item.watts} W × ${item.qty}`,
+                    value: `${(item.watts * item.qty).toLocaleString()} W`,
+                  }));
+                  const cards = [
+                    { label: 'الأحمال المركبة', value: `${homeLoadResult.connectedKw.toFixed(2)} kW`, tone: 'blue' as const },
+                    { label: `بعد التنوع (${homeDiversityPct}%)`, value: `${homeLoadResult.demandKw.toFixed(2)} kW`, tone: 'emerald' as const },
+                    { label: 'التيار الكلي', value: `${homeLoadResult.currentAmps.toFixed(1)} A`, tone: 'amber' as const },
+                    { label: 'القاطع / الكيبل', value: `${homeLoadResult.breakerAmps}A · ${homeLoadResult.cableMm2}mm²`, tone: 'blue' as const },
+                  ];
+                  const res = await shareReportRowsPdf(
+                    'تقرير حساب الأحمال المنزلية',
+                    `${homePhase === '3ph' ? 'ثلاث فيز' : 'فيز واحد'} · ${homeVoltage}V · طول المغذي ${homeLengthM}م`,
+                    rows,
+                    cards
+                  );
+                  showHomeToast(res === 'shared' ? 'تم فتح المشاركة بنجاح' : 'تم تنزيل ملف PDF بنجاح');
+                }}
+                disabled={homeLoads.length === 0}
+                title="مشاركة PDF"
+                aria-label="مشاركة PDF"
+                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+              </button>
               {onRequestSaveHomeLoads && (
                 <button
                   type="button"
-                  onClick={onRequestSaveHomeLoads}
+                  onClick={() => {
+                    onRequestSaveHomeLoads();
+                    setHomeSavedFingerprint(
+                      computeHomeFingerprint(
+                        homePhase,
+                        homeVoltage,
+                        homeDiversityPct,
+                        homeLengthM,
+                        homeLoads
+                      )
+                    );
+                  }}
                   title="حفظ حساب أحمال المنزل"
                   className="flex items-center gap-1.5 px-3 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer shadow-xs"
                 >
@@ -945,66 +1130,6 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                   <span>حفظ</span>
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={handleNewHomeLoadsFile}
-                title="حساب أحمال جديد"
-                aria-label="حساب أحمال جديد"
-                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
-              >
-                <FilePlus2 className="w-4 h-4" />
-              </button>
-
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowOpenPicker((s) => !s)}
-                  title="فتح حساب أحمال محفوظ"
-                  aria-label="فتح حساب أحمال محفوظ"
-                  className={`flex items-center justify-center w-9 h-9 rounded-xl border cursor-pointer ${
-                    showOpenPicker
-                      ? 'bg-blue-600 border-blue-500 text-white'
-                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500'
-                  }`}
-                >
-                  <FolderOpen className="w-4 h-4" />
-                </button>
-
-                {showOpenPicker && (
-                  <div className="absolute left-0 top-10 z-50 w-64 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#3a4454] rounded-2xl p-2.5 shadow-2xl space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white pb-1 border-b border-blue-100 dark:border-[#303947]">
-                      <span>حسابات الأحمال المحفوظة</span>
-                      <button
-                        type="button"
-                        onClick={() => setShowOpenPicker(false)}
-                        className="p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    {calcSavedList.length === 0 ? (
-                      <div className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
-                        لا توجد حسابات محفوظة بعد
-                      </div>
-                    ) : (
-                      <div className="max-h-56 overflow-y-auto space-y-1.5">
-                        {calcSavedList.map((proj) => (
-                          <SwipeableSavedProjectCard
-                            key={proj.id}
-                            project={proj}
-                            compact
-                            isFavorite={favoriteProjectIds.includes(proj.id)}
-                            onOpen={handleOpenSavedHomeLoads}
-                            onToggleFavorite={(id) => onToggleFavoriteProject?.(id)}
-                            onDelete={(p) => onDeleteSavedProject?.(p)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
             </div>
           )}
         </div>
@@ -1019,7 +1144,10 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               <button
                 key={branch.id}
                 type="button"
-                onClick={() => setViewMode(branch.id)}
+                onClick={() => {
+                  setViewMode(branch.id);
+                  if (branch.id === 'home_loads') setHomeScreenMode('saved_list');
+                }}
                 className={`w-full flex items-center justify-between gap-3 px-4 py-4 min-h-[60px] ${cardBase} hover:border-blue-500/80 active:scale-[0.99] transition-all cursor-pointer group`}
               >
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -1037,8 +1165,91 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
         </div>
       )}
 
-      {/* BRANCH 1: حساب أحمال المنزل (Exclusive Save Button Inside) */}
-      {viewMode === 'home_loads' && (
+      {/* BRANCH 1: حساب أحمال المنزل — Saved Files First */}
+      {viewMode === 'home_loads' && homeScreenMode === 'saved_list' && (
+        <div className="max-w-2xl w-full mx-auto px-3 sm:px-5 py-4 pb-20 space-y-4">
+          {calcSavedList.length === 0 ? (
+            <div className={`${cardBase} p-8 text-center space-y-3`}>
+              <Home className="w-11 h-11 text-blue-500/70 mx-auto" />
+              <div className="space-y-1">
+                <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                  لا توجد ملفات أحمال محفوظة بعد
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  اضغط على (+) لإنشاء أول ملف حساب أحمال منزلية.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleNewHomeLoadsFile}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>ملف حسابات جديد</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {calcSavedList.map((proj) => {
+                const isFav = favoriteProjectIds.includes(proj.id);
+                return (
+                  <div
+                    key={proj.id}
+                    className={`${cardBase} p-3 flex items-center justify-between gap-2 hover:border-blue-500/70 transition-colors cursor-pointer`}
+                    onClick={() => handleOpenSavedHomeLoads(proj)}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {proj.nameAr}
+                        </span>
+                        {isFav && <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                        {proj.customerName ? `${proj.customerName} · ` : ''}
+                        {new Date(proj.updatedAt).toLocaleDateString('ar-IQ')}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavoriteProject?.(proj.id);
+                        }}
+                        title={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+                        className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-blue-50 dark:hover:bg-[#2a3340] cursor-pointer"
+                      >
+                        <Star
+                          className={`w-4 h-4 ${
+                            isFav ? 'text-amber-400 fill-amber-400' : 'text-slate-400'
+                          }`}
+                        />
+                      </button>
+                      {onDeleteSavedProject && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteSavedProject(proj);
+                          }}
+                          title="حذف الملف"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* BRANCH 1: حساب أحمال المنزل — Editor */}
+      {viewMode === 'home_loads' && homeScreenMode === 'editor' && (
         <div className="max-w-3xl w-full mx-auto px-3 sm:px-5 py-4 pb-16 space-y-4">
           <section className={`${cardBase} p-4 sm:p-5 space-y-4`}>
             {/* 1Ph / 3Ph Toggle */}
@@ -1118,47 +1329,123 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               ))}
             </div>
 
-            {/* Manual Room / Appliance Adder */}
+            {/* Manual Room / Appliance Adder (Watt or Ampere + Qty Steppers) */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                handleAddHomeLoad(newHomeName || 'حمل منزلي', newHomeWatts, newHomeQty);
+                const safeVal = Math.max(0.1, Number(newHomeWatts) || 0);
+                const computedWatts =
+                  newHomeUnit === 'A'
+                    ? Math.round(
+                        safeVal *
+                          Math.max(100, homeVoltage) *
+                          0.85 *
+                          (homePhase === '3ph' ? Math.sqrt(3) : 1)
+                      )
+                    : Math.round(safeVal);
+                handleAddHomeLoad(
+                  newHomeName || 'حمل منزلي',
+                  computedWatts,
+                  Math.max(1, newHomeQty)
+                );
                 setNewHomeName('');
                 setNewHomeQty(1);
               }}
-              className="grid grid-cols-12 gap-1.5 text-xs sm:text-sm"
+              className="space-y-2 p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947]"
             >
               <input
                 type="text"
                 value={newHomeName}
                 onChange={(e) => setNewHomeName(e.target.value)}
                 placeholder="اسم الغرفة أو الجهاز..."
-                className="col-span-5 px-2.5 py-2.5 rounded-xl bg-[#f8fbff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
+                className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white text-xs sm:text-sm font-bold"
               />
-              <input
-                type="number"
-                min={10}
-                step={50}
-                value={newHomeWatts}
-                onChange={(e) => setNewHomeWatts(Number(e.target.value))}
-                placeholder="واط"
-                className="col-span-3 px-2 py-2.5 rounded-xl bg-[#f8fbff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
-              />
-              <input
-                type="number"
-                min={1}
-                value={newHomeQty}
-                onChange={(e) => setNewHomeQty(Math.max(1, Number(e.target.value)))}
-                placeholder="العدد"
-                className="col-span-2 px-2 py-2.5 rounded-xl bg-[#f8fbff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold text-center"
-              />
-              <button
-                type="submit"
-                title="إضافة للمنزل"
-                className="col-span-2 flex items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
+              <div className="grid grid-cols-12 gap-1.5 items-center text-xs sm:text-sm">
+                <div className="col-span-5 flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={0.5}
+                    step={newHomeUnit === 'A' ? 0.5 : 50}
+                    value={newHomeWatts}
+                    onChange={(e) => setNewHomeWatts(Number(e.target.value))}
+                    placeholder={newHomeUnit === 'A' ? 'أمبير' : 'واط'}
+                    className="w-full min-w-0 px-2 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
+                  />
+                  <div className="grid grid-cols-2 rounded-xl border border-blue-200 dark:border-[#303947] overflow-hidden shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (newHomeUnit === 'A') return;
+                        setNewHomeUnit('A');
+                        const a =
+                          newHomeWatts /
+                          (Math.max(100, homeVoltage) *
+                            0.85 *
+                            (homePhase === '3ph' ? Math.sqrt(3) : 1));
+                        setNewHomeWatts(Math.max(1, Number(a.toFixed(1))));
+                      }}
+                      className={`px-2 py-2 text-[11px] font-extrabold cursor-pointer ${
+                        newHomeUnit === 'A'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white dark:bg-[#222831] text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      A
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (newHomeUnit === 'W') return;
+                        setNewHomeUnit('W');
+                        const w =
+                          newHomeWatts *
+                          Math.max(100, homeVoltage) *
+                          0.85 *
+                          (homePhase === '3ph' ? Math.sqrt(3) : 1);
+                        setNewHomeWatts(Math.max(50, Math.round(w)));
+                      }}
+                      className={`px-2 py-2 text-[11px] font-extrabold cursor-pointer ${
+                        newHomeUnit === 'W'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white dark:bg-[#222831] text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      W
+                    </button>
+                  </div>
+                </div>
+
+                <div className="col-span-4 flex items-center justify-between gap-1 px-1 py-1 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947]">
+                  <button
+                    type="button"
+                    onClick={() => setNewHomeQty((q) => Math.max(1, q - 1))}
+                    aria-label="إنقاص العدد"
+                    className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex items-center justify-center text-slate-800 dark:text-white cursor-pointer shrink-0"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="font-mono-tech font-extrabold text-sm text-center min-w-[20px]">
+                    {newHomeQty}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNewHomeQty((q) => q + 1)}
+                    aria-label="زيادة العدد"
+                    className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex items-center justify-center text-slate-800 dark:text-white cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  title="إضافة للمنزل"
+                  className="col-span-3 h-10 flex items-center justify-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>إضافة</span>
+                </button>
+              </div>
             </form>
 
             {/* Added Home Loads List */}
@@ -1181,22 +1468,38 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                         {item.watts} W × {item.qty} = {(item.watts * item.qty).toLocaleString()} W
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <input
-                        type="number"
-                        min={1}
-                        value={item.qty}
-                        onChange={(e) =>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
                           setHomeLoads((prev) =>
                             prev.map((x) =>
-                              x.id === item.id
-                                ? { ...x, qty: Math.max(1, Number(e.target.value)) }
-                                : x
+                              x.id === item.id ? { ...x, qty: Math.max(1, x.qty - 1) } : x
                             )
                           )
                         }
-                        className="w-12 px-1.5 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-center font-mono-tech font-bold"
-                      />
+                        aria-label="إنقاص العدد"
+                        className="w-7 h-7 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] flex items-center justify-center cursor-pointer"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="w-7 text-center font-mono-tech font-extrabold text-xs">
+                        {item.qty}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setHomeLoads((prev) =>
+                            prev.map((x) =>
+                              x.id === item.id ? { ...x, qty: x.qty + 1 } : x
+                            )
+                          )
+                        }
+                        aria-label="زيادة العدد"
+                        className="w-7 h-7 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => setHomeLoads((prev) => prev.filter((x) => x.id !== item.id))}
@@ -1257,7 +1560,18 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
             {onRequestSaveHomeLoads && (
               <button
                 type="button"
-                onClick={onRequestSaveHomeLoads}
+                onClick={() => {
+                  onRequestSaveHomeLoads();
+                  setHomeSavedFingerprint(
+                    computeHomeFingerprint(
+                      homePhase,
+                      homeVoltage,
+                      homeDiversityPct,
+                      homeLengthM,
+                      homeLoads
+                    )
+                  );
+                }}
                 className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold cursor-pointer shadow-sm"
               >
                 <Save className="w-4 h-4" />
@@ -1520,10 +1834,10 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                         المعطى الأول
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
-                        <select
+                        <AppSelect
                           value={field1Var}
-                          onChange={(e) => {
-                            const nextV = e.target.value as OhmsVarType;
+                          onChange={(val) => {
+                            const nextV = val as OhmsVarType;
                             let nextV2 = field2Var;
                             if (nextV === nextV2) {
                               nextV2 = (['V', 'I', 'R', 'P'] as OhmsVarType[]).find((x) => x !== nextV) ?? 'I';
@@ -1540,18 +1854,12 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                               field2Raw * unitMultiplier(nextV2 === field2Var ? field2Unit : defaultUnitForVar(nextV2))
                             );
                           }}
-                          className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold"
-                        >
-                          {VAR_OPTIONS.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.label}
-                            </option>
-                          ))}
-                        </select>
-                        <select
+                          options={VAR_OPTIONS.map((v) => ({ value: v.id, label: v.label }))}
+                        />
+                        <AppSelect
                           value={field1Unit}
-                          onChange={(e) => {
-                            const nextU = e.target.value as OhmsUnitType;
+                          onChange={(val) => {
+                            const nextU = val as OhmsUnitType;
                             setField1Unit(nextU);
                             syncBaseAndPair(
                               field1Var,
@@ -1560,14 +1868,8 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                               field2Raw * unitMultiplier(field2Unit)
                             );
                           }}
-                          className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold"
-                        >
-                          {f1Units.map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.label}
-                            </option>
-                          ))}
-                        </select>
+                          options={f1Units.map((u) => ({ value: u.id, label: u.label }))}
+                        />
                       </div>
                       <input
                         type="number"
@@ -1593,10 +1895,10 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                         المعطى الثاني
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
-                        <select
+                        <AppSelect
                           value={field2Var}
-                          onChange={(e) => {
-                            const nextV = e.target.value as OhmsVarType;
+                          onChange={(val) => {
+                            const nextV = val as OhmsVarType;
                             let nextV1 = field1Var;
                             if (nextV === nextV1) {
                               nextV1 = (['V', 'I', 'R', 'P'] as OhmsVarType[]).find((x) => x !== nextV) ?? 'V';
@@ -1613,18 +1915,12 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                               field2Raw * unitMultiplier(nextU)
                             );
                           }}
-                          className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold"
-                        >
-                          {VAR_OPTIONS.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.label}
-                            </option>
-                          ))}
-                        </select>
-                        <select
+                          options={VAR_OPTIONS.map((v) => ({ value: v.id, label: v.label }))}
+                        />
+                        <AppSelect
                           value={field2Unit}
-                          onChange={(e) => {
-                            const nextU = e.target.value as OhmsUnitType;
+                          onChange={(val) => {
+                            const nextU = val as OhmsUnitType;
                             setField2Unit(nextU);
                             syncBaseAndPair(
                               field1Var,
@@ -1633,14 +1929,8 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                               field2Raw * unitMultiplier(nextU)
                             );
                           }}
-                          className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold"
-                        >
-                          {f2Units.map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.label}
-                            </option>
-                          ))}
-                        </select>
+                          options={f2Units.map((u) => ({ value: u.id, label: u.label }))}
+                        />
                       </div>
                       <input
                         type="number"
@@ -1666,32 +1956,20 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                         المطلوب حسابه
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
-                        <select
+                        <AppSelect
                           value={targetVar}
-                          onChange={(e) => {
-                            const tv = e.target.value as OhmsVarType;
+                          onChange={(val) => {
+                            const tv = val as OhmsVarType;
                             setTargetVar(tv);
                             setTargetUnit(defaultUnitForVar(tv));
                           }}
-                          className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold"
-                        >
-                          {VAR_OPTIONS.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.label}
-                            </option>
-                          ))}
-                        </select>
-                        <select
+                          options={VAR_OPTIONS.map((v) => ({ value: v.id, label: v.label }))}
+                        />
+                        <AppSelect
                           value={targetUnit}
-                          onChange={(e) => setTargetUnit(e.target.value as OhmsUnitType)}
-                          className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold"
-                        >
-                          {targetUnits.map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.label}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(val) => setTargetUnit(val as OhmsUnitType)}
+                          options={targetUnits.map((u) => ({ value: u.id, label: u.label }))}
+                        />
                       </div>
                       <div
                         className="w-full px-3 py-2 rounded-xl bg-blue-600 text-white font-mono-tech text-base font-extrabold text-center"
@@ -2036,248 +2314,6 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               );
             })()}
           </section>
-
-          {/* Power & Breaker Quick Calculator Card */}
-          <section className={`${cardBase} p-4 sm:p-5 space-y-4`}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
-                  <Zap className="w-5 h-5" />
-                </div>
-                <h2 className="font-display text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
-                  القدرة والتيار والقاطع
-                </h2>
-              </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchSystemMode('ac_1ph')}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-mono-tech font-extrabold cursor-pointer ${
-                    systemMode === 'ac_1ph'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  1Ph
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchSystemMode('ac_3ph')}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-mono-tech font-extrabold cursor-pointer ${
-                    systemMode === 'ac_3ph'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  3Ph
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchSystemMode('solar_dc')}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                    systemMode === 'solar_dc'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <Sun className="w-3.5 h-3.5" />
-                  <span>DC</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <FloatingField
-                label="الفولتية"
-                unit="V"
-                value={voltage}
-                min={1}
-                max={1500}
-                onChange={(v) => setVoltage(Math.max(1, v))}
-              />
-              <FloatingField
-                label="طول الخط"
-                unit="m"
-                value={lengthM}
-                min={1}
-                max={500}
-                onChange={(v) => setLengthM(Math.max(1, v))}
-              />
-              <FloatingField
-                label={systemMode === 'solar_dc' ? 'هبوط مسموح' : 'معامل القدرة'}
-                unit={systemMode === 'solar_dc' ? '%' : 'cosφ'}
-                value={systemMode === 'solar_dc' ? maxDropPct : cosPhi}
-                min={0.5}
-                max={systemMode === 'solar_dc' ? 10 : 1}
-                step={0.05}
-                onChange={(v) =>
-                  systemMode === 'solar_dc'
-                    ? setMaxDropPct(Math.max(0.5, v))
-                    : setCosPhi(Math.max(0.5, Math.min(1, v)))
-                }
-              />
-              <div className="relative pt-1">
-                <span className="absolute -top-1 right-3 z-10 px-1.5 text-[11px] font-bold bg-white dark:bg-[#222831] text-blue-600 dark:text-slate-300">
-                  المعدن
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded-xl border border-blue-200/90 dark:border-[#3b4554] bg-[#f4f8ff] dark:bg-[#191f28] p-1 h-[46px]">
-                  <button
-                    type="button"
-                    onClick={() => setMaterial('copper')}
-                    className={`rounded-lg text-xs font-bold cursor-pointer ${
-                      material === 'copper' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    نحاس
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMaterial('aluminum')}
-                    className={`rounded-lg text-xs font-bold cursor-pointer ${
-                      material === 'aluminum' ? 'bg-slate-600 text-white' : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    ألمنيوم
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {PRESET_LOADS.filter((p) =>
-                systemMode === 'solar_dc' ? p.mode === 'solar' : p.mode === 'ac'
-              ).map((preset, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => handleAddLoad(preset.nameAr, preset.value, preset.unit, 1)}
-                  className="px-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a3342] border border-blue-200/80 dark:border-[#303947] text-xs font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
-                >
-                  + {preset.nameAr}
-                </button>
-              ))}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleAddLoad(newLoadName || 'حمل كهربائي', newLoadVal, newLoadUnit, newLoadQty);
-                setNewLoadName('');
-                setNewLoadQty(1);
-              }}
-              className="grid grid-cols-12 gap-1.5 text-xs sm:text-sm"
-            >
-              <input
-                type="text"
-                value={newLoadName}
-                onChange={(e) => setNewLoadName(e.target.value)}
-                placeholder="اسم الجهاز..."
-                className="col-span-5 px-2.5 py-2 rounded-xl bg-[#f8fbff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
-              />
-              <input
-                type="number"
-                min={1}
-                step="any"
-                value={newLoadVal}
-                onChange={(e) => setNewLoadVal(Number(e.target.value))}
-                className="col-span-3 px-2 py-2 rounded-xl bg-[#f8fbff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
-              />
-              <select
-                value={newLoadUnit}
-                onChange={(e) => setNewLoadUnit(e.target.value as CalcLoadItem['unit'])}
-                className="col-span-2 px-1 py-2 rounded-xl bg-[#f8fbff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
-              >
-                <option value="W">W</option>
-                <option value="kW">kW</option>
-                <option value="HP">HP</option>
-                <option value="KVA">KVA</option>
-              </select>
-              <button
-                type="submit"
-                title="إضافة الحمل"
-                className="col-span-2 flex items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </form>
-
-            {loads.length > 0 && (
-              <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                {loads.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#f8fbff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#2a3340] text-xs sm:text-sm"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {item.nameAr}
-                      </div>
-                      <div className="text-[11px] font-mono-tech text-blue-600 dark:text-blue-300">
-                        {item.value} {item.unit} × {item.qty} ={' '}
-                        {Math.round(toWatts(item.value, item.unit, sizingResult.effectiveCos) * item.qty)} W
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <input
-                        type="number"
-                        min={1}
-                        value={item.qty}
-                        onChange={(e) =>
-                          setLoads((prev) =>
-                            prev.map((x) =>
-                              x.id === item.id ? { ...x, qty: Math.max(1, Number(e.target.value)) } : x
-                            )
-                          )
-                        }
-                        className="w-12 px-1.5 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-center font-mono-tech font-bold"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setLoads((prev) => prev.filter((x) => x.id !== item.id))}
-                        className="p-1.5 text-red-500 hover:text-red-400 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className={`${innerBoxBase} p-4 space-y-2`}>
-              <div className="flex items-center justify-between text-xs sm:text-sm">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">مجموع الأحمال</span>
-                <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white" dir="ltr">
-                  {(sizingResult.totalWatts / 1000).toFixed(2)} kW ({Math.round(sizingResult.totalWatts)} W)
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs sm:text-sm">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">التيار المسحوب</span>
-                <span className="font-mono-tech font-extrabold text-blue-600 dark:text-blue-400" dir="ltr">
-                  {sizingResult.currentAmps.toFixed(1)} A
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs sm:text-sm">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">حجم القاطع المطلوب</span>
-                <span className="font-mono-tech font-extrabold text-blue-600 dark:text-blue-400" dir="ltr">
-                  {sizingResult.breakerAmps} A
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs sm:text-sm">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">السلك المقترح</span>
-                <span className="font-mono-tech font-extrabold text-blue-600 dark:text-blue-400" dir="ltr">
-                  {sizingResult.chosenCable.mm2} mm² ({sizingResult.cableMaxAmp} A)
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs sm:text-sm">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">مقاومة الخط والفقد</span>
-                <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white" dir="ltr">
-                  {sizingResult.loopResistanceOhm.toFixed(3)} Ω · {sizingResult.powerLossW.toFixed(1)} W
-                </span>
-              </div>
-            </div>
-          </section>
         </div>
       )}
 
@@ -2363,21 +2399,18 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 <span className="absolute -top-1 right-3 z-10 px-1.5 text-[11px] font-bold bg-white dark:bg-[#222831] text-blue-600 dark:text-slate-300">
                   اختر قياس AWG
                 </span>
-                <select
+                <AppSelect
                   value={closestAwg.awg}
-                  onChange={(e) => {
-                    const row = AWG_METRIC_MAP.find((r) => r.awg === e.target.value);
+                  onChange={(val) => {
+                    const row = AWG_METRIC_MAP.find((r) => r.awg === val);
                     if (row) setConvMm2(row.mm2);
                   }}
-                  className="w-full h-[46px] px-3.5 rounded-xl border border-blue-200/90 dark:border-[#3b4554] bg-white dark:bg-[#222831] font-mono-tech text-sm font-extrabold text-slate-900 dark:text-white"
-                  dir="ltr"
-                >
-                  {AWG_METRIC_MAP.map((r) => (
-                    <option key={r.awg} value={r.awg}>
-                      {r.awg} ({r.mm2} mm²)
-                    </option>
-                  ))}
-                </select>
+                  options={AWG_METRIC_MAP.map((r) => ({
+                    value: r.awg,
+                    label: `${r.awg} (${r.mm2} mm²)`,
+                  }))}
+                  className="h-[46px] font-mono-tech text-sm font-extrabold"
+                />
               </div>
             </div>
             <div className={`${innerBoxBase} p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm`}>
@@ -2652,6 +2685,73 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
           <div className={`${cardBase} p-4`}>
             <MathCalculatorPad embedded />
           </div>
+        </div>
+      )}
+      {/* Home Loads Exit Save/Discard Confirmation Modal */}
+      {showHomeExitConfirm && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={() => setShowHomeExitConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] p-5 shadow-2xl space-y-4 text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                حفظ التغييرات قبل الخروج؟
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                لديك تعديلات غير محفوظة في حساب أحمال المنزل.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              {onRequestSaveHomeLoads && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowHomeExitConfirm(false);
+                    onRequestSaveHomeLoads();
+                    setHomeSavedFingerprint(
+                      computeHomeFingerprint(
+                        homePhase,
+                        homeVoltage,
+                        homeDiversityPct,
+                        homeLengthM,
+                        homeLoads
+                      )
+                    );
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold cursor-pointer"
+                >
+                  حفظ التغييرات
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHomeExitConfirm(false);
+                  setHomeScreenMode('saved_list');
+                }}
+                className="w-full py-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 text-sm font-bold cursor-pointer"
+              >
+                الخروج بدون حفظ
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHomeExitConfirm(false)}
+                className="w-full py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {homeStatusMsg && (
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl">
+          {homeStatusMsg}
         </div>
       )}
     </div>

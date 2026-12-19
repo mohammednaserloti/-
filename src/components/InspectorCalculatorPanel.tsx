@@ -13,6 +13,7 @@ import {
 import { COMPONENT_CATALOG } from '../data/componentCatalog';
 import { calculateElectricalSizing } from '../engine/electricalCalc';
 import { ExerciseDefinition, PlacedComponent, SimulationResult } from '../types/circuit';
+import { AppSelect } from './AppSelect';
 
 const COLORABLE_TYPES = new Set(['lamp', 'buzzer', 'pb_start', 'pb_stop', 'switch_spst']);
 const COMPONENT_COLOR_SWATCHES = [
@@ -575,15 +576,15 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     الوحدة
                   </label>
-                  <select
+                  <AppSelect
                     value={powerUnit}
-                    onChange={(e) => setPowerUnit(e.target.value as 'W' | 'kW' | 'HP')}
-                    className="w-full px-2 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 text-sm font-bold"
-                  >
-                    <option value="kW">kW</option>
-                    <option value="W">W</option>
-                    <option value="HP">HP حصان</option>
-                  </select>
+                    onChange={(val) => setPowerUnit(val as 'W' | 'kW' | 'HP')}
+                    options={[
+                      { value: 'kW', label: 'kW' },
+                      { value: 'W', label: 'W' },
+                      { value: 'HP', label: 'HP حصان' },
+                    ]}
+                  />
                 </div>
               </div>
 

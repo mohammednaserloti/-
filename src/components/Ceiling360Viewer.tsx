@@ -9,6 +9,7 @@ import {
   Lightbulb,
   Move,
   Plus,
+  RotateCcw,
   RotateCw,
   Ruler,
   Trash2,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { CEILING_ELEMENTS } from '../data/ceilingCatalog';
 import { CeilingElement, CeilingElementType, CeilingRoom, CeilingWall, PipePath } from '../types/ceiling';
+import { useSubBackHandler } from '../utils/subBackRegistry';
 
 interface Ceiling360ViewerProps {
   room: CeilingRoom;
@@ -100,6 +102,24 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
     | null
   >(null);
   const pinchRef = useRef<{ startDist: number; startFov: number } | null>(null);
+
+  useSubBackHandler(true, () => {
+    if (showDevicePanel) {
+      setShowDevicePanel(false);
+      return true;
+    }
+    if (showWallPanel) {
+      setShowWallPanel(false);
+      return true;
+    }
+    if (selectedElId) {
+      setSelectedElId(null);
+      setMoveElTouchMode(false);
+      return true;
+    }
+    onClose();
+    return true;
+  });
 
   // Full-screen ResizeObserver
   useEffect(() => {
@@ -782,6 +802,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
             };
           }}
           onPointerMove={(e) => {
+            if (pinchRef.current) return;
             const d = dragRef.current;
             if (!d) return;
             const dx = e.clientX - d.startX;
@@ -1107,6 +1128,19 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
             title="تصغير"
           >
             <ZoomOut className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAutoRotate(false);
+              setYawDeg(25);
+              setPitchDeg(34);
+              setFovDeg(78);
+            }}
+            className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-[#2a323e] text-blue-600 dark:text-blue-400 cursor-pointer"
+            title="إعادة ضبط المنظور"
+          >
+            <RotateCcw className="w-4 h-4" />
           </button>
         </div>
 

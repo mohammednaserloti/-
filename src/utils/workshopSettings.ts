@@ -7,6 +7,7 @@ export interface WorkshopSettings {
   defaultPaperSize: 'A4' | 'A3';
   defaultPointPrice: number;
   currencyLabel: string;
+  showQuickFab: boolean;
 }
 
 const SETTINGS_STORAGE_KEY = 'electrician_workshop_settings_v1';
@@ -20,6 +21,7 @@ export const DEFAULT_WORKSHOP_SETTINGS: WorkshopSettings = {
   defaultPaperSize: 'A4',
   defaultPointPrice: 5000,
   currencyLabel: 'د.ع',
+  showQuickFab: true,
 };
 
 export function loadWorkshopSettings(): WorkshopSettings {
@@ -35,6 +37,10 @@ export function loadWorkshopSettings(): WorkshopSettings {
           typeof parsed.defaultPointPrice === 'number'
             ? Math.max(0, parsed.defaultPointPrice)
             : DEFAULT_WORKSHOP_SETTINGS.defaultPointPrice,
+        showQuickFab:
+          typeof parsed.showQuickFab === 'boolean'
+            ? parsed.showQuickFab
+            : DEFAULT_WORKSHOP_SETTINGS.showQuickFab,
       };
     }
   } catch {

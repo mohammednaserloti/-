@@ -8,6 +8,7 @@ import {
   Settings,
   Star,
 } from 'lucide-react';
+import { useKeyboardOpen } from '../utils/useKeyboardOpen';
 
 export type BottomNavTab = 'home' | 'recent' | 'favorites' | 'settings';
 
@@ -48,7 +49,8 @@ export const BottomTaskBar: React.FC<BottomTaskBarProps> = ({
     return () => window.clearTimeout(t);
   }, [isInWorkspace, workspaceKey]);
 
-  const isVisible = !isInWorkspace || workspaceBarOpen;
+  const isKeyboardOpen = useKeyboardOpen();
+  const isVisible = (!isInWorkspace || workspaceBarOpen) && !isKeyboardOpen;
 
   const navItems: {
     id: BottomNavTab | 'math_calc';
@@ -103,7 +105,7 @@ export const BottomTaskBar: React.FC<BottomTaskBarProps> = ({
   return (
     <>
       {/* Restore Handle Arrow ONLY when hidden inside a canvas workspace */}
-      {isInWorkspace && !workspaceBarOpen && (
+      {isInWorkspace && !workspaceBarOpen && !isKeyboardOpen && (
         <button
           type="button"
           onClick={() => setWorkspaceBarOpen(true)}
@@ -119,7 +121,9 @@ export const BottomTaskBar: React.FC<BottomTaskBarProps> = ({
       <nav
         aria-label="شريط المهام السفلي"
         className={`fixed inset-x-0 bottom-0 z-40 print:hidden pointer-events-none ${
-          isInWorkspace
+          isKeyboardOpen
+            ? 'hidden'
+            : isInWorkspace
             ? `transition-all duration-500 ease-in-out ${
                 isVisible ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0'
               }`

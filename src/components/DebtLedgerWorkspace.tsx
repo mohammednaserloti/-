@@ -5,14 +5,14 @@ import {
   ChevronUp,
   Download,
   Edit3,
-  FilePlus2,
-  FolderOpen,
   Link2,
   Plus,
-  Printer,
   RotateCcw,
   Search,
+  Share2,
+  Star,
   Trash2,
+  Undo2,
   Upload,
   Wallet,
   X,
@@ -21,13 +21,15 @@ import {
   loadClientProfiles,
   loadSavedProjects,
   normalizeCustomerKey,
+  saveClientProfiles,
   SavedProjectMeta,
 } from '../utils/projectStore';
-import { exportDebtLedgerToPdf } from '../utils/exportHelpers';
+import { exportDebtLedgerToPdf, shareDebtLedgerPdf } from '../utils/exportHelpers';
+import { useSubBackHandler } from '../utils/subBackRegistry';
 import { CustomerPickerDropdown } from './CustomerPickerDropdown';
-import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 
 export type DebtDirection = 'receivable' | 'payable'; // receivable = لي, payable = عليّ
+export type DebtBillingMode = 'points' | 'lump_sum';
 
 export interface DebtPaymentRecord {
   id: string;
@@ -46,6 +48,8 @@ export interface DebtEntry {
   paidAmount: number;
   date: string;
   payments: DebtPaymentRecord[];
+  billingMode?: DebtBillingMode;
+  isFavorite?: boolean;
 }
 
 export interface DebtLedgerSavedPayload {
@@ -71,12 +75,6 @@ const formatMoney = (n: number) => `${Math.round(n).toLocaleString('en-US')} د.
 
 export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
   externalSeed,
-  savedProjects,
-  favoriteProjectIds = [],
-  onToggleFavoriteProject,
-  onSelectSavedProject,
-  onDeleteSavedProject,
-  onStartNewProject,
   onStateSnapshot,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -111,40 +109,53 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
     onStateSnapshot?.({ entries });
   }, [entries, onStateSnapshot]);
 
-  const [filterTab, setFilterTab] = useState<'all' | 'receivable' | 'payable' | 'settled'>('all');
+  const [filterTab, setFilterTab] = useState<'all' | 'receivable' | 'payable' | 'settled' | 'favorites'>('all');
   const [searchText, setSearchText] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
   const [showSearchBar, setShowSearchBar] = useState(false);
-  const [showOpenPicker, setShowOpenPicker] = useState(false);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [unlockedSettledIds, setUnlockedSettledIds] = useState<Record<string, boolean>>({});
   const [linkingEntryId, setLinkingEntryId] = useState<string | null>(null);
+  const [newLinkName, setNewLinkName] = useState('');
+  const [confirmDeleteEntry, setConfirmDeleteEntry] = useState<DebtEntry | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<DebtEntry[] | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const ledgerSavedList = useMemo(() => {
-    const src = savedProjects ?? loadSavedProjects();
-    return src.filter((p) => p.section === 'ledger');
-  }, [savedProjects, showOpenPicker]);
-
-  const handleNewLedgerFile = () => {
-    setEntries([]);
-    resetForm(true);
-    setShowOpenPicker(false);
-    onStartNewProject?.();
+  const flashMsg = (msg: string) => {
+    setStatusMsg(msg);
+    window.setTimeout(() => setStatusMsg((cur) => (cur === msg ? null : cur)), 2400);
   };
 
-  const handleOpenSavedLedger = (proj: SavedProjectMeta) => {
-    setShowOpenPicker(false);
-    if (onSelectSavedProject) {
-      onSelectSavedProject(proj);
+  const commitEntries = (updater: (prev: DebtEntry[]) => DebtEntry[]) => {
+    setEntries((prev) => {
+      setUndoSnapshot(prev.map((x) => ({ ...x, payments: [...x.payments] })));
+      return updater(prev);
+    });
+  };
+
+  const handleUndo = () => {
+    if (!undoSnapshot) return;
+    setEntries(undoSnapshot);
+    setUndoSnapshot(null);
+    flashMsg('تم التراجع خطوة واحدة');
+  };
+
+  const appendThreeZeros = (
+    setter: React.Dispatch<React.SetStateAction<string>>,
+    current: string
+  ) => {
+    const clean = current.replace(/[^\d.]/g, '');
+    if (!clean || clean === '0') {
+      setter('1000');
       return;
     }
-    const p = proj.payload as DebtLedgerSavedPayload | undefined;
-    if (p?.entries) setEntries(p.entries);
+    setter(`${clean}000`);
   };
 
   // Form state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [direction, setDirection] = useState<DebtDirection>('receivable');
+  const [billingMode, setBillingMode] = useState<DebtBillingMode>('lump_sum');
   const [personName, setPersonName] = useState('');
   const [phone, setPhone] = useState('');
   const [projectOrReason, setProjectOrReason] = useState('');
@@ -160,6 +171,14 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
   const [returnAmountInput, setReturnAmountInput] = useState('');
   const [returnNoteInput, setReturnNoteInput] = useState('');
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [clientsVersion, setClientsVersion] = useState(0);
+
+  useSubBackHandler(Boolean(confirmDeleteEntry), () => setConfirmDeleteEntry(null));
+  useSubBackHandler(Boolean(linkingEntryId), () => {
+    setLinkingEntryId(null);
+    setNewLinkName('');
+  });
+  useSubBackHandler(showAddForm, () => resetForm(true));
 
   const savedCustomerNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -177,7 +196,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
       if (k && !map.has(k)) map.set(k, e.personName.trim());
     }
     return Array.from(map.values());
-  }, [entries]);
+  }, [entries, clientsVersion]);
 
   const summary = useMemo(() => {
     let receivableTotal = 0;
@@ -209,9 +228,10 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
     const q = searchText.trim().toLowerCase();
     return entries.filter((e) => {
       const rem = Math.max(0, e.totalAmount - e.paidAmount);
-      if (filterTab === 'receivable' && (e.direction !== 'receivable' || rem === 0)) return false;
-      if (filterTab === 'payable' && (e.direction !== 'payable' || rem === 0)) return false;
-      if (filterTab === 'settled' && rem > 0) return false;
+      if (filterTab === 'favorites' && !e.isFavorite) return false;
+      if (filterTab === 'receivable' && (e.direction !== 'receivable' || (rem === 0 && e.billingMode !== 'points'))) return false;
+      if (filterTab === 'payable' && (e.direction !== 'payable' || (rem === 0 && e.billingMode !== 'points'))) return false;
+      if (filterTab === 'settled' && (rem > 0 || (e.billingMode === 'points' && e.totalAmount === 0))) return false;
 
       if (!q) return true;
       return (
@@ -225,6 +245,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
   const resetForm = (closeForm = false) => {
     setEditingId(null);
     setDirection('receivable');
+    setBillingMode('lump_sum');
     setPersonName('');
     setPhone('');
     setProjectOrReason('');
@@ -237,26 +258,30 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
   const handleSubmitEntry = (e: React.FormEvent) => {
     e.preventDefault();
     const total = Math.max(0, Number(totalAmount) || 0);
-    const paid = Math.min(total, Math.max(0, Number(initialPaid) || 0));
-    if (!personName.trim() || total <= 0) return;
+    const rawPaid = Math.max(0, Number(initialPaid) || 0);
+    const paid = billingMode === 'points' ? rawPaid : Math.min(total, rawPaid);
+    if (!personName.trim()) return;
+    if (billingMode === 'lump_sum' && total <= 0) return;
 
     if (editingId) {
-      setEntries((prev) =>
+      commitEntries((prev) =>
         prev.map((item) =>
           item.id === editingId
             ? {
                 ...item,
                 direction,
+                billingMode,
                 personName: personName.trim(),
                 phone: phone.trim(),
                 projectOrReason: projectOrReason.trim(),
-                totalAmount: total,
+                totalAmount: billingMode === 'points' ? Math.max(total, paid) : total,
                 paidAmount: paid,
                 date,
               }
             : item
         )
       );
+      flashMsg('تم تعديل القيد وحفظه تلقائياً');
       resetForm(true);
       return;
     }
@@ -264,29 +289,35 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
     const newEntry: DebtEntry = {
       id: `debt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       direction,
+      billingMode,
       personName: personName.trim(),
       phone: phone.trim(),
-      projectOrReason: projectOrReason.trim() || 'حساب عمل كهربائي',
-      totalAmount: total,
+      projectOrReason:
+        projectOrReason.trim() ||
+        (billingMode === 'points' ? 'عمل بالنقاط (الدفعات مرحلية)' : 'حساب عمل كهربائي'),
+      totalAmount: billingMode === 'points' ? Math.max(total, paid) : total,
       paidAmount: paid,
       date,
+      isFavorite: false,
       payments:
         paid > 0
           ? [{ id: `pay_${Date.now()}`, amount: paid, date, note: 'دفعة أولى' }]
           : [],
     };
-    setEntries((prev) => [newEntry, ...prev]);
+    commitEntries((prev) => [newEntry, ...prev]);
+    flashMsg('تمت الإضافة والحفظ تلقائياً');
     resetForm(true);
   };
 
   const handleStartEdit = (entry: DebtEntry) => {
     setEditingId(entry.id);
     setDirection(entry.direction);
+    setBillingMode(entry.billingMode ?? 'lump_sum');
     setPersonName(entry.personName);
     setPhone(entry.phone);
     setProjectOrReason(entry.projectOrReason);
-    setTotalAmount(String(entry.totalAmount));
-    setInitialPaid(String(entry.paidAmount));
+    setTotalAmount(entry.totalAmount > 0 ? String(entry.totalAmount) : '');
+    setInitialPaid(entry.paidAmount > 0 ? String(entry.paidAmount) : '');
     setDate(entry.date);
     setShowAddForm(true);
   };
@@ -294,13 +325,18 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
   const handleAddPayment = (entryId: string) => {
     const amt = Math.max(0, Number(paymentAmountInput) || 0);
     if (amt <= 0) return;
-    setEntries((prev) =>
+    commitEntries((prev) =>
       prev.map((item) => {
         if (item.id !== entryId) return item;
         const rem = Math.max(0, item.totalAmount - item.paidAmount);
-        // If already settled (rem === 0), adding a payment increases both total & paid cleanly as a new recorded payment
-        const applied = rem > 0 ? Math.min(rem, amt) : amt;
-        const nextTotal = rem > 0 ? item.totalAmount : item.totalAmount + applied;
+        const applied =
+          item.billingMode === 'points' ? amt : rem > 0 ? Math.min(rem, amt) : amt;
+        const nextTotal =
+          item.billingMode === 'points'
+            ? Math.max(item.totalAmount, item.paidAmount + applied)
+            : rem > 0
+            ? item.totalAmount
+            : item.totalAmount + applied;
         return {
           ...item,
           totalAmount: nextTotal,
@@ -310,7 +346,13 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               id: `pay_${Date.now()}`,
               amount: applied,
               date: todayIso(),
-              note: paymentNoteInput.trim() || (rem > 0 ? 'دفعة تسديد' : 'دفعة إضافية'),
+              note:
+                paymentNoteInput.trim() ||
+                (item.billingMode === 'points'
+                  ? 'دفعة جزء عمل'
+                  : rem > 0
+                  ? 'دفعة تسديد'
+                  : 'دفعة إضافية'),
             },
             ...item.payments,
           ],
@@ -320,10 +362,11 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
     setPayingEntryId(null);
     setPaymentAmountInput('');
     setPaymentNoteInput('');
+    flashMsg('تم تثبيت الدفعة');
   };
 
   const handleSettleFull = (entryId: string) => {
-    setEntries((prev) =>
+    commitEntries((prev) =>
       prev.map((item) => {
         if (item.id !== entryId) return item;
         const rem = Math.max(0, item.totalAmount - item.paidAmount);
@@ -343,12 +386,13 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
         };
       })
     );
+    flashMsg('تم تسديد المبلغ بالكامل');
   };
 
   const handleReturnPartial = (entryId: string) => {
     const amt = Math.max(0, Number(returnAmountInput) || 0);
     if (amt <= 0) return;
-    setEntries((prev) =>
+    commitEntries((prev) =>
       prev.map((item) => {
         if (item.id !== entryId) return item;
         const applied = Math.min(item.paidAmount, amt);
@@ -371,33 +415,87 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
     setReturningEntryId(null);
     setReturnAmountInput('');
     setReturnNoteInput('');
+    flashMsg('تم تسجيل الإرجاع');
   };
 
   const handleDeleteEntry = (entryId: string) => {
-    setEntries((prev) => prev.filter((item) => item.id !== entryId));
+    commitEntries((prev) => prev.filter((item) => item.id !== entryId));
     if (editingId === entryId) resetForm(true);
     if (expandedRowId === entryId) setExpandedRowId(null);
+    setConfirmDeleteEntry(null);
+    flashMsg('تم حذف القيد — يمكنك التراجع خطوة من الأعلى');
+  };
+
+  const handleToggleFavoriteEntry = (entryId: string) => {
+    setEntries((prev) =>
+      prev.map((item) =>
+        item.id === entryId ? { ...item, isFavorite: !item.isFavorite } : item
+      )
+    );
   };
 
   const handleLinkEntryToCustomer = (entryId: string, targetCustomerName: string) => {
-    setEntries((prev) =>
-      prev.map((item) =>
-        item.id === entryId ? { ...item, personName: targetCustomerName.trim() } : item
-      )
+    const clean = targetCustomerName.trim();
+    if (!clean) return;
+    commitEntries((prev) =>
+      prev.map((item) => (item.id === entryId ? { ...item, personName: clean } : item))
     );
     setLinkingEntryId(null);
+    setNewLinkName('');
+    flashMsg(`تم الربط بالاسم: ${clean}`);
   };
 
+  const handleCreateAndLinkNewName = (entryId: string) => {
+    const clean = newLinkName.trim();
+    if (!clean) return;
+    const profiles = loadClientProfiles();
+    const exists = profiles.some(
+      (p) => normalizeCustomerKey(p.nameAr) === normalizeCustomerKey(clean)
+    );
+    if (!exists) {
+      saveClientProfiles([
+        {
+          id: `cli_${Date.now()}`,
+          nameAr: clean,
+          phone: linkingTargetEntry?.phone ?? '',
+          address: '',
+          notes: '',
+          updatedAt: Date.now(),
+        },
+        ...profiles,
+      ]);
+      setClientsVersion((v) => v + 1);
+    }
+    handleLinkEntryToCustomer(entryId, clean);
+  };
+
+  const getCurrentFilterLabel = () =>
+    filterTab === 'receivable'
+      ? 'لي (متبقي)'
+      : filterTab === 'payable'
+      ? 'عليّ (متبقي)'
+      : filterTab === 'settled'
+      ? 'المسددة'
+      : filterTab === 'favorites'
+      ? 'المفضلة'
+      : 'الكل';
+
   const handleExportPdf = () => {
-    const filterLabel =
-      filterTab === 'receivable'
-        ? 'لي (متبقي)'
-        : filterTab === 'payable'
-        ? 'عليّ (متبقي)'
-        : filterTab === 'settled'
-        ? 'المسددة'
-        : 'الكل';
-    exportDebtLedgerToPdf(filteredEntries, summary, filterLabel);
+    try {
+      exportDebtLedgerToPdf(filteredEntries, summary, getCurrentFilterLabel());
+      flashMsg('تم تنزيل ملف PDF بنجاح');
+    } catch {
+      flashMsg('تعذر تنزيل PDF حالياً، حاول مرة أخرى');
+    }
+  };
+
+  const handleSharePdf = async () => {
+    try {
+      const res = await shareDebtLedgerPdf(filteredEntries, summary, getCurrentFilterLabel());
+      flashMsg(res === 'shared' ? 'تم فتح خيارات المشاركة' : 'تم تنزيل ملف PDF للمشاركة');
+    } catch {
+      flashMsg('تعذر تجهيز الملف للمشاركة');
+    }
   };
 
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -474,63 +572,14 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
           <div className="flex items-center gap-1 print:hidden shrink-0">
             <button
               type="button"
-              onClick={handleNewLedgerFile}
-              title="فتح ملف جديد"
-              aria-label="فتح ملف جديد"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 hover:border-blue-500 cursor-pointer"
+              disabled={!undoSnapshot}
+              onClick={handleUndo}
+              title="تراجع خطوة"
+              aria-label="تراجع خطوة"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 disabled:opacity-35 hover:border-blue-500 cursor-pointer"
             >
-              <FilePlus2 className="w-3.5 h-3.5" />
+              <Undo2 className="w-3.5 h-3.5" />
             </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowOpenPicker((s) => !s)}
-                title="فتح ملف سابق"
-                aria-label="فتح ملف سابق"
-                className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
-                  showOpenPicker
-                    ? 'bg-blue-600 border-blue-500 text-white'
-                    : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 hover:border-blue-500'
-                }`}
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-              </button>
-
-              {showOpenPicker && (
-                <div className="absolute left-0 top-10 z-50 w-64 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-2xl space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-blue-200 pb-1 border-b border-blue-200/80 dark:border-[#303947]">
-                    <span>ملفات الديون المحفوظة</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowOpenPicker(false)}
-                      className="p-0.5 text-slate-500 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  {ledgerSavedList.length === 0 ? (
-                    <div className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
-                      لا توجد ملفات محفوظة بعد
-                    </div>
-                  ) : (
-                    <div className="max-h-56 overflow-y-auto space-y-1.5">
-                      {ledgerSavedList.map((proj) => (
-                        <SwipeableSavedProjectCard
-                          key={proj.id}
-                          project={proj}
-                          compact
-                          isFavorite={favoriteProjectIds.includes(proj.id)}
-                          onOpen={handleOpenSavedLedger}
-                          onToggleFavorite={(id) => onToggleFavoriteProject?.(id)}
-                          onDelete={(p) => onDeleteSavedProject?.(p)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
 
             <button
               type="button"
@@ -594,15 +643,21 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              title="طباعة قائمة الديون"
-              aria-label="طباعة قائمة الديون"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 hover:border-blue-500 cursor-pointer"
+              onClick={handleSharePdf}
+              title="إرسال / مشاركة ملف PDF"
+              aria-label="إرسال / مشاركة ملف PDF"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" />
+              <Share2 className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
+
+        {statusMsg && (
+          <div className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs print:hidden">
+            {statusMsg}
+          </div>
+        )}
 
         {/* Toggleable Search Bar */}
         {showSearchBar && (
@@ -664,6 +719,39 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               </div>
             </div>
 
+            {/* Billing Mode Choice: Points vs Lump Sum */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200/80 dark:border-[#303947] w-fit">
+                <button
+                  type="button"
+                  onClick={() => setBillingMode('lump_sum')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                    billingMode === 'lump_sum'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  الحساب بالمجمل
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingMode('points')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                    billingMode === 'points'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  الحساب بالنقاط
+                </button>
+              </div>
+              <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                {billingMode === 'points'
+                  ? 'الحساب بالنقاط: المبلغ النهائي يُعرف بعد إكمال الشغل، وتُسجّل الدفعات بعد كل جزء عمل.'
+                  : 'الحساب بالمجمل: يتم الاتفاق على المبلغ الكلي مسبقاً وتُسجّل الدفعات المتبقية.'}
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
               <div className="space-y-1.5">
                 {savedCustomerNames.length > 0 && (
@@ -696,23 +784,47 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                 placeholder="السبب / المشروع (مثال: تأسيس منزل)"
                 className="px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-bold text-slate-900 dark:text-white"
               />
-              <input
-                type="number"
-                required
-                min={1}
-                value={totalAmount}
-                onChange={(e) => setTotalAmount(e.target.value)}
-                placeholder="المبلغ الكلي (د.ع)"
-                className="px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
-              />
-              <input
-                type="number"
-                min={0}
-                value={initialPaid}
-                onChange={(e) => setInitialPaid(e.target.value)}
-                placeholder="المدفوع (اختياري)"
-                className="px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
-              />
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  required={billingMode === 'lump_sum'}
+                  min={0}
+                  value={totalAmount}
+                  onChange={(e) => setTotalAmount(e.target.value)}
+                  placeholder={
+                    billingMode === 'points'
+                      ? 'المبلغ التقديري (اختياري)'
+                      : 'المبلغ الكلي (د.ع)'
+                  }
+                  className="w-full min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => appendThreeZeros(setTotalAmount, totalAmount)}
+                  title="إضافة 3 أصفار"
+                  className="shrink-0 px-2 py-2 rounded-xl bg-blue-600/15 hover:bg-blue-600 hover:text-white border border-blue-300 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 font-mono-tech text-xs font-extrabold cursor-pointer"
+                >
+                  000
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={0}
+                  value={initialPaid}
+                  onChange={(e) => setInitialPaid(e.target.value)}
+                  placeholder="المدفوع (اختياري)"
+                  className="w-full min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => appendThreeZeros(setInitialPaid, initialPaid)}
+                  title="إضافة 3 أصفار"
+                  className="shrink-0 px-2 py-2 rounded-xl bg-blue-600/15 hover:bg-blue-600 hover:text-white border border-blue-300 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 font-mono-tech text-xs font-extrabold cursor-pointer"
+                >
+                  000
+                </button>
+              </div>
               <div className="flex items-center gap-2">
                 <input
                   type="tel"
@@ -749,6 +861,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                 { id: 'receivable', label: 'لي (متبقي)' },
                 { id: 'payable', label: 'عليّ (متبقي)' },
                 { id: 'settled', label: 'المسددة' },
+                { id: 'favorites', label: 'المفضلة' },
               ] as const
             ).map((t) => (
               <button
@@ -809,6 +922,9 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                         <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                           {item.personName}
                         </span>
+                        <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
+                          {item.billingMode === 'points' ? 'بالنقاط' : 'بالمجمل'}
+                        </span>
                       </div>
 
                       <div className="flex items-center gap-3 text-right font-mono-tech shrink-0">
@@ -825,27 +941,46 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                           </div>
                         </div>
                         <div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">المتبقي</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {item.billingMode === 'points' ? 'الواصل / المتبقي' : 'المتبقي'}
+                          </div>
                           <div
                             className={`text-xs sm:text-sm font-extrabold ${
-                              isSettled
+                              isSettled && item.billingMode !== 'points'
                                 ? 'text-slate-400 line-through'
                                 : isReceivable
                                 ? 'text-emerald-700 dark:text-emerald-300'
                                 : 'text-rose-700 dark:text-rose-300'
                             }`}
                           >
-                            {formatMoney(remaining)}
+                            {item.billingMode === 'points' && remaining === 0
+                              ? formatMoney(item.paidAmount)
+                              : formatMoney(remaining)}
                           </div>
                         </div>
                       </div>
                     </button>
 
-                    {/* Link Icon beside the Expand Arrow */}
+                    {/* Favorite + Link Icon beside Expand Arrow */}
                     <div className="flex items-center gap-1 shrink-0 print:hidden">
                       <button
                         type="button"
-                        onClick={() => setLinkingEntryId(item.id)}
+                        onClick={() => handleToggleFavoriteEntry(item.id)}
+                        title={item.isFavorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+                        className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
+                          item.isFavorite
+                            ? 'bg-amber-50 dark:bg-amber-500/20 border-amber-400 text-amber-500'
+                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-400 hover:text-amber-500'
+                        }`}
+                      >
+                        <Star className={`w-3.5 h-3.5 ${item.isFavorite ? 'fill-amber-400' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLinkingEntryId(item.id);
+                          setNewLinkName('');
+                        }}
                         title="ربط الاسم باسم زبون محفوظ سابقاً"
                         className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
                       >
@@ -965,7 +1100,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteEntry(item.id)}
+                            onClick={() => setConfirmDeleteEntry(item)}
                             title="حذف"
                             className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-500 hover:text-red-600 cursor-pointer"
                           >
@@ -977,17 +1112,36 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                       {/* Inline Partial Payment Form */}
                       {payingEntryId === item.id && (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <input
-                            type="number"
-                            min={1}
-                            max={remaining > 0 ? remaining : undefined}
-                            value={paymentAmountInput}
-                            onChange={(e) => setPaymentAmountInput(e.target.value)}
-                            placeholder={
-                              remaining > 0 ? `المبلغ (الحد ${remaining})` : 'مبلغ الدفعة الجديدة'
-                            }
-                            className="w-44 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-mono-tech font-bold"
-                          />
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={1}
+                              max={
+                                item.billingMode !== 'points' && remaining > 0
+                                  ? remaining
+                                  : undefined
+                              }
+                              value={paymentAmountInput}
+                              onChange={(e) => setPaymentAmountInput(e.target.value)}
+                              placeholder={
+                                item.billingMode === 'points'
+                                  ? 'مبلغ دفعة جزء العمل'
+                                  : remaining > 0
+                                  ? `المبلغ (الحد ${remaining})`
+                                  : 'مبلغ الدفعة الجديدة'
+                              }
+                              className="w-36 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-mono-tech font-bold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                appendThreeZeros(setPaymentAmountInput, paymentAmountInput)
+                              }
+                              className="px-2 py-1.5 rounded-lg bg-blue-600/15 border border-blue-300 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 font-mono-tech text-[11px] font-extrabold cursor-pointer"
+                            >
+                              000
+                            </button>
+                          </div>
                           <input
                             type="text"
                             value={paymentNoteInput}
@@ -1008,15 +1162,26 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                       {/* Inline Partial Return / Refund Form */}
                       {returningEntryId === item.id && (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <input
-                            type="number"
-                            min={1}
-                            max={item.paidAmount}
-                            value={returnAmountInput}
-                            onChange={(e) => setReturnAmountInput(e.target.value)}
-                            placeholder={`المبلغ المرجع (الحد ${item.paidAmount})`}
-                            className="w-44 px-2.5 py-1.5 rounded-lg border border-amber-500 bg-amber-50/50 dark:bg-[#191f28] text-xs font-mono-tech font-bold"
-                          />
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={1}
+                              max={item.paidAmount}
+                              value={returnAmountInput}
+                              onChange={(e) => setReturnAmountInput(e.target.value)}
+                              placeholder={`المرجع (الحد ${item.paidAmount})`}
+                              className="w-36 px-2.5 py-1.5 rounded-lg border border-amber-500 bg-amber-50/50 dark:bg-[#191f28] text-xs font-mono-tech font-bold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                appendThreeZeros(setReturnAmountInput, returnAmountInput)
+                              }
+                              className="px-2 py-1.5 rounded-lg bg-amber-500/15 border border-amber-400 text-amber-800 dark:text-amber-300 font-mono-tech text-[11px] font-extrabold cursor-pointer"
+                            >
+                              000
+                            </button>
+                          </div>
                           <input
                             type="text"
                             value={returnNoteInput}
@@ -1094,11 +1259,11 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               (nm) =>
                 normalizeCustomerKey(nm) !== normalizeCustomerKey(linkingTargetEntry.personName)
             ).length === 0 ? (
-              <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">
-                لا توجد أسماء زبائن محفوظة أخرى للربط بها حالياً.
+              <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
+                لا توجد أسماء محفوظة أخرى — يمكنك إضافة اسم جديد مباشرة أدناه.
               </div>
             ) : (
-              <div className="max-h-60 overflow-y-auto space-y-1.5">
+              <div className="max-h-52 overflow-y-auto space-y-1.5">
                 {savedCustomerNames
                   .filter(
                     (nm) =>
@@ -1118,6 +1283,69 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                   ))}
               </div>
             )}
+
+            <div className="pt-2 border-t border-blue-100 dark:border-[#303947] space-y-2">
+              <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                أو إضافة اسم جديد والربط به مباشرة:
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newLinkName}
+                  onChange={(e) => setNewLinkName(e.target.value)}
+                  placeholder="اكتب الاسم الجديد..."
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  disabled={!newLinkName.trim()}
+                  onClick={() => handleCreateAndLinkNewName(linkingTargetEntry.id)}
+                  className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                >
+                  إضافة وربط
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Debt Confirmation Modal */}
+      {confirmDeleteEntry && (
+        <div
+          onClick={() => setConfirmDeleteEntry(null)}
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 shadow-2xl space-y-3"
+          >
+            <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+              تأكيد حذف القيد المالي
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              هل أنت متأكد من حذف دين «{confirmDeleteEntry.personName}» بقيمة{' '}
+              <span className="font-mono-tech font-bold">
+                {formatMoney(confirmDeleteEntry.totalAmount)}
+              </span>
+              ؟ يمكنك التراجع خطوة بعد الحذف مباشرة.
+            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleDeleteEntry(confirmDeleteEntry.id)}
+                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                نعم، احذف
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteEntry(null)}
+                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -27,7 +27,7 @@ import { RealisticDeviceSvg } from './RealisticDeviceSvg';
 
 const QUICK_COLORS = ['#facc15', '#ef4444', '#22c55e', '#38bdf8', '#f97316', '#f8fafc'];
 const COLORABLE_TYPES = new Set(['lamp', 'buzzer', 'pb_start', 'pb_stop', 'switch_spst']);
-const DESIGNER_ATTRIBUTION_BAR = 'تصميم وتنفيذ المهندس محمد الخفـــاجي | 07717597403';
+const DESIGNER_ATTRIBUTION_BAR = 'تصميم وتنفيذ المهندس محمد الخفـــاجي | للتواصل 07717597403';
 const FRAME_PAD = 24;
 
 interface CircuitCanvasProps {
@@ -72,6 +72,7 @@ interface CircuitCanvasProps {
   onOpenTitleBlockSettings?: () => void;
   fitTrigger?: number;
   isResidential?: boolean;
+  viewportCenterRef?: React.MutableRefObject<{ x: number; y: number }>;
 }
 
 interface PendingWireStart {
@@ -187,6 +188,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onOpenTitleBlockSettings,
   fitTrigger = 0,
   isResidential = false,
+  viewportCenterRef,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(isResidential ? 0.85 : 0.62);
@@ -198,6 +200,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const paperDims = PAPER_DIMENSIONS[paperSize];
   const innerW = paperDims.widthPx - FRAME_PAD * 2;
   const innerH = paperDims.heightPx - FRAME_PAD * 2;
+
+  useEffect(() => {
+    if (!viewportCenterRef) return;
+    const rect = containerRef.current?.getBoundingClientRect();
+    const viewW = rect?.width ?? 600;
+    const viewH = rect?.height ?? 450;
+    const safeZoom = Math.max(0.25, zoom);
+    const centerX = Math.max(24, Math.min(innerW - 140, Math.round((viewW / 2 - pan.x) / safeZoom)));
+    const centerY = Math.max(24, Math.min(innerH - 60, Math.round((viewH / 2 - pan.y) / safeZoom)));
+    viewportCenterRef.current = { x: centerX, y: centerY };
+  }, [pan, zoom, innerW, innerH, viewportCenterRef]);
 
   const pinchHandlers = usePinchZoom(zoom, setZoom, 0.25, 2.2);
 

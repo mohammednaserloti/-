@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FilePlus2, FolderOpen, X } from 'lucide-react';
+import { FilePlus2, FolderOpen, Trash2, X } from 'lucide-react';
 import { DEFAULT_SOLAR_ASSUMPTIONS } from '../data/solarPresets';
 import {
   SolarAssumptions,
@@ -9,9 +9,9 @@ import {
   SolarWorkspaceMode,
 } from '../types/solar';
 import { loadSavedProjects, SavedProjectMeta } from '../utils/projectStore';
+import { useSubBackHandler } from '../utils/subBackRegistry';
 import { SolarBuilderCanvas } from './SolarBuilderCanvas';
 import { SolarWeatherMode } from './SolarDiagramSvg';
-import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 
 const SOLAR_STORAGE_KEY = 'electrician_workshop_solar_v1';
 
@@ -39,8 +39,6 @@ export const SolarWorkspace: React.FC<SolarWorkspaceProps> = ({
   isSolarRunning,
   externalSeed,
   savedProjects,
-  favoriteProjectIds = [],
-  onToggleFavoriteProject,
   onSelectSavedProject,
   onDeleteSavedProject,
   onStartNewProject,
@@ -81,10 +79,28 @@ export const SolarWorkspace: React.FC<SolarWorkspaceProps> = ({
   const [weather, setWeather] = useState<SolarWeatherMode>('sunny');
   const [showOpenPicker, setShowOpenPicker] = useState(false);
 
+  const [confirmAction, setConfirmAction] = useState<
+    | { type: 'new' }
+    | { type: 'open'; project: SavedProjectMeta }
+    | null
+  >(null);
+
   const solarSavedList = useMemo(() => {
     const src = savedProjects ?? loadSavedProjects();
     return src.filter((p) => p.section === 'solar');
   }, [savedProjects, showOpenPicker]);
+
+  useSubBackHandler(showOpenPicker || Boolean(confirmAction), () => {
+    if (confirmAction) {
+      setConfirmAction(null);
+      return true;
+    }
+    if (showOpenPicker) {
+      setShowOpenPicker(false);
+      return true;
+    }
+    return false;
+  });
 
   useEffect(() => {
     if (externalSeed) {
@@ -109,15 +125,17 @@ export const SolarWorkspace: React.FC<SolarWorkspaceProps> = ({
     }
   }, [builderNodes, builderWires, initial.loads, initial.assumptions, onStateSnapshot]);
 
-  const handleNewFile = () => {
+  const executeNewFile = () => {
     setBuilderNodes([]);
     setBuilderWires([]);
     setShowOpenPicker(false);
+    setConfirmAction(null);
     onStartNewProject?.();
   };
 
-  const handleOpenSaved = (proj: SavedProjectMeta) => {
+  const executeOpenSaved = (proj: SavedProjectMeta) => {
     setShowOpenPicker(false);
+    setConfirmAction(null);
     if (onSelectSavedProject) {
       onSelectSavedProject(proj);
       return;
@@ -129,6 +147,23 @@ export const SolarWorkspace: React.FC<SolarWorkspaceProps> = ({
     }
   };
 
+  const handleNewFileClick = () => {
+    if (builderNodes.length > 0 || builderWires.length > 0) {
+      setConfirmAction({ type: 'new' });
+      return;
+    }
+    executeNewFile();
+  };
+
+  const handleOpenSavedClick = (proj: SavedProjectMeta) => {
+    if (builderNodes.length > 0 || builderWires.length > 0) {
+      setShowOpenPicker(false);
+      setConfirmAction({ type: 'open', project: proj });
+      return;
+    }
+    executeOpenSaved(proj);
+  };
+
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
       {/* Compact Icon Toolbar: New File + Open Saved File + Live Element/Wire Summary */}
@@ -136,7 +171,7 @@ export const SolarWorkspace: React.FC<SolarWorkspaceProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={handleNewFile}
+            onClick={handleNewFileClick}
             title="فتح ملف جديد"
             aria-label="فتح ملف جديد"
             className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
@@ -160,38 +195,64 @@ export const SolarWorkspace: React.FC<SolarWorkspaceProps> = ({
             </button>
 
             {showOpenPicker && (
-              <div className="absolute right-0 top-10 z-50 w-64 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-2xl space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white pb-1 border-b border-blue-100 dark:border-[#303947]">
-                  <span>المشاريع الشمسية المحفوظة</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowOpenPicker(false)}
-                    className="p-0.5 text-slate-500 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+              <>
+                <div
+                  onClick={() => setShowOpenPicker(false)}
+                  className="fixed inset-0 z-40"
+                />
+                <div className="absolute right-0 top-10 z-50 w-64 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-2xl space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white pb-1 border-b border-blue-100 dark:border-[#303947]">
+                    <span>المشاريع الشمسية المحفوظة</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowOpenPicker(false)}
+                      className="p-0.5 text-slate-500 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
 
-                {solarSavedList.length === 0 ? (
-                  <div className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
-                    لا توجد ملفات محفوظة بعد
-                  </div>
-                ) : (
-                  <div className="max-h-56 overflow-y-auto space-y-1.5">
-                    {solarSavedList.map((proj) => (
-                      <SwipeableSavedProjectCard
-                        key={proj.id}
-                        project={proj}
-                        compact
-                        isFavorite={favoriteProjectIds.includes(proj.id)}
-                        onOpen={handleOpenSaved}
-                        onToggleFavorite={(id) => onToggleFavoriteProject?.(id)}
-                        onDelete={(p) => onDeleteSavedProject?.(p)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
+                  {solarSavedList.length === 0 ? (
+                    <div className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
+                      لا توجد ملفات محفوظة بعد
+                    </div>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto space-y-1.5">
+                      {solarSavedList.map((proj) => (
+                        <div
+                          key={proj.id}
+                          className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSavedClick(proj)}
+                            className="flex-1 min-w-0 text-right cursor-pointer"
+                          >
+                            <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                              {proj.nameAr}
+                            </div>
+                            {proj.customerName && (
+                              <div className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 truncate">
+                                {proj.customerName}
+                              </div>
+                            )}
+                          </button>
+                          {onDeleteSavedProject && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSavedProject(proj)}
+                              title="حذف الملف"
+                              className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -219,6 +280,52 @@ export const SolarWorkspace: React.FC<SolarWorkspaceProps> = ({
           />
         </main>
       </div>
+
+      {/* Confirmation Modal for New File / Open Saved File */}
+      {confirmAction && (
+        <div
+          onClick={() => setConfirmAction(null)}
+          className="fixed inset-0 z-[70] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 shadow-2xl space-y-3 text-right"
+          >
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              {confirmAction.type === 'new'
+                ? 'فتح مشروع شمسي جديد؟'
+                : 'فتح المشروع المحفوظ؟'}
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {confirmAction.type === 'new'
+                ? 'سيتم تفريغ اللوحة الحالية لبدء مخطط جديد. تأكد من حفظ عملك الحالي إن كنت تحتاجه.'
+                : `سيتم استبدال اللوحة الحالية بالمشروع "${confirmAction.project.nameAr}". هل تريد المتابعة؟`}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="px-3.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmAction.type === 'new') {
+                    executeNewFile();
+                  } else {
+                    executeOpenSaved(confirmAction.project);
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                تأكيد
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
