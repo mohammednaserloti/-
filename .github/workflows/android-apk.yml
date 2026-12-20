@@ -88,6 +88,65 @@ jobs:
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
           sed -i "s/versionName \"1.0\"/versionName \"2.5.${{ github.run_number }}\"/" android/app/build.gradle
 
+          # Register native InAppUpdater plugin for in-app APK downloads & installation
+          python3 - << 'PYEOF'
+          import os, re, glob
+
+          main_files = glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True)
+          if not main_files:
+              raise SystemExit("MainActivity.java not found in generated Android project")
+          main_path = main_files[0]
+          with open(main_path, "r", encoding="utf-8") as f:
+              main_src = f.read()
+
+          pkg_match = re.search(r"^\s*package\s+([\w.]+)\s*;", main_src, re.MULTILINE)
+          if not pkg_match:
+              raise SystemExit("Could not detect package name in MainActivity.java")
+          pkg = pkg_match.group(1)
+
+          with open("capacitor-plugins/android/InAppUpdaterPlugin.java", "r", encoding="utf-8") as f:
+              plugin_src = f.read()
+          plugin_src = re.sub(r"^\s*package\s+[\w.]+\s*;", f"package {pkg};", plugin_src, count=1, flags=re.MULTILINE)
+
+          plugin_dest = os.path.join(os.path.dirname(main_path), "InAppUpdaterPlugin.java")
+          with open(plugin_dest, "w", encoding="utf-8") as f:
+              f.write(plugin_src)
+
+          if "registerPlugin(InAppUpdaterPlugin.class)" not in main_src:
+              if "super.onCreate(savedInstanceState);" not in main_src:
+                  raise SystemExit("super.onCreate(savedInstanceState) not found in MainActivity.java")
+              main_src = main_src.replace(
+                  "super.onCreate(savedInstanceState);",
+                  "registerPlugin(InAppUpdaterPlugin.class);\n        super.onCreate(savedInstanceState);",
+                  1,
+              )
+              with open(main_path, "w", encoding="utf-8") as f:
+                  f.write(main_src)
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest_src = f.read()
+          perm_line = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'
+          if perm_line not in manifest_src:
+              if "</manifest>" not in manifest_src:
+                  raise SystemExit("</manifest> not found in AndroidManifest.xml")
+              manifest_src = manifest_src.replace("</manifest>", f"    {perm_line}\n</manifest>", 1)
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(manifest_src)
+
+          paths_path = "android/app/src/main/res/xml/file_paths.xml"
+          if os.path.exists(paths_path):
+              with open(paths_path, "r", encoding="utf-8") as f:
+                  paths_src = f.read()
+              cache_entry = '<cache-path name="apk_updates" path="apk_updates/" />'
+              if cache_entry not in paths_src and "</paths>" in paths_src:
+                  paths_src = paths_src.replace("</paths>", f"    {cache_entry}\n</paths>", 1)
+                  with open(paths_path, "w", encoding="utf-8") as f:
+                      f.write(paths_src)
+
+          print(f"Configured InAppUpdaterPlugin in package {pkg}")
+          PYEOF
+
           npx cap sync android
 
       - name: Build Android Debug APK
