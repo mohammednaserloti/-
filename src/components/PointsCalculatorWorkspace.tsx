@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { APP_NAME } from '../config/branding';
 import {
   AlertCircle,
   ArrowRight,
@@ -12,6 +13,7 @@ import {
   FolderOpen,
   Link2,
   ListPlus,
+  PackagePlus,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -24,6 +26,8 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { IconActionButton } from './IconActionButton';
+import type { InventoryProjectList } from '../types/inventory';
 import {
   computeEntryPoints,
   DEFAULT_POINTS_CATALOG,
@@ -443,7 +447,22 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     };
 
     pushEntriesUndo(entries);
-    onChangeEntries((prev) => [...prev, newEntry]);
+    onChangeEntries((prev) => {
+      const idx = prev.findIndex(
+        (e) =>
+          e.catalogId === item.id &&
+          !e.isAgreedByContract &&
+          e.selectedPointsPerUnit === chosenPts &&
+          e.heightMeters === 3
+      );
+      if (idx !== -1) {
+        const next = [...prev];
+        const step = item.unit === 'meter' ? item.unitStep ?? 1 : 1;
+        next[idx] = { ...next[idx], quantity: Number((next[idx].quantity + step).toFixed(2)) };
+        return next;
+      }
+      return [...prev, newEntry];
+    });
     setJustAddedId(item.id);
     window.setTimeout(() => {
       setJustAddedId((cur) => (cur === item.id ? null : cur));
@@ -458,26 +477,78 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
       ? item.altPoints
       : item.basePoints ?? 0;
 
+    const addQty = Math.max(0.5, draftQty);
+    const addHeight = Math.max(1, draftHeight);
+    const addFixed = item.isAgreedByContract ? Math.max(0, draftAgreedAmt) : undefined;
+
     const newEntry: ProjectPointEntry = {
       id: `pe_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       catalogId: item.id,
       number: item.number,
       nameAr: item.nameAr,
-      quantity: Math.max(0.5, draftQty),
+      quantity: addQty,
       unit: item.unit,
       unitStep: item.unitStep ?? 1,
       selectedPointsPerUnit: chosenPts,
       isAgreedByContract: Boolean(item.isAgreedByContract),
-      agreedFixedAmount: item.isAgreedByContract ? Math.max(0, draftAgreedAmt) : undefined,
-      heightMeters: Math.max(1, draftHeight),
+      agreedFixedAmount: addFixed,
+      heightMeters: addHeight,
     };
 
     pushEntriesUndo(entries);
-    onChangeEntries((prev) => [...prev, newEntry]);
+    onChangeEntries((prev) => {
+      const idx = prev.findIndex(
+        (e) =>
+          e.catalogId === item.id &&
+          e.isAgreedByContract === Boolean(item.isAgreedByContract) &&
+          e.selectedPointsPerUnit === chosenPts &&
+          e.heightMeters === addHeight &&
+          (e.agreedFixedAmount ?? 0) === (addFixed ?? 0)
+      );
+      if (idx !== -1) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], quantity: Number((next[idx].quantity + addQty).toFixed(2)) };
+        return next;
+      }
+      return [...prev, newEntry];
+    });
     setJustAddedId(item.id);
     window.setTimeout(() => {
       setJustAddedId((cur) => (cur === item.id ? null : cur));
     }, 1500);
+  };
+
+  const handleTransferPointsToInventory = () => {
+    if (entries.length === 0) return;
+    try {
+      const raw = localStorage.getItem('electrician_inventory_projects_v1');
+      const existing: InventoryProjectList[] = raw ? JSON.parse(raw) : [];
+      const newInv: InventoryProjectList = {
+        id: `inv_from_pts_${Date.now()}`,
+        projectName: `جرد نقاط — ${projectTitle || 'مشروع'}`,
+        customerName: projectTitle || '',
+        wastePercent: 0,
+        lines: entries.map((e, idx) => ({
+          id: `pts_ln_${Date.now()}_${idx}`,
+          name: e.nameAr,
+          category: 'points_switches',
+          unit: e.unit === 'meter' ? 'متر' : 'قطعة',
+          baseQty: e.quantity,
+          wastePercentApplied: 0,
+          finalQty: e.quantity,
+          disbursedQty: 0,
+          source: 'manual',
+        })),
+        updatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(
+        'electrician_inventory_projects_v1',
+        JSON.stringify([newInv, ...(Array.isArray(existing) ? existing : [])])
+      );
+      showPointsToast(`تم تحويل ${entries.length} بند إلى الجرد بنجاح`);
+    } catch {
+      showPointsToast('تعذر التحويل إلى الجرد');
+    }
   };
 
   const removeEntry = (id: string) => {
@@ -725,10 +796,9 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
               onClick={handleNewPointsFile}
               title="حساب نقاط جديد"
               aria-label="حساب نقاط جديد"
-              className="flex items-center gap-1.5 px-4 h-11 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold shadow-md cursor-pointer shrink-0 active:scale-95 transition-transform"
+              className="flex items-center justify-center w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white shadow-md cursor-pointer shrink-0 active:scale-95 transition-transform"
             >
-              <Plus className="w-5 h-5" />
-              <span>جديد</span>
+              <Plus className="w-4 h-4" />
             </button>
           </div>
 
@@ -1030,10 +1100,11 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
             <button
               type="button"
               onClick={handleRestoreDeleted}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold cursor-pointer shrink-0"
+              title="تراجع عن الحذف"
+              aria-label="تراجع عن الحذف"
+              className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shrink-0"
             >
               <Undo2 className="w-3.5 h-3.5" />
-              <span>تراجع</span>
             </button>
           </div>
         )}
@@ -1044,17 +1115,17 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
   // ================= VIEW 2: POINTS STATEMENT EDITOR =================
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 print:h-auto print:overflow-visible print:bg-white print:text-slate-900">
-      {/* Single-Row Icon-Only Top Toolbar */}
-      <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 overflow-x-auto no-scrollbar print:hidden">
-        <div className="flex items-center gap-1.5 shrink-0">
+      {/* Single-Row Compact Icon-Only Top Toolbar */}
+      <div className="flex items-center justify-between gap-1 px-2 py-1 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 overflow-x-auto no-scrollbar print:hidden">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={handleRequestExitEditor}
             title="رجوع إلى المحفوظات"
             aria-label="رجوع إلى المحفوظات"
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer shrink-0"
+            className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer shrink-0"
           >
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
 
           <button
@@ -1062,72 +1133,71 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
             onClick={() => setShowCatalogDrawer((s) => !s)}
             title={showCatalogDrawer ? 'إخفاء قائمة البنود' : 'إظهار قائمة البنود'}
             aria-label={showCatalogDrawer ? 'إخفاء قائمة البنود' : 'إظهار قائمة البنود'}
-            className={`flex items-center justify-center w-9 h-9 rounded-xl cursor-pointer shrink-0 border ${
+            className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg cursor-pointer shrink-0 border ${
               showCatalogDrawer
                 ? 'bg-blue-600 border-blue-500 text-white'
                 : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
             }`}
           >
             {showCatalogDrawer ? (
-              <PanelRightClose className="w-4 h-4" />
+              <PanelRightClose className="w-3.5 h-3.5" />
             ) : (
-              <ListPlus className="w-4 h-4" />
+              <ListPlus className="w-3.5 h-3.5" />
             )}
           </button>
 
-          <button
-            type="button"
+          <IconActionButton
+            size="sm"
+            icon={<FilePlus2 className="w-3.5 h-3.5" />}
+            label="حساب نقاط جديد"
+            variant="neutral"
             onClick={handleNewPointsFile}
-            title="حساب نقاط جديد"
-            aria-label="حساب نقاط جديد"
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 hover:border-blue-500 cursor-pointer shrink-0"
-          >
-            <FilePlus2 className="w-4 h-4" />
-          </button>
+          />
 
-          <button
-            type="button"
-            onClick={handleUndoEntries}
+          <IconActionButton
+            size="sm"
+            icon={<Undo2 className="w-3.5 h-3.5" />}
+            label="تراجع عن آخر تعديل"
+            variant={entriesUndoStack.length > 0 ? 'warning' : 'neutral'}
             disabled={entriesUndoStack.length === 0}
-            title="تراجع عن آخر تعديل"
-            aria-label="تراجع"
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 disabled:opacity-35 hover:border-blue-500 cursor-pointer shrink-0"
-          >
-            <Undo2 className="w-4 h-4" />
-          </button>
+            badge={entriesUndoStack.length || undefined}
+            onClick={handleUndoEntries}
+          />
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
+        <div className="flex items-center gap-1 shrink-0">
+          <IconActionButton
+            size="sm"
+            icon={<PackagePlus className="w-3.5 h-3.5" />}
+            label="تحويل النقاط إلى قائمة جرد تلقائياً"
+            variant="save"
+            disabled={entries.length === 0}
+            onClick={handleTransferPointsToInventory}
+          />
+          <IconActionButton
+            size="sm"
+            icon={<Download className="w-3.5 h-3.5" />}
+            label="تنزيل كشف الحساب كملف PDF"
+            variant="primary"
+            disabled={entries.length === 0}
             onClick={handleExportPdf}
+          />
+          <IconActionButton
+            size="sm"
+            icon={<Share2 className="w-3.5 h-3.5" />}
+            label="إرسال / مشاركة"
+            variant="share"
             disabled={entries.length === 0}
-            title="تنزيل كشف الحساب كملف PDF"
-            aria-label="تنزيل PDF"
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
             onClick={handleSharePoints}
-            disabled={entries.length === 0}
-            title="إرسال / مشاركة"
-            aria-label="إرسال / مشاركة"
-            className="flex items-center justify-center w-9 h-9 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] disabled:opacity-40 text-blue-700 dark:text-blue-400 cursor-pointer"
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
+          />
           {entries.length > 0 && (
-            <button
-              type="button"
+            <IconActionButton
+              size="sm"
+              icon={<Trash2 className="w-3.5 h-3.5" />}
+              label="تفريغ الكشف"
+              variant="delete"
               onClick={() => setShowClearConfirm(true)}
-              title="تفريغ الكشف"
-              aria-label="تفريغ الكشف"
-              className="flex items-center justify-center w-9 h-9 rounded-xl border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+            />
           )}
         </div>
       </div>
@@ -1572,7 +1642,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
           {/* Print-only Header */}
           <div className="hidden print:block border-b-2 border-slate-900 pb-3 mb-4">
             <h1 className="text-xl font-extrabold text-slate-900">
-              ورشة الكهربائي — {projectTitle}
+              {APP_NAME} — {projectTitle}
             </h1>
             <div className="text-sm text-slate-700 mt-1">
               سعر النقطة: {pointPrice.toLocaleString()} · مجموع النقاط: {totals.totalPoints} ·

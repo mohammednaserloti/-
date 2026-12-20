@@ -1,8 +1,213 @@
 import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
 import type { DebtEntry } from '../components/DebtLedgerWorkspace';
+import { APP_NAME, getBrandingFooterText } from '../config/branding';
+import { loadWorkshopSettings } from './workshopSettings';
 
-const DESIGNER_FOOTER_TEXT = 'تصميم وتنفيذ المهندس محمد الخفـــاجي | للتواصل 07717597403';
+const DESIGNER_FOOTER_TEXT = getBrandingFooterText();
+
+export function getPdfOwnerHeaderLine(): string {
+  const s = loadWorkshopSettings();
+  const parts = [s.workshopName || APP_NAME];
+  if (s.ownerDisplayName?.trim() && s.ownerDisplayName.trim() !== 'كهربائي محترف') {
+    parts.push(s.ownerDisplayName.trim());
+  }
+  if (s.ownerPhone?.trim()) {
+    parts.push(s.ownerPhone.trim());
+  }
+  return parts.join(' | ');
+}
+
+export function drawOwnerAvatarOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  onDone?: () => void
+): boolean {
+  const s = loadWorkshopSettings();
+  const src = s.avatarDataUrl || '';
+  if (!src) {
+    onDone?.();
+    return false;
+  }
+  const img = new Image();
+  img.onload = () => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, size, size, 12);
+    ctx.clip();
+    ctx.drawImage(img, x, y, size, size);
+    ctx.restore();
+    onDone?.();
+  };
+  img.onerror = () => onDone?.();
+  img.src = src;
+  return true;
+}
+
+export const EXPORT_FEEDBACK_EVENT = 'workshop-export-feedback';
+
+export interface ExportFeedbackDetail {
+  phase: 'loading' | 'done' | 'error';
+  message?: string;
+  fileName?: string;
+  shareText?: string;
+  showQuickShare?: boolean;
+  onReshare?: () => void;
+  onRedownload?: () => void;
+}
+
+export function emitExportFeedback(detail: ExportFeedbackDetail): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EXPORT_FEEDBACK_EVENT, { detail }));
+  }
+}
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      const idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('تعذر تحويل الملف'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+interface CapacitorFilesystemLike {
+  writeFile: (opts: {
+    path: string;
+    data: string;
+    directory: string;
+    recursive?: boolean;
+  }) => Promise<{ uri?: string }>;
+}
+
+interface CapacitorShareLike {
+  share: (opts: {
+    title?: string;
+    text?: string;
+    url?: string;
+    files?: string[];
+    dialogTitle?: string;
+  }) => Promise<unknown>;
+}
+
+function getCapacitorPlugins(): {
+  isNative: boolean;
+  filesystem?: CapacitorFilesystemLike;
+  share?: CapacitorShareLike;
+} {
+  if (typeof window === 'undefined') return { isNative: false };
+  const cap = (
+    window as unknown as {
+      Capacitor?: {
+        isNativePlatform?: () => boolean;
+        Plugins?: {
+          Filesystem?: CapacitorFilesystemLike;
+          Share?: CapacitorShareLike;
+        };
+      };
+    }
+  ).Capacitor;
+  return {
+    isNative: Boolean(cap?.isNativePlatform?.()),
+    filesystem: cap?.Plugins?.Filesystem,
+    share: cap?.Plugins?.Share,
+  };
+}
+
+async function saveBlobDirectly(blob: Blob, fileName: string): Promise<'saved_native' | 'downloaded'> {
+  const { isNative, filesystem } = getCapacitorPlugins();
+  if (isNative && filesystem) {
+    try {
+      const base64 = await blobToBase64(blob);
+      await filesystem.writeFile({
+        path: `Workshop/${fileName}`,
+        data: base64,
+        directory: 'DOCUMENTS',
+        recursive: true,
+      });
+      return 'saved_native';
+    } catch {
+      // Fallback to browser blob download
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return 'downloaded';
+}
+
+async function shareBlobNativeOrWeb(
+  blob: Blob,
+  fileName: string,
+  mimeType: string,
+  title: string,
+  text?: string,
+  autoDownloadFallback = true
+): Promise<'shared' | 'downloaded' | 'ready'> {
+  const { isNative, filesystem, share } = getCapacitorPlugins();
+  if (isNative && filesystem && share) {
+    try {
+      const base64 = await blobToBase64(blob);
+      const written = await filesystem.writeFile({
+        path: fileName,
+        data: base64,
+        directory: 'CACHE',
+        recursive: true,
+      });
+      if (written?.uri) {
+        await share.share({
+          title,
+          text,
+          files: [written.uri],
+          dialogTitle: 'مشاركة الملف',
+        });
+        return 'shared';
+      }
+    } catch {
+      // Fallback to web share / download
+    }
+  }
+
+  try {
+    const file = new File([blob], fileName, { type: mimeType });
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      (!navigator.canShare || navigator.canShare({ files: [file] }))
+    ) {
+      await navigator.share({ title, text, files: [file] });
+      return 'shared';
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return 'shared';
+    }
+  }
+
+  if (!autoDownloadFallback) {
+    return 'ready';
+  }
+  await saveBlobDirectly(blob, fileName);
+  return 'downloaded';
+}
 
 export const PAPER_DIMENSIONS = {
   A4: { widthMm: 297, heightMm: 210, widthPx: 1485, heightPx: 1050, cols: 8, rows: 6 },
@@ -13,16 +218,21 @@ export function downloadPdfBlob(pdf: jsPDF, fileName: string): void {
   const safeFileName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
   try {
     const blob = pdf.output('blob');
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = safeFileName;
-    a.rel = 'noopener';
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 2500);
+    void saveBlobDirectly(blob, safeFileName).then((mode) => {
+      emitExportFeedback({
+        phase: 'done',
+        fileName: safeFileName,
+        message: mode === 'saved_native' ? 'تم حفظ PDF في المستندات' : 'تم حفظ PDF بالهاتف',
+        showQuickShare: true,
+        shareText: `${safeFileName}\n${DESIGNER_FOOTER_TEXT}`,
+        onRedownload: () => {
+          void saveBlobDirectly(blob, safeFileName);
+        },
+        onReshare: () => {
+          void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', safeFileName, DESIGNER_FOOTER_TEXT);
+        },
+      });
+    });
   } catch {
     pdf.save(safeFileName);
   }
@@ -39,56 +249,61 @@ export async function shareOrDownloadDataUrl(
   fileName: string,
   title: string,
   text?: string
-): Promise<'shared' | 'downloaded'> {
-  try {
-    const file = await dataUrlToFile(dataUrl, fileName, 'image/png');
-    if (
-      typeof navigator !== 'undefined' &&
-      typeof navigator.share === 'function' &&
-      (!navigator.canShare || navigator.canShare({ files: [file] }))
-    ) {
-      await navigator.share({ title, text, files: [file] });
-      return 'shared';
-    }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      return 'shared';
-    }
-  }
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = fileName;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  return 'downloaded';
+): Promise<'shared' | 'downloaded' | 'ready'> {
+  const file = await dataUrlToFile(dataUrl, fileName, 'image/png');
+  const res = await shareBlobNativeOrWeb(file, fileName, 'image/png', title, text);
+  emitExportFeedback({
+    phase: 'done',
+    fileName,
+    message: res === 'shared' ? 'تم فتح المشاركة' : 'تم حفظ الصورة بالهاتف',
+    showQuickShare: res === 'downloaded',
+    shareText: text || `${title} — ${DESIGNER_FOOTER_TEXT}`,
+    onRedownload: () => {
+      void saveBlobDirectly(file, fileName);
+    },
+    onReshare: () => {
+      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text);
+    },
+  });
+  return res;
 }
 
 export async function shareOrDownloadPdf(
   pdf: jsPDF,
   fileName: string,
   title: string,
-  text?: string
-): Promise<'shared' | 'downloaded'> {
-  try {
-    const blob = pdf.output('blob');
-    const file = new File([blob], fileName, { type: 'application/pdf' });
-    if (
-      typeof navigator !== 'undefined' &&
-      typeof navigator.share === 'function' &&
-      (!navigator.canShare || navigator.canShare({ files: [file] }))
-    ) {
-      await navigator.share({ title, text, files: [file] });
-      return 'shared';
-    }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      return 'shared';
-    }
-  }
-  downloadPdfBlob(pdf, fileName);
-  return 'downloaded';
+  text?: string,
+  autoDownloadFallback = true
+): Promise<'shared' | 'downloaded' | 'ready'> {
+  const safeFileName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
+  const blob = pdf.output('blob');
+  const res = await shareBlobNativeOrWeb(
+    blob,
+    safeFileName,
+    'application/pdf',
+    title,
+    text,
+    autoDownloadFallback
+  );
+  emitExportFeedback({
+    phase: 'done',
+    fileName: safeFileName,
+    message:
+      res === 'shared'
+        ? 'تم فتح المشاركة'
+        : res === 'ready'
+        ? 'جاهز للمشاركة — اضغط حفظ للتنزيل'
+        : 'تم حفظ PDF بالهاتف',
+    showQuickShare: true,
+    shareText: text || `${title} — ${DESIGNER_FOOTER_TEXT}`,
+    onRedownload: () => {
+      void saveBlobDirectly(blob, safeFileName);
+    },
+    onReshare: () => {
+      void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, false);
+    },
+  });
+  return res;
 }
 
 export async function exportEngineeringSheetFile(
@@ -96,29 +311,33 @@ export async function exportEngineeringSheetFile(
   paperSize: 'A4' | 'A3',
   fileBaseName: string,
   format: 'pdf' | 'png' | 'share'
-): Promise<'shared' | 'downloaded' | void> {
+): Promise<'shared' | 'downloaded' | 'ready' | void> {
   const dims = PAPER_DIMENSIONS[paperSize];
   const prevDark = document.documentElement.classList.contains('dark');
 
-  // Force crisp architectural white paper ink for export regardless of active dark theme
+  emitExportFeedback({
+    phase: 'loading',
+    message: format === 'png' ? 'جاري حفظ الصورة...' : 'جاري تجهيز ملف PDF...',
+  });
+
   if (prevDark) {
     document.documentElement.classList.remove('dark');
   }
   sheetElement.setAttribute('data-exporting', 'true');
 
   try {
-    // Allow one animation frame for light sheet styles to settle cleanly
-    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    await nextFrame();
     if (document.fonts?.ready) {
       await document.fonts.ready.catch(() => undefined);
     }
 
+    const scale = 1.5;
     const dataUrl = await toPng(sheetElement, {
       width: dims.widthPx,
       height: dims.heightPx,
-      canvasWidth: dims.widthPx * 2,
-      canvasHeight: dims.heightPx * 2,
-      pixelRatio: 2,
+      canvasWidth: Math.round(dims.widthPx * scale),
+      canvasHeight: Math.round(dims.heightPx * scale),
+      pixelRatio: scale,
       backgroundColor: '#ffffff',
       skipFonts: true,
       fontEmbedCSS: '',
@@ -138,13 +357,12 @@ export async function exportEngineeringSheetFile(
     const safeName = (fileBaseName || 'schematic').replace(/[\\/:*?"<>|]+/g, '-').trim();
 
     if (format === 'png') {
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `${safeName}_${paperSize}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      return 'downloaded';
+      return await shareOrDownloadDataUrl(
+        dataUrl,
+        `${safeName}_${paperSize}.png`,
+        safeName,
+        `${safeName} (${paperSize}) — ${DESIGNER_FOOTER_TEXT}`
+      );
     }
 
     const pdf = new jsPDF({
@@ -165,6 +383,11 @@ export async function exportEngineeringSheetFile(
 
     downloadPdfBlob(pdf, `${safeName}_${paperSize}.pdf`);
     return 'downloaded';
+  } catch (err) {
+    emitExportFeedback({
+      phase: 'error',
+      message: err instanceof Error ? err.message : 'تعذر تصدير الملف',
+    });
   } finally {
     sheetElement.removeAttribute('data-exporting');
     if (prevDark) {
@@ -213,7 +436,7 @@ function buildDebtLedgerPdf(
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'right';
     ctx.font = 'bold 32px Cairo, Readex Pro, Tahoma, Arial';
-    ctx.fillText('سجل الديون والحسابات — ورشة الكهربائي', PAGE_W - MARGIN_X, 54);
+    ctx.fillText(`سجل الديون والحسابات — ${getPdfOwnerHeaderLine()}`, PAGE_W - MARGIN_X, 54);
 
     ctx.fillStyle = '#dbeafe';
     ctx.font = '20px Cairo, Readex Pro, Tahoma, Arial';
@@ -359,7 +582,7 @@ function buildDebtLedgerPdf(
       PAGE_H - 25
     );
 
-    return canvas.toDataURL('image/png');
+    return canvas.toDataURL('image/jpeg', 0.86);
   };
 
   const firstPageCapacity = 23;
@@ -390,7 +613,7 @@ function buildDebtLedgerPdf(
     const imgData = renderPageCanvas(chunk.list, chunk.startIdx, i + 1, chunks.length, i === 0);
     if (!imgData) return;
     if (i > 0) pdf.addPage('a4', 'portrait');
-    pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+    pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
   });
 
   return { pdf, today };
@@ -417,7 +640,7 @@ export async function shareDebtLedgerPdf(
     netBalance: number;
   },
   filterLabel = 'الكل'
-): Promise<'shared' | 'downloaded'> {
+): Promise<'shared' | 'downloaded' | 'ready'> {
   const { pdf, today } = buildDebtLedgerPdf(entries, summary, filterLabel);
   return await shareOrDownloadPdf(
     pdf,
@@ -565,7 +788,7 @@ export function exportInventoryListToPdf(
       PAGE_H - 25
     );
 
-    return canvas.toDataURL('image/png');
+    return canvas.toDataURL('image/jpeg', 0.86);
   };
 
   const firstPageCapacity = summaryTotalText ? 25 : 27;
@@ -588,7 +811,7 @@ export function exportInventoryListToPdf(
     const img = renderPage(chunk.list, chunk.startIdx, i + 1, chunks.length);
     if (!img) return;
     if (i > 0) pdf.addPage('a4', 'portrait');
-    pdf.addImage(img, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+    pdf.addImage(img, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
   });
 
   const safeTitle = title.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 40);
@@ -732,7 +955,7 @@ function buildReportRowsPdf(
       PAGE_H - 25
     );
 
-    return canvas.toDataURL('image/png');
+    return canvas.toDataURL('image/jpeg', 0.86);
   };
 
   const firstCap = summaryCards.length > 0 ? 23 : 26;
@@ -754,7 +977,7 @@ function buildReportRowsPdf(
     const img = renderPage(chunk.list, chunk.startIdx, i + 1, chunks.length);
     if (!img) return;
     if (i > 0) pdf.addPage('a4', 'portrait');
-    pdf.addImage(img, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+    pdf.addImage(img, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
   });
 
   const safeTitle = title.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 40) || 'تقرير';
@@ -767,23 +990,39 @@ export function exportReportRowsToPdf(
   rows: ReportExportRow[],
   summaryCards: { label: string; value: string; tone?: 'blue' | 'emerald' | 'amber' | 'rose' }[] = []
 ): void {
-  const { pdf, safeTitle, today } = buildReportRowsPdf(title, subtitle, rows, summaryCards);
-  downloadPdfBlob(pdf, `${safeTitle}-${today}.pdf`);
+  emitExportFeedback({ phase: 'loading', message: 'جاري تجهيز ملف PDF...' });
+  window.requestAnimationFrame(() => {
+    try {
+      const { pdf, safeTitle, today } = buildReportRowsPdf(title, subtitle, rows, summaryCards);
+      downloadPdfBlob(pdf, `${safeTitle}-${today}.pdf`);
+    } catch {
+      emitExportFeedback({ phase: 'error', message: 'تعذر تجهيز ملف PDF' });
+    }
+  });
 }
 
 export async function shareReportRowsPdf(
   title: string,
   subtitle: string,
   rows: ReportExportRow[],
-  summaryCards: { label: string; value: string; tone?: 'blue' | 'emerald' | 'amber' | 'rose' }[] = []
-): Promise<'shared' | 'downloaded'> {
-  const { pdf, safeTitle, today } = buildReportRowsPdf(title, subtitle, rows, summaryCards);
-  return await shareOrDownloadPdf(
-    pdf,
-    `${safeTitle}-${today}.pdf`,
-    title,
-    `${title} — ${DESIGNER_FOOTER_TEXT}`
-  );
+  summaryCards: { label: string; value: string; tone?: 'blue' | 'emerald' | 'amber' | 'rose' }[] = [],
+  autoDownloadFallback = true
+): Promise<'shared' | 'downloaded' | 'ready'> {
+  emitExportFeedback({ phase: 'loading', message: 'جاري تجهيز الملف للمشاركة...' });
+  await nextFrame();
+  try {
+    const { pdf, safeTitle, today } = buildReportRowsPdf(title, subtitle, rows, summaryCards);
+    return await shareOrDownloadPdf(
+      pdf,
+      `${safeTitle}-${today}.pdf`,
+      title,
+      `${title} — ${DESIGNER_FOOTER_TEXT}`,
+      autoDownloadFallback
+    );
+  } catch {
+    emitExportFeedback({ phase: 'error', message: 'تعذر مشاركة ملف PDF' });
+    return 'ready';
+  }
 }
 
 export function exportInventoryListToCsv(

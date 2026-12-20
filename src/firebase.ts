@@ -94,6 +94,8 @@ export interface CloudUserProfile {
   email: string;
   phone?: string;
   workshopName?: string;
+  role?: 'electrician' | 'company' | 'homeowner';
+  governorate?: string;
   defaultPaperSize?: 'A4' | 'A3';
   defaultPointPrice?: number;
   currencyLabel?: string;
@@ -146,12 +148,19 @@ export async function loadUserProfileFromCloud(
     const snap = await getDoc(doc(db, 'users', uid));
     if (!snap.exists()) return null;
     const data = snap.data();
+    const roleRaw = data.role;
+    const role =
+      roleRaw === 'electrician' || roleRaw === 'company' || roleRaw === 'homeowner'
+        ? roleRaw
+        : undefined;
     return {
       uid: String(data.uid || uid),
       displayName: String(data.displayName || ''),
       email: String(data.email || ''),
       phone: typeof data.phone === 'string' ? data.phone : '',
       workshopName: typeof data.workshopName === 'string' ? data.workshopName : '',
+      role,
+      governorate: typeof data.governorate === 'string' ? data.governorate : 'بغداد',
       defaultPaperSize: data.defaultPaperSize === 'A3' ? 'A3' : 'A4',
       defaultPointPrice:
         typeof data.defaultPointPrice === 'number' ? data.defaultPointPrice : 5000,
@@ -175,24 +184,29 @@ export async function saveUserProfileToCloud(
   if (!cleanEmail) return;
 
   try {
-    await setDoc(
-      doc(db, 'users', profile.uid),
-      {
-        uid: profile.uid,
-        displayName: cleanName || 'مستخدم الورشة',
-        email: cleanEmail,
-        phone: (profile.phone ?? '').trim().slice(0, 32),
-        workshopName: (profile.workshopName ?? '').trim().slice(0, 100),
-        defaultPaperSize: profile.defaultPaperSize === 'A3' ? 'A3' : 'A4',
-        defaultPointPrice: Math.max(
-          0,
-          Math.min(10000000, Number(profile.defaultPointPrice) || 0)
-        ),
-        currencyLabel: (profile.currencyLabel ?? 'د.ع').trim().slice(0, 24),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    const payload: Record<string, unknown> = {
+      uid: profile.uid,
+      displayName: cleanName || 'مستخدم الورشة',
+      email: cleanEmail,
+      phone: (profile.phone ?? '').trim().slice(0, 32),
+      workshopName: (profile.workshopName ?? '').trim().slice(0, 100),
+      governorate: (profile.governorate ?? 'بغداد').trim().slice(0, 40),
+      defaultPaperSize: profile.defaultPaperSize === 'A3' ? 'A3' : 'A4',
+      defaultPointPrice: Math.max(
+        0,
+        Math.min(10000000, Number(profile.defaultPointPrice) || 0)
+      ),
+      currencyLabel: (profile.currencyLabel ?? 'د.ع').trim().slice(0, 24),
+      updatedAt: serverTimestamp(),
+    };
+    if (
+      profile.role === 'electrician' ||
+      profile.role === 'company' ||
+      profile.role === 'homeowner'
+    ) {
+      payload.role = profile.role;
+    }
+    await setDoc(doc(db, 'users', profile.uid), payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

@@ -1,5 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { Calculator, Delete, History, RotateCcw, X } from 'lucide-react';
+import {
+  Calculator,
+  Check,
+  Copy,
+  Delete,
+  History,
+  RotateCcw,
+  Send,
+  X,
+} from 'lucide-react';
+import {
+  hasActiveNumericTarget,
+  sendValueToActiveNumericField,
+} from '../utils/calcBridge';
+import { IconActionButton } from './IconActionButton';
 
 interface CalcHistoryEntry {
   expr: string;
@@ -17,6 +31,7 @@ function evaluateMathExpression(raw: string): number | null {
     .replace(/π/g, `(${Math.PI})`)
     .replace(/√3/g, `(${Math.sqrt(3)})`)
     .replace(/√\(/g, 'sqrt(')
+    .replace(/(\d*\.?\d+)%/g, '($1/100)')
     .replace(/\s+/g, '');
 
   if (!cleaned) return null;
@@ -132,11 +147,15 @@ function formatCalcNumber(n: number): string {
   return String(rounded);
 }
 
-export const MathCalculatorPad: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
+export const MathCalculatorPad: React.FC<{
+  embedded?: boolean;
+  onSentToField?: () => void;
+}> = ({ embedded = false, onSentToField }) => {
   const [expr, setExpr] = useState<string>('');
   const [lastAns, setLastAns] = useState<string>('0');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [history, setHistory] = useState<CalcHistoryEntry[]>(() => {
     try {
       const raw = localStorage.getItem(MATH_HISTORY_KEY);
@@ -199,6 +218,35 @@ export const MathCalculatorPad: React.FC<{ embedded?: boolean }> = ({ embedded =
     setErrorText(null);
   };
 
+  const handleCopyResult = async () => {
+    const val = livePreview ?? (expr.trim() || lastAns);
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedMsg('copied');
+      window.setTimeout(() => setCopiedMsg(null), 1500);
+    } catch {
+      setCopiedMsg('copied');
+      window.setTimeout(() => setCopiedMsg(null), 1200);
+    }
+  };
+
+  const handleSendToField = () => {
+    const val = livePreview ?? (expr.trim() || lastAns);
+    const num = Number(val);
+    if (!Number.isFinite(num)) {
+      setErrorText('لا توجد نتيجة رقمية للإرسال');
+      return;
+    }
+    const ok = sendValueToActiveNumericField(num);
+    if (ok) {
+      setCopiedMsg('sent');
+      window.setTimeout(() => setCopiedMsg(null), 1200);
+      onSentToField?.();
+    } else {
+      setErrorText('اضغط أولاً على حقل سعر أو كمية داخل القسم');
+    }
+  };
+
   const handleToggleSign = () => {
     if (!expr.trim()) {
       setExpr('-');
@@ -249,27 +297,45 @@ export const MathCalculatorPad: React.FC<{ embedded?: boolean }> = ({ embedded =
 
     { label: '±', variant: 'num', action: handleToggleSign },
     { label: '0', variant: 'num', action: () => appendToken('0') },
+    { label: '00', variant: 'num', action: () => appendToken('00') },
+    { label: '000', variant: 'num', action: () => appendToken('000') },
+
     { label: '.', variant: 'num', action: () => appendToken('.') },
     { label: '=', variant: 'eq', action: handleEvaluate },
   ];
 
+  const canSend = hasActiveNumericTarget();
+
   return (
-    <div className={`space-y-3 ${embedded ? '' : ''}`}>
+    <div className={`space-y-2.5 ${embedded ? '' : ''}`}>
       {/* Display Panel */}
-      <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] p-3.5 space-y-1.5">
-        <div className="flex items-center justify-between text-[11px]">
-          <button
-            type="button"
-            onClick={() => setShowHistory((s) => !s)}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200/70 dark:border-[#303947] text-slate-600 dark:text-slate-300 font-bold cursor-pointer"
-          >
-            <History className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>السجل ({history.length})</span>
-          </button>
+      <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] p-3 space-y-1.5">
+        <div className="flex items-center justify-between gap-1.5 text-[11px]">
+          <div className="flex items-center gap-1.5">
+            <IconActionButton
+              icon={<History className="w-4 h-4" />}
+              label={`السجل (${history.length})`}
+              variant={showHistory ? 'primary' : 'neutral'}
+              badge={history.length || undefined}
+              onClick={() => setShowHistory((s) => !s)}
+            />
+            <IconActionButton
+              icon={copiedMsg === 'copied' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              label="نسخ النتيجة"
+              variant={copiedMsg === 'copied' ? 'save' : 'neutral'}
+              onClick={() => void handleCopyResult()}
+            />
+            <IconActionButton
+              icon={copiedMsg === 'sent' ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+              label={canSend ? 'إرسال النتيجة للحقل النشط' : 'اختر حقل سعر/كمية أولاً'}
+              variant={canSend ? 'save' : 'neutral'}
+              onClick={handleSendToField}
+            />
+          </div>
           <button
             type="button"
             onClick={() => appendToken(lastAns)}
-            className="px-2 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200/70 dark:border-[#303947] text-blue-600 dark:text-blue-400 font-mono-tech font-bold cursor-pointer"
+            className="min-h-[44px] px-2.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/70 dark:border-[#303947] text-blue-600 dark:text-blue-400 font-mono-tech font-bold cursor-pointer"
             dir="ltr"
           >
             Ans: {lastAns}
@@ -375,7 +441,9 @@ export const MathCalculatorPad: React.FC<{ embedded?: boolean }> = ({ embedded =
               key={b.label}
               type="button"
               onClick={b.action}
-              className={`h-12 rounded-xl border font-mono-tech text-base sm:text-lg font-extrabold cursor-pointer active:scale-95 transition-transform ${cls}`}
+              className={`min-h-[46px] rounded-xl border font-mono-tech text-base sm:text-lg font-extrabold cursor-pointer active:scale-95 transition-transform ${
+                b.label === '=' ? 'col-span-3' : ''
+              } ${cls}`}
             >
               {b.icon ?? b.label}
             </button>
@@ -396,29 +464,28 @@ export const MathCalculatorModal: React.FC<MathCalculatorModalProps> = ({ open, 
 
   return (
     <div
+      data-math-calc-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 print:hidden"
+      className="fixed inset-0 z-[180] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4 print:hidden"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#364152] rounded-2xl p-4 shadow-2xl space-y-3 animate-popover-in"
+        className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#364152] rounded-2xl p-3.5 shadow-2xl space-y-2.5 animate-popover-in"
       >
         <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#303947]">
           <h2 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <Calculator className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             <span>الحاسبة الرياضية</span>
           </h2>
-          <button
-            type="button"
+          <IconActionButton
+            icon={<X className="w-5 h-5" />}
+            label="إغلاق الحاسبة"
+            variant="ghost"
             onClick={onClose}
-            aria-label="إغلاق"
-            className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#191f28] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          />
         </div>
 
-        <MathCalculatorPad />
+        <MathCalculatorPad onSentToField={onClose} />
       </div>
     </div>
   );

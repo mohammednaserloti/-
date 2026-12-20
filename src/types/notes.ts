@@ -1,5 +1,6 @@
-export const APP_OFFICIAL_FOOTER =
-  'تصميم وتنفيذ المهندس محمد الخفـــاجي | للتواصل 07717597403';
+import { getBrandingFooterText } from '../config/branding';
+
+export const APP_OFFICIAL_FOOTER = getBrandingFooterText();
 
 export type NoteType = 'text' | 'checklist' | 'measurement' | 'photo';
 

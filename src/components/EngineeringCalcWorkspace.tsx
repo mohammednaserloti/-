@@ -1005,7 +1005,6 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
     { id: 'ohms_elec', title: 'قانون أوم وحسابات كهربائية', icon: Gauge },
     { id: 'converters', title: 'المحولات', icon: ArrowLeftRight },
     { id: 'tables', title: 'الجداول المرجعية', icon: Table2 },
-    { id: 'math_calc', title: 'الحاسبة الرياضية', icon: Calculator },
   ];
 
   const activeBranchTitle =
@@ -1041,10 +1040,10 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               type="button"
               onClick={handleNewHomeLoadsFile}
               title="ملف حساب أحمال جديد"
-              className="flex items-center gap-1.5 px-3 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer shadow-xs shrink-0"
+              aria-label="ملف حساب أحمال جديد"
+              className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-xs shrink-0"
             >
               <Plus className="w-4 h-4" />
-              <span>ملف جديد</span>
             </button>
           )}
 
@@ -1124,10 +1123,10 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                     );
                   }}
                   title="حفظ حساب أحمال المنزل"
-                  className="flex items-center gap-1.5 px-3 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                  aria-label="حفظ حساب أحمال المنزل"
+                  className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-xs shrink-0"
                 >
                   <Save className="w-4 h-4" />
-                  <span>حفظ</span>
                 </button>
               )}
             </div>
@@ -1440,10 +1439,10 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 <button
                   type="submit"
                   title="إضافة للمنزل"
-                  className="col-span-3 h-10 flex items-center justify-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer"
+                  aria-label="إضافة للمنزل"
+                  className="col-span-3 h-10 flex items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>إضافة</span>
                 </button>
               </div>
             </form>

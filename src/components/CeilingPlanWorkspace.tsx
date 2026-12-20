@@ -3,28 +3,35 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUpRight,
+  BookOpen,
+  Check,
   CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clipboard,
   Compass,
   Copy,
   Download,
   Eye,
   EyeOff,
   FolderOpen,
+  Grid3X3,
   ImagePlus,
   Layers,
   Lightbulb,
   Maximize2,
   Move,
+  PackagePlus,
   Plus,
+  Redo2,
   RotateCcw,
   Route,
   Share2,
   SlidersHorizontal,
   Sparkles,
+  Spline,
   Square,
   Star,
   Trash2,
@@ -54,8 +61,11 @@ import {
   CeilingWall,
   CeilingWorkflowStage,
   PipePath,
+  PipeRouteMode,
   PrePourCheckItem,
 } from '../types/ceiling';
+import type { InventoryProjectList } from '../types/inventory';
+import { IconActionButton } from './IconActionButton';
 import { ATTRIBUTION_TEXT, ProjectPointEntry } from '../types/points';
 import {
   loadClientProfiles,
@@ -69,6 +79,95 @@ import { Ceiling360Viewer } from './Ceiling360Viewer';
 
 const CEILING_STORAGE_KEY = 'electrician_ceiling_plan_v1';
 const PX_PER_METER = 56;
+
+function snapM(val: number, enabled: boolean): number {
+  if (!enabled) return Number(val.toFixed(2));
+  return Math.round(val * 4) / 4; // 0.25m snap grid
+}
+
+function getDefaultControlPoint(pipe: PipePath): { xM: number; yM: number } {
+  const first = pipe.points[0] ?? { xM: 0, yM: 0 };
+  const last = pipe.points[pipe.points.length - 1] ?? first;
+  if (pipe.controlPoint) return pipe.controlPoint;
+  const mx = (first.xM + last.xM) / 2;
+  const my = (first.yM + last.yM) / 2;
+  const dx = last.xM - first.xM;
+  const dy = last.yM - first.yM;
+  const len = Math.hypot(dx, dy) || 1;
+  const offset = Math.min(1.8, Math.max(0.6, len * 0.25));
+  return {
+    xM: Number((mx - (dy / len) * offset).toFixed(2)),
+    yM: Number((my + (dx / len) * offset).toFixed(2)),
+  };
+}
+
+function getPipeSvgPath(pipe: PipePath): string {
+  const pts = pipe.points;
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].xM * PX_PER_METER} ${pts[0].yM * PX_PER_METER}`;
+  const mode = pipe.routeMode ?? 'straight';
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (mode === 'curved') {
+    const cp = getDefaultControlPoint(pipe);
+    return `M ${first.xM * PX_PER_METER} ${first.yM * PX_PER_METER} Q ${cp.xM * PX_PER_METER} ${cp.yM * PX_PER_METER} ${last.xM * PX_PER_METER} ${last.yM * PX_PER_METER}`;
+  }
+  if (mode === 'ortho') {
+    const midX = last.xM * PX_PER_METER;
+    const midY = first.yM * PX_PER_METER;
+    return `M ${first.xM * PX_PER_METER} ${first.yM * PX_PER_METER} L ${midX} ${midY} L ${last.xM * PX_PER_METER} ${last.yM * PX_PER_METER}`;
+  }
+  return pts
+    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.xM * PX_PER_METER} ${p.yM * PX_PER_METER}`)
+    .join(' ');
+}
+
+function computePipeLengthMeters(pipe: PipePath): number {
+  const pts = pipe.points;
+  if (pts.length < 2) return 0;
+  const mode = pipe.routeMode ?? 'straight';
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (mode === 'curved') {
+    const cp = getDefaultControlPoint(pipe);
+    const steps = 24;
+    let total = 0;
+    let px = first.xM;
+    let py = first.yM;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const omt = 1 - t;
+      const nx = omt * omt * first.xM + 2 * omt * t * cp.xM + t * t * last.xM;
+      const ny = omt * omt * first.yM + 2 * omt * t * cp.yM + t * t * last.yM;
+      total += Math.hypot(nx - px, ny - py);
+      px = nx;
+      py = ny;
+    }
+    return Number(total.toFixed(1));
+  }
+  if (mode === 'ortho') {
+    return Number((Math.abs(last.xM - first.xM) + Math.abs(last.yM - first.yM)).toFixed(1));
+  }
+  return computePolylineMeters(pts);
+}
+
+function getPipeLabelPoint(pipe: PipePath): { xM: number; yM: number } {
+  const pts = pipe.points;
+  if (pts.length === 0) return { xM: 0, yM: 0 };
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (pipe.routeMode === 'curved') {
+    const cp = getDefaultControlPoint(pipe);
+    return {
+      xM: 0.25 * first.xM + 0.5 * cp.xM + 0.25 * last.xM,
+      yM: 0.25 * first.yM + 0.5 * cp.yM + 0.25 * last.yM,
+    };
+  }
+  if (pipe.routeMode === 'ortho') {
+    return { xM: last.xM, yM: first.yM };
+  }
+  return pts[Math.floor(pts.length / 2)] ?? first;
+}
 
 export interface BackgroundImageLayer {
   id: string;
@@ -203,26 +302,46 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   const [undoStack, setUndoStack] = useState<
     { rooms: CeilingRoom[]; walls: CeilingWall[]; elements: CeilingElement[]; pipes: PipePath[] }[]
   >([]);
+  const [redoStack, setRedoStack] = useState<
+    { rooms: CeilingRoom[]; walls: CeilingWall[]; elements: CeilingElement[]; pipes: PipePath[] }[]
+  >([]);
+  const snapshotState = () => ({
+    rooms: rooms.map((r) => ({ ...r })),
+    walls: walls.map((w) => ({ ...w })),
+    elements: elements.map((e) => ({ ...e })),
+    pipes: pipes.map((p) => ({
+      ...p,
+      points: p.points.map((pt) => ({ ...pt })),
+      controlPoint: p.controlPoint ? { ...p.controlPoint } : undefined,
+    })),
+  });
   const pushUndo = () => {
-    setUndoStack((prev) => [
-      ...prev.slice(-14),
-      {
-        rooms: rooms.map((r) => ({ ...r })),
-        walls: walls.map((w) => ({ ...w })),
-        elements: elements.map((e) => ({ ...e })),
-        pipes: pipes.map((p) => ({ ...p, points: p.points.map((pt) => ({ ...pt })) })),
-      },
-    ]);
+    setUndoStack((prev) => [...prev.slice(-19), snapshotState()]);
+    setRedoStack([]);
   };
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
+    setRedoStack((r) => [...r.slice(-19), snapshotState()]);
     setUndoStack((s) => s.slice(0, -1));
     setRooms(prev.rooms);
     setWalls(prev.walls);
     setElements(prev.elements);
     setPipes(prev.pipes);
     setSelectedElementId(null);
+    setSelectedPipeId(null);
+  };
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setUndoStack((u) => [...u.slice(-19), snapshotState()]);
+    setRedoStack((r) => r.slice(0, -1));
+    setRooms(next.rooms);
+    setWalls(next.walls);
+    setElements(next.elements);
+    setPipes(next.pipes);
+    setSelectedElementId(null);
+    setSelectedPipeId(null);
   };
 
   // Inline Transfer-to-Points modal state (saves directly WITHOUT leaving Ceiling Plan)
@@ -300,6 +419,17 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   const [pendingPipePoints, setPendingPipePoints] = useState<{ xM: number; yM: number }[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(rooms[0]?.id ?? null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [selectedPipeId, setSelectedPipeId] = useState<string | null>(null);
+  const [pipeRouteMode, setPipeRouteMode] = useState<PipeRouteMode>('straight');
+  const [showGrid, setShowGrid] = useState(true);
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [showAddDrawer, setShowAddDrawer] = useState(false);
+  const [showLegend, setShowLegend] = useState(false);
+  const [clipboard, setClipboard] = useState<
+    | { kind: 'element'; data: CeilingElement }
+    | { kind: 'room'; data: CeilingRoom }
+    | null
+  >(null);
   const [lightingDensity, setLightingDensity] = useState<'normal' | 'bright'>('normal');
 
   // Icon-toggled drawers (closed by default on mobile so canvas occupies the full viewport!)
@@ -330,8 +460,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   const hasAutoFittedRef = useRef(false);
 
   useEffect(() => {
+    if (screenMode !== 'editor') return;
     const el = viewportRef.current;
     if (!el) return;
+    hasAutoFittedRef.current = false;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 20 && rect.height > 20) {
@@ -341,8 +473,12 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     updateSize();
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    window.addEventListener('resize', updateSize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, [screenMode]);
 
   const dragRef = useRef<
     | { kind: 'element'; id: string; startXM: number; startYM: number; origXM: number; origYM: number; moved?: boolean }
@@ -350,6 +486,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     | { kind: 'resize_room'; id: string; origXM: number; origYM: number }
     | { kind: 'bg'; id: string; startXM: number; startYM: number; origXM: number; origYM: number }
     | { kind: 'pipe_draw'; pipeKind: 'power' | 'signal' }
+    | { kind: 'pipe_move'; id: string; startXM: number; startYM: number; origPts: { xM: number; yM: number }[]; origCp?: { xM: number; yM: number } }
+    | { kind: 'pipe_end'; id: string; end: 'start' | 'end' }
+    | { kind: 'pipe_cp'; id: string }
     | { kind: 'pan'; startClientX: number; startClientY: number; origPanX: number; origPanY: number }
     | null
   >(null);
@@ -357,6 +496,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   useSubBackHandler(
     Boolean(transferModalItems) ||
       Boolean(addModalTab) ||
+      showAddDrawer ||
+      showLegend ||
+      Boolean(selectedPipeId) ||
       showBgPopover ||
       show360 ||
       (showToolsDrawer && typeof window !== 'undefined' && window.innerWidth < 1024) ||
@@ -367,8 +509,20 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         setTransferModalItems(null);
         return;
       }
+      if (showAddDrawer) {
+        setShowAddDrawer(false);
+        return;
+      }
+      if (showLegend) {
+        setShowLegend(false);
+        return;
+      }
       if (addModalTab) {
         setAddModalTab(null);
+        return;
+      }
+      if (selectedPipeId) {
+        setSelectedPipeId(null);
         return;
       }
       if (showBgPopover) {
@@ -661,15 +815,125 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   const finishPipePath = () => {
     if (pendingPipePoints.length >= 2 && activeTool.kind === 'pipe') {
       const kind = activeTool.pipeKind;
+      pushUndo();
       const newPipe: PipePath = {
         id: `pipe_${Date.now()}`,
         kind,
         points: pendingPipePoints,
+        routeMode: pipeRouteMode,
         labelAr: kind === 'power' ? 'مسار قدرة' : 'مسار إشارة',
       };
       setPipes((prev) => [...prev, newPipe]);
+      setSelectedPipeId(newPipe.id);
     }
     setPendingPipePoints([]);
+  };
+
+  const handleCopySelected = () => {
+    if (selectedElementId) {
+      const el = elements.find((x) => x.id === selectedElementId);
+      if (el) {
+        setClipboard({ kind: 'element', data: { ...el } });
+        setLightToast(`تم نسخ «${el.label}»`);
+        window.setTimeout(() => setLightToast(null), 1600);
+      }
+    } else if (selectedRoomId) {
+      const rm = rooms.find((x) => x.id === selectedRoomId);
+      if (rm) {
+        setClipboard({ kind: 'room', data: { ...rm } });
+        setLightToast(`تم نسخ غرفة «${rm.nameAr}»`);
+        window.setTimeout(() => setLightToast(null), 1600);
+      }
+    }
+  };
+
+  const handlePasteClipboard = () => {
+    if (!clipboard) return;
+    pushUndo();
+    if (clipboard.kind === 'element') {
+      const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      setElements((prev) => [
+        ...prev,
+        { ...clipboard.data, id, xM: Number((clipboard.data.xM + 0.6).toFixed(2)), yM: Number((clipboard.data.yM + 0.6).toFixed(2)) },
+      ]);
+      setSelectedElementId(id);
+    } else {
+      const id = `rm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      setRooms((prev) => [
+        ...prev,
+        { ...clipboard.data, id, xM: Number((clipboard.data.xM + 1).toFixed(2)), yM: Number((clipboard.data.yM + 1).toFixed(2)) },
+      ]);
+      setSelectedRoomId(id);
+    }
+  };
+
+  const handleTransferCeilingToInventory = () => {
+    try {
+      const raw = localStorage.getItem('electrician_inventory_projects_v1');
+      const existing: InventoryProjectList[] = raw ? JSON.parse(raw) : [];
+      const lines: InventoryProjectList['lines'] = [];
+      const now = Date.now();
+      Object.values(CEILING_ELEMENTS).forEach((def) => {
+        const count = inventory.counts[def.type] || 0;
+        if (count > 0) {
+          lines.push({
+            id: `ceil_el_${def.type}_${now}`,
+            name: def.nameAr,
+            category: def.layerCategory === 'lighting' ? 'lighting' : 'boxes',
+            unit: def.type === 'profile_led' ? 'متر' : 'قطعة',
+            baseQty: def.type === 'profile_led' ? inventory.profileMeters : count,
+            wastePercentApplied: 0,
+            finalQty: def.type === 'profile_led' ? inventory.profileMeters : count,
+            disbursedQty: 0,
+            source: 'manual',
+          });
+        }
+      });
+      if (inventory.powerPipeMeters > 0) {
+        lines.push({
+          id: `ceil_pipe_pwr_${now}`,
+          name: 'أنبوب كهرباء (مسار قدرة)',
+          category: 'pipes',
+          unit: 'متر',
+          baseQty: inventory.powerPipeMeters,
+          wastePercentApplied: 0,
+          finalQty: inventory.powerPipeMeters,
+          disbursedQty: 0,
+          source: 'manual',
+        });
+      }
+      if (inventory.signalPipeMeters > 0) {
+        lines.push({
+          id: `ceil_pipe_sig_${now}`,
+          name: 'أنبوب إشارة / داتا',
+          category: 'pipes',
+          unit: 'متر',
+          baseQty: inventory.signalPipeMeters,
+          wastePercentApplied: 0,
+          finalQty: inventory.signalPipeMeters,
+          disbursedQty: 0,
+          source: 'manual',
+        });
+      }
+      if (lines.length === 0) return;
+      const newInv: InventoryProjectList = {
+        id: `inv_from_ceil_${now}`,
+        projectName: `جرد مخطط السقف — ${new Date().toLocaleDateString('ar-IQ')}`,
+        customerName: transferCustomerName || '',
+        wastePercent: 0,
+        lines,
+        updatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(
+        'electrician_inventory_projects_v1',
+        JSON.stringify([newInv, ...(Array.isArray(existing) ? existing : [])])
+      );
+      setLightToast(`تم نقل ${lines.length} مادة (مع مجموع الأنابيب) إلى الجرد`);
+      window.setTimeout(() => setLightToast(null), 3000);
+    } catch {
+      setLightToast('تعذر النقل إلى الجرد');
+      window.setTimeout(() => setLightToast(null), 2500);
+    }
   };
 
   const handleAddWall = (wall: CeilingWall) => {
@@ -767,10 +1031,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     const powerPipes = pipes.filter((p) => p.kind === 'power');
     const signalPipes = pipes.filter((p) => p.kind === 'signal');
     const powerPipeMeters = Number(
-      powerPipes.reduce((sum, p) => sum + computePolylineMeters(p.points), 0).toFixed(1)
+      powerPipes.reduce((sum, p) => sum + computePipeLengthMeters(p), 0).toFixed(1)
     );
     const signalPipeMeters = Number(
-      signalPipes.reduce((sum, p) => sum + computePolylineMeters(p.points), 0).toFixed(1)
+      signalPipes.reduce((sum, p) => sum + computePipeLengthMeters(p), 0).toFixed(1)
     );
 
     const minSeparationCm = findPowerSignalProximityCm(powerPipes, signalPipes);
@@ -1172,10 +1436,11 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             <button
               type="button"
               onClick={handleNewCeilingPlan}
-              className="flex items-center gap-1.5 px-4 h-11 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold shadow-md cursor-pointer shrink-0 active:scale-95 transition-transform"
+              title="مخطط سقف جديد"
+              aria-label="مخطط سقف جديد"
+              className="flex items-center justify-center w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white shadow-md cursor-pointer shrink-0 active:scale-95 transition-transform"
             >
-              <Plus className="w-5 h-5" />
-              <span>جديد</span>
+              <Plus className="w-4 h-4" />
             </button>
           </div>
 
@@ -1261,55 +1526,95 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
-      {/* Compact Icon-Only Top Action Toolbar */}
-      <div className="relative flex items-center justify-between gap-2 px-3 py-1.5 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 print:hidden">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+      {/* Mobile-Safe Scrollable Compact Icon-Only Top Action Toolbar */}
+      <div className="relative flex items-center gap-1 px-2 py-1 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 overflow-x-auto no-scrollbar print:hidden">
+        <div className="flex items-center gap-1 shrink-0">
+          <IconActionButton
+            size="sm"
+            icon={<ArrowRight className="w-3.5 h-3.5" />}
+            label="رجوع إلى قائمة المخططات"
+            variant="neutral"
             onClick={() => setScreenMode('saved_list')}
-            title="رجوع إلى قائمة المخططات"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 cursor-pointer"
-          >
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          />
 
-          <button
-            type="button"
-            onClick={handleUndo}
+          <IconActionButton
+            size="sm"
+            icon={<Plus className="w-3.5 h-3.5" />}
+            label="إضافة غرفة أو جدار أو عنصر أو أنبوب"
+            variant={showAddDrawer ? 'primary' : 'save'}
+            onClick={() => setShowAddDrawer((s) => !s)}
+          />
+
+          <IconActionButton
+            size="sm"
+            icon={<Undo2 className="w-3.5 h-3.5" />}
+            label="تراجع"
+            variant="neutral"
             disabled={undoStack.length === 0}
-            title="تراجع خطوة"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 disabled:opacity-35 cursor-pointer"
-          >
-            <Undo2 className="w-4 h-4" />
-          </button>
+            onClick={handleUndo}
+          />
 
-          <button
-            type="button"
+          <IconActionButton
+            size="sm"
+            icon={<Redo2 className="w-3.5 h-3.5" />}
+            label="إعادة"
+            variant="neutral"
+            disabled={redoStack.length === 0}
+            onClick={handleRedo}
+          />
+
+          <IconActionButton
+            size="sm"
+            icon={<Grid3X3 className="w-3.5 h-3.5" />}
+            label={snapToGrid ? 'إيقاف الشبكة والمحاذاة' : 'تفعيل الشبكة والمحاذاة'}
+            variant={snapToGrid ? 'primary' : 'neutral'}
+            onClick={() => {
+              const next = !snapToGrid;
+              setSnapToGrid(next);
+              setShowGrid(next);
+            }}
+          />
+
+          <IconActionButton
+            size="sm"
+            icon={<Copy className="w-3.5 h-3.5" />}
+            label="نسخ العنصر أو الغرفة المحددة"
+            variant="neutral"
+            disabled={!selectedElementId && !selectedRoomId}
+            onClick={handleCopySelected}
+          />
+
+          <IconActionButton
+            size="sm"
+            icon={<Clipboard className="w-3.5 h-3.5" />}
+            label="لصق"
+            variant="primary"
+            disabled={!clipboard}
+            onClick={handlePasteClipboard}
+          />
+
+          <IconActionButton
+            size="sm"
+            icon={<BookOpen className="w-3.5 h-3.5" />}
+            label="دليل الرموز"
+            variant={showLegend ? 'primary' : 'neutral'}
+            onClick={() => setShowLegend((s) => !s)}
+          />
+
+          <IconActionButton
+            size="sm"
+            icon={<Wrench className="w-3.5 h-3.5" />}
+            label={showToolsDrawer ? 'إخفاء الأدوات والغرف' : 'إظهار الأدوات والغرف'}
+            variant={showToolsDrawer ? 'primary' : 'neutral'}
             onClick={() => setShowToolsDrawer((s) => !s)}
-            title={showToolsDrawer ? 'إخفاء الأدوات والغرف' : 'إظهار الأدوات والغرف'}
-            className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
-              showToolsDrawer
-                ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
-            }`}
-          >
-            <Wrench className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAddModalTab('room')}
-            title="إضافة غرفة أو جدار"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
+          />
 
           <label
             title={bgLayers.length > 0 ? 'إضافة صورة خارطة أخرى' : 'رفع صورة خارطة البيت'}
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 cursor-pointer"
+            aria-label={bgLayers.length > 0 ? 'إضافة صورة خارطة أخرى' : 'رفع صورة خارطة البيت'}
+            className="flex items-center justify-center w-7 h-7 min-w-[28px] min-h-[28px] sm:w-8 sm:h-8 sm:min-w-[32px] sm:min-h-[32px] rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 cursor-pointer shrink-0"
           >
-            <ImagePlus className="w-4 h-4" />
+            <ImagePlus className="w-3.5 h-3.5" />
             <input
               type="file"
               accept="image/*"
@@ -1320,169 +1625,142 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
 
           {activeBgLayer && (
             <>
-              <button
-                type="button"
+              <IconActionButton
+                size="sm"
+                icon={<Move className="w-3.5 h-3.5" />}
+                label={bgMoveMode ? 'إيقاف تحريك الصورة' : 'تحريك الصورة باللمس'}
+                variant={bgMoveMode ? 'primary' : 'neutral'}
                 onClick={() => setBgMoveMode((m) => !m)}
-                title={bgMoveMode ? 'إيقاف تحريك الصورة' : 'تحريك الصورة باللمس'}
-                className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
-                  bgMoveMode
-                    ? 'bg-blue-600 border-blue-500 text-white'
-                    : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                <Move className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
+              />
+              <IconActionButton
+                size="sm"
+                icon={<ZoomIn className="w-3.5 h-3.5" />}
+                label="تكبير صورة الخلفية"
+                variant="neutral"
                 onClick={() =>
                   updateActiveBgLayer({
                     widthM: Math.min(60, Number((activeBgLayer.widthM + 1.5).toFixed(1))),
                   })
                 }
-                title="تكبير صورة الخلفية"
-                className="flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
+              />
+              <IconActionButton
+                size="sm"
+                icon={<ZoomOut className="w-3.5 h-3.5" />}
+                label="تصغير صورة الخلفية"
+                variant="neutral"
                 onClick={() =>
                   updateActiveBgLayer({
                     widthM: Math.max(2, Number((activeBgLayer.widthM - 1.5).toFixed(1))),
                   })
                 }
-                title="تصغير صورة الخلفية"
-                className="flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
+              />
+              <IconActionButton
+                size="sm"
+                icon={<Copy className="w-3.5 h-3.5" />}
+                label="نسخ صورة الخلفية"
+                variant="neutral"
                 onClick={handleDuplicateActiveBgLayer}
-                title="نسخ صورة الخلفية"
-                className="flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-blue-700 dark:text-blue-300 cursor-pointer"
-              >
-                <Copy className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
+              />
+              <IconActionButton
+                size="sm"
+                icon={<Trash2 className="w-3.5 h-3.5" />}
+                label="حذف صورة الخلفية"
+                variant="delete"
                 onClick={handleDeleteActiveBgLayer}
-                title="حذف صورة الخلفية"
-                className="flex items-center justify-center w-8 h-8 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={handleAnalyzeBgWithAi}
+              />
+              <IconActionButton
+                size="sm"
+                icon={<Sparkles className={`w-3.5 h-3.5 ${isAiConverting ? 'animate-pulse' : ''}`} />}
+                label="تحويل الصورة إلى مخطط بالذكاء الاصطناعي"
+                variant="primary"
                 disabled={isAiConverting}
-                title="تحويل الصورة إلى مخطط بالذكاء الاصطناعي (أو الرسم اليدوي بدون إنترنت)"
-                className="flex items-center justify-center w-8 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white cursor-pointer"
-              >
-                <Sparkles className={`w-4 h-4 ${isAiConverting ? 'animate-pulse' : ''}`} />
-              </button>
-              <button
-                type="button"
+                onClick={handleAnalyzeBgWithAi}
+              />
+              <IconActionButton
+                size="sm"
+                icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                label="تعديل حجم وشفافية وموقع الصورة"
+                variant={showBgPopover ? 'primary' : 'neutral'}
                 onClick={() => setShowBgPopover((p) => !p)}
-                title="تعديل حجم وشفافية وموقع الصورة"
-                className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
-                  showBgPopover
-                    ? 'bg-blue-600 border-blue-500 text-white'
-                    : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
-                }`}
-              >
-                <SlidersHorizontal className="w-4 h-4" />
-              </button>
+              />
             </>
           )}
 
-          <button
-            type="button"
+          <IconActionButton
+            size="sm"
+            icon={<Lightbulb className="w-3.5 h-3.5" />}
+            label="حساب وتوزيع الإضاءة المناسبة تلقائياً حسب مساحة الغرفة"
+            variant="warning"
             onClick={handleAutoDistributeLighting}
-            title="حساب وتوزيع الإضاءة المناسبة تلقائياً حسب مساحة الغرفة"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-amber-500 hover:bg-amber-400 text-white cursor-pointer"
-          >
-            <Lightbulb className="w-4 h-4" />
-          </button>
+          />
 
           {activeTool.kind === 'pipe' && (
-            <div className="flex items-center gap-1.5 bg-blue-600 text-white px-2.5 py-1 rounded-xl text-xs font-bold">
+            <div className="flex items-center gap-1 bg-blue-600 text-white px-2 py-0.5 rounded-lg text-[11px] font-bold shrink-0">
               <span>({pendingPipePoints.length})</span>
-              <button
-                type="button"
+              <IconActionButton
+                size="sm"
+                icon={<Check className="w-3.5 h-3.5" />}
+                label="إنهاء رسم الأنبوب"
+                variant="save"
                 onClick={finishPipePath}
-                className="px-2 py-0.5 rounded bg-white text-blue-700 font-extrabold cursor-pointer"
-              >
-                إنهاء
-              </button>
+              />
             </div>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+        <div className="flex items-center gap-1 shrink-0">
+          <IconActionButton
+            size="sm"
+            icon={<Compass className="w-3.5 h-3.5" />}
+            label="معاينة 360° للسقف"
+            variant="primary"
             onClick={() => setShow360(true)}
-            title="معاينة 360° للسقف"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
-          >
-            <Compass className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={handleTransferInventoryToCalculator}
+          />
+          <IconActionButton
+            size="sm"
+            icon={<ArrowUpRight className="w-3.5 h-3.5" />}
+            label="ترحيل الجرد لحاسبة النقاط"
+            variant="save"
             disabled={elements.length === 0 && pipes.length === 0}
-            title="ترحيل الجرد لحاسبة النقاط"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white cursor-pointer"
-          >
-            <ArrowUpRight className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
+            onClick={handleTransferInventoryToCalculator}
+          />
+          <IconActionButton
+            size="sm"
+            icon={<Download className="w-3.5 h-3.5" />}
+            label="تنزيل المخطط PDF"
+            variant="primary"
             onClick={() => handleExportCeilingPng('download')}
-            title="تنزيل المخطط PDF"
-            aria-label="تنزيل المخطط PDF"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
+          />
+          <IconActionButton
+            size="sm"
+            icon={<Share2 className="w-3.5 h-3.5" />}
+            label="مشاركة المخطط PDF"
+            variant="share"
             onClick={() => handleExportCeilingPng('share')}
-            title="مشاركة المخطط PDF"
-            aria-label="مشاركة المخطط PDF"
-            className="flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-blue-700 dark:text-blue-400 cursor-pointer"
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
+          />
+          <IconActionButton
+            size="sm"
+            icon={<CheckSquare className="w-3.5 h-3.5" />}
+            label={showSummaryDrawer ? 'إخفاء الجرد والفحص' : 'إظهار الجرد والفحص'}
+            variant={showSummaryDrawer ? 'save' : 'neutral'}
             onClick={() => setShowSummaryDrawer((s) => !s)}
-            title={showSummaryDrawer ? 'إخفاء الجرد والفحص' : 'إظهار الجرد والفحص'}
-            className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
-              showSummaryDrawer
-                ? 'bg-emerald-600 border-emerald-500 text-white'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-emerald-700 dark:text-emerald-300'
-            }`}
-          >
-            <CheckSquare className="w-4 h-4" />
-          </button>
+          />
         </div>
 
         {/* Floating Background Image Controls Popover */}
         {activeBgLayer && showBgPopover && (
-          <div className="absolute top-12 right-3 z-50 w-76 rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-2xl p-3.5 space-y-3 text-xs">
+          <div className="fixed top-24 right-3 z-[120] w-76 max-w-[calc(100vw-24px)] rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-2xl p-3.5 space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-extrabold text-slate-900 dark:text-white">
                 التحكم بصورة الخلفية ({bgLayers.length})
               </span>
-              <button
-                type="button"
+              <IconActionButton
+                size="sm"
+                icon={<X className="w-4 h-4" />}
+                label="إغلاق التحكم بالصورة"
+                variant="ghost"
                 onClick={() => setShowBgPopover(false)}
-                className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              />
             </div>
 
             {bgLayers.length > 1 && (
@@ -2067,7 +2345,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             <svg
               ref={svgRef}
               viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
-              preserveAspectRatio="none"
+              preserveAspectRatio="xMidYMid meet"
               onClick={handleCanvasClick}
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleSvgDrop}
@@ -2123,14 +2401,69 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   );
                   return;
                 }
+                if (drag.kind === 'pipe_move') {
+                  const dx = pos.xM - drag.startXM;
+                  const dy = pos.yM - drag.startYM;
+                  setPipes((prev) =>
+                    prev.map((p) =>
+                      p.id === drag.id
+                        ? {
+                            ...p,
+                            points: drag.origPts.map((pt) => ({
+                              xM: snapM(pt.xM + dx, snapToGrid),
+                              yM: snapM(pt.yM + dy, snapToGrid),
+                            })),
+                            controlPoint: drag.origCp
+                              ? {
+                                  xM: snapM(drag.origCp.xM + dx, snapToGrid),
+                                  yM: snapM(drag.origCp.yM + dy, snapToGrid),
+                                }
+                              : p.controlPoint,
+                          }
+                        : p
+                    )
+                  );
+                  return;
+                }
+                if (drag.kind === 'pipe_end') {
+                  setPipes((prev) =>
+                    prev.map((p) => {
+                      if (p.id !== drag.id || p.points.length < 2) return p;
+                      const nextPts = [...p.points];
+                      const targetIdx = drag.end === 'start' ? 0 : nextPts.length - 1;
+                      nextPts[targetIdx] = {
+                        xM: snapM(pos.xM, snapToGrid),
+                        yM: snapM(pos.yM, snapToGrid),
+                      };
+                      return { ...p, points: nextPts };
+                    })
+                  );
+                  return;
+                }
+                if (drag.kind === 'pipe_cp') {
+                  setPipes((prev) =>
+                    prev.map((p) =>
+                      p.id === drag.id
+                        ? {
+                            ...p,
+                            controlPoint: {
+                              xM: snapM(pos.xM, snapToGrid),
+                              yM: snapM(pos.yM, snapToGrid),
+                            },
+                          }
+                        : p
+                    )
+                  );
+                  return;
+                }
                 if (drag.kind === 'resize_room') {
                   setRooms((prev) =>
                     prev.map((rm) =>
                       rm.id === drag.id
                         ? {
                             ...rm,
-                            widthM: Math.max(1, Number((pos.xM - drag.origXM).toFixed(2))),
-                            lengthM: Math.max(1, Number((pos.yM - drag.origYM).toFixed(2))),
+                            widthM: Math.max(1, snapM(pos.xM - drag.origXM, snapToGrid)),
+                            lengthM: Math.max(1, snapM(pos.yM - drag.origYM, snapToGrid)),
                           }
                         : rm
                     )
@@ -2148,8 +2481,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       el.id === drag.id
                         ? {
                             ...el,
-                            xM: Number((drag.origXM + dx).toFixed(2)),
-                            yM: Number((drag.origYM + dy).toFixed(2)),
+                            xM: snapM(drag.origXM + dx, snapToGrid),
+                            yM: snapM(drag.origYM + dy, snapToGrid),
                           }
                         : el
                     )
@@ -2160,8 +2493,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       rm.id === drag.id
                         ? {
                             ...rm,
-                            xM: Number((drag.origXM + dx).toFixed(2)),
-                            yM: Number((drag.origYM + dy).toFixed(2)),
+                            xM: snapM(drag.origXM + dx, snapToGrid),
+                            yM: snapM(drag.origYM + dy, snapToGrid),
                           }
                         : rm
                     )
@@ -2177,13 +2510,19 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   setPendingPipePoints((pts) => {
                     if (pts.length >= 2) {
                       pushUndo();
+                      const first = pts[0];
+                      const last = pts[pts.length - 1];
+                      const finalPts =
+                        pipeRouteMode === 'straight' ? pts : [first, last];
                       const newPipe: PipePath = {
                         id: `pipe_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                         kind: drag.pipeKind,
-                        points: pts,
+                        points: finalPts,
+                        routeMode: pipeRouteMode,
                         labelAr: drag.pipeKind === 'power' ? 'مسار قدرة' : 'مسار إشارة',
                       };
                       setPipes((prev) => [...prev, newPipe]);
+                      setSelectedPipeId(newPipe.id);
                     }
                     return [];
                   });
@@ -2219,7 +2558,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 </pattern>
               </defs>
               <rect x={vbX - 3000} y={vbY - 3000} width={vbW + 6000} height={vbH + 6000} fill="#0f172a" />
-              <rect x={vbX - 3000} y={vbY - 3000} width={vbW + 6000} height={vbH + 6000} fill="url(#meterGridDark)" />
+              {showGrid && (
+                <rect x={vbX - 3000} y={vbY - 3000} width={vbW + 6000} height={vbH + 6000} fill="url(#meterGridDark)" />
+              )}
 
               {bgLayers.map((bg) => (
                 <image
@@ -2259,7 +2600,14 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 <line x1="0" y1="0" x2={PX_PER_METER} y2="0" stroke="#94a3b8" strokeWidth="2.5" />
                 <line x1="0" y1="-5" x2="0" y2="5" stroke="#94a3b8" strokeWidth="2" />
                 <line x1={PX_PER_METER} y1="-5" x2={PX_PER_METER} y2="5" stroke="#94a3b8" strokeWidth="2" />
-                <text x={PX_PER_METER / 2} y="-7" textAnchor="middle" className="fill-slate-300 text-[10px] font-bold">
+                <text
+                  x={PX_PER_METER / 2}
+                  y="-7"
+                  textAnchor="middle"
+                  direction="rtl"
+                  unicodeBidi="plaintext"
+                  className="fill-slate-300 text-[10px] font-bold"
+                >
                   1 متر (مقياس الرسم)
                 </text>
               </g>
@@ -2304,6 +2652,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       x={x + w / 2}
                       y={y + 18}
                       textAnchor="middle"
+                      direction="rtl"
+                      unicodeBidi="plaintext"
                       className="fill-slate-100 text-[12px] font-extrabold pointer-events-none"
                     >
                       {rm.nameAr} ({rm.widthM}×{rm.lengthM}م)
@@ -2361,6 +2711,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       x={(wx1 + wx2) / 2}
                       y={(wy1 + wy2) / 2 - 7}
                       textAnchor="middle"
+                      direction="rtl"
+                      unicodeBidi="plaintext"
                       className="fill-amber-300 text-[10px] font-bold pointer-events-none"
                     >
                       {w.nameAr} ({w.lengthM}م)
@@ -2369,38 +2721,140 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 );
               })}
 
-              {/* Pipe Paths */}
+              {/* Selectable, Movable, Editable Pipe Paths with Wide Mobile Touch Area */}
               {pipes.map((pipe) => {
                 if (pipe.kind === 'power' && !visibleTypes.pipe_power) return null;
                 if (pipe.kind === 'signal' && !visibleTypes.pipe_signal) return null;
-                const ptsStr = pipe.points
-                  .map((p) => `${p.xM * PX_PER_METER},${p.yM * PX_PER_METER}`)
-                  .join(' ');
-                const lenM = computePolylineMeters(pipe.points);
-                const mid = pipe.points[Math.floor(pipe.points.length / 2)];
+                const d = getPipeSvgPath(pipe);
+                const lenM = computePipeLengthMeters(pipe);
+                const mid = getPipeLabelPoint(pipe);
+                const isPipeSel = selectedPipeId === pipe.id;
+                const first = pipe.points[0];
+                const last = pipe.points[pipe.points.length - 1];
+                const cp = pipe.routeMode === 'curved' ? getDefaultControlPoint(pipe) : null;
 
                 return (
                   <g key={pipe.id}>
-                    <polyline
-                      points={ptsStr}
+                    {/* Wide invisible touch hit-area for mobile fingers */}
+                    <path
+                      d={d}
                       fill="none"
-                      stroke={pipe.kind === 'power' ? '#ef4444' : '#a855f7'}
-                      strokeWidth="3.2"
+                      stroke="transparent"
+                      strokeWidth="26"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="cursor-pointer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedElementId(null);
+                        setSelectedPipeId((cur) => (cur === pipe.id ? null : pipe.id));
+                      }}
+                      onPointerDown={(e) => {
+                        if (activeTool.kind === 'pipe') return;
+                        e.stopPropagation();
+                        setSelectedElementId(null);
+                        setSelectedPipeId(pipe.id);
+                        pushUndo();
+                        const pos = clientToMeters(e.clientX, e.clientY);
+                        dragRef.current = {
+                          kind: 'pipe_move',
+                          id: pipe.id,
+                          startXM: pos.xM,
+                          startYM: pos.yM,
+                          origPts: pipe.points.map((pt) => ({ ...pt })),
+                          origCp: pipe.controlPoint ? { ...pipe.controlPoint } : undefined,
+                        };
+                      }}
+                    />
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={isPipeSel ? '#facc15' : pipe.kind === 'power' ? '#ef4444' : '#a855f7'}
+                      strokeWidth={isPipeSel ? 4.8 : 3.4}
                       strokeDasharray={pipe.kind === 'signal' ? '8 5' : undefined}
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      className="pointer-events-none"
                     />
                     {mid && (
                       <text
                         x={mid.xM * PX_PER_METER}
-                        y={mid.yM * PX_PER_METER - 6}
+                        y={mid.yM * PX_PER_METER - 8}
                         textAnchor="middle"
-                        className={`text-[10px] font-bold ${
-                          pipe.kind === 'power' ? 'fill-red-400' : 'fill-purple-400'
+                        direction="rtl"
+                        unicodeBidi="plaintext"
+                        className={`text-[10px] font-bold pointer-events-none ${
+                          isPipeSel
+                            ? 'fill-yellow-300'
+                            : pipe.kind === 'power'
+                            ? 'fill-red-400'
+                            : 'fill-purple-400'
                         }`}
                       >
                         {lenM}م
                       </text>
+                    )}
+
+                    {/* Draggable Endpoint & Curve Control Handles when Selected */}
+                    {isPipeSel && first && last && (
+                      <>
+                        <circle
+                          cx={first.xM * PX_PER_METER}
+                          cy={first.yM * PX_PER_METER}
+                          r={10}
+                          fill="#38bdf8"
+                          stroke="#ffffff"
+                          strokeWidth={2.5}
+                          className="cursor-grab"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            pushUndo();
+                            dragRef.current = { kind: 'pipe_end', id: pipe.id, end: 'start' };
+                          }}
+                        />
+                        <circle
+                          cx={last.xM * PX_PER_METER}
+                          cy={last.yM * PX_PER_METER}
+                          r={10}
+                          fill="#10b981"
+                          stroke="#ffffff"
+                          strokeWidth={2.5}
+                          className="cursor-grab"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            pushUndo();
+                            dragRef.current = { kind: 'pipe_end', id: pipe.id, end: 'end' };
+                          }}
+                        />
+                        {cp && (
+                          <>
+                            <line
+                              x1={first.xM * PX_PER_METER}
+                              y1={first.yM * PX_PER_METER}
+                              x2={cp.xM * PX_PER_METER}
+                              y2={cp.yM * PX_PER_METER}
+                              stroke="#facc15"
+                              strokeWidth={1}
+                              strokeDasharray="3 3"
+                              className="pointer-events-none opacity-60"
+                            />
+                            <circle
+                              cx={cp.xM * PX_PER_METER}
+                              cy={cp.yM * PX_PER_METER}
+                              r={10}
+                              fill="#facc15"
+                              stroke="#0f172a"
+                              strokeWidth={2}
+                              className="cursor-grab"
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                pushUndo();
+                                dragRef.current = { kind: 'pipe_cp', id: pipe.id };
+                              }}
+                            />
+                          </>
+                        )}
+                      </>
                     )}
                   </g>
                 );
@@ -2483,6 +2937,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     <text
                       y="24"
                       textAnchor="middle"
+                      direction="rtl"
+                      unicodeBidi="plaintext"
                       className="fill-slate-200 text-[9px] font-bold pointer-events-none"
                     >
                       {el.label}
@@ -2753,12 +3209,30 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 </div>
               ))}
               <div className="pt-2 border-t border-blue-100 dark:border-[#303947] flex justify-between font-bold text-red-600 dark:text-red-400">
-                <span>أمتار أنابيب القدرة:</span>
-                <span className="font-mono-tech">{inventory.powerPipeMeters} م</span>
+                <span className="whitespace-nowrap">أنابيب القدرة:</span>
+                <span className="font-mono-tech whitespace-nowrap">{inventory.powerPipeMeters} م</span>
               </div>
               <div className="flex justify-between font-bold text-blue-700 dark:text-blue-400">
-                <span>أمتار أنابيب الإشارة:</span>
-                <span className="font-mono-tech">{inventory.signalPipeMeters} م</span>
+                <span className="whitespace-nowrap">أنابيب الإشارة:</span>
+                <span className="font-mono-tech whitespace-nowrap">{inventory.signalPipeMeters} م</span>
+              </div>
+              <div className="flex justify-between font-extrabold text-emerald-700 dark:text-emerald-300 pt-1 border-t border-blue-100/70 dark:border-[#303947]">
+                <span className="whitespace-nowrap">المجموع الكلي للأنابيب:</span>
+                <span className="font-mono-tech whitespace-nowrap">
+                  {(inventory.powerPipeMeters + inventory.signalPipeMeters).toFixed(1)} م
+                </span>
+              </div>
+              <div className="pt-2 flex items-center justify-between gap-2 print:hidden">
+                <span className="text-xs font-extrabold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  نقل إلى الجرد التلقائي
+                </span>
+                <IconActionButton
+                  icon={<PackagePlus className="w-5 h-5" />}
+                  label="نقل جرد السقف والأنابيب إلى قسم الجرد"
+                  variant="save"
+                  disabled={elements.length === 0 && pipes.length === 0}
+                  onClick={handleTransferCeilingToInventory}
+                />
               </div>
             </div>
           </section>
@@ -3141,6 +3615,244 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               >
                 إلغاء
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Selected Pipe Editor Bar */}
+      {selectedPipeId && (() => {
+        const p = pipes.find((x) => x.id === selectedPipeId);
+        if (!p) return null;
+        return (
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] bg-white/95 dark:bg-[#222831]/95 border border-yellow-400/80 rounded-2xl px-3 py-2 shadow-2xl flex items-center gap-1.5 backdrop-blur-md print:hidden">
+            <span className="text-[11px] font-mono-tech font-extrabold text-amber-600 dark:text-yellow-300 px-1 whitespace-nowrap">
+              {computePipeLengthMeters(p)}م
+            </span>
+            {(['straight', 'curved', 'ortho'] as PipeRouteMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-label={mode === 'straight' ? 'مستقيم' : mode === 'curved' ? 'منحني' : 'زاوية 90'}
+                title={mode === 'straight' ? 'مستقيم' : mode === 'curved' ? 'منحني' : 'زاوية 90°'}
+                onClick={() => {
+                  pushUndo();
+                  setPipes((prev) =>
+                    prev.map((x) =>
+                      x.id === p.id
+                        ? {
+                            ...x,
+                            routeMode: mode,
+                            points:
+                              mode !== 'straight' && x.points.length > 2
+                                ? [x.points[0], x.points[x.points.length - 1]]
+                                : x.points,
+                            controlPoint: mode === 'curved' ? getDefaultControlPoint(x) : x.controlPoint,
+                          }
+                        : x
+                    )
+                  );
+                }}
+                className={`min-w-[44px] min-h-[44px] px-2 rounded-xl text-[11px] font-extrabold border cursor-pointer whitespace-nowrap ${
+                  (p.routeMode ?? 'straight') === mode
+                    ? 'bg-blue-600 border-blue-500 text-white'
+                    : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {mode === 'straight' ? '╱' : mode === 'curved' ? '⌒' : '∟'}
+              </button>
+            ))}
+            <IconActionButton
+              icon={<Trash2 className="w-4 h-4" />}
+              label="حذف الأنبوب المحدد"
+              variant="delete"
+              onClick={() => {
+                pushUndo();
+                setPipes((prev) => prev.filter((x) => x.id !== p.id));
+                setSelectedPipeId(null);
+              }}
+            />
+            <IconActionButton
+              icon={<X className="w-4 h-4" />}
+              label="إلغاء تحديد الأنبوب"
+              variant="ghost"
+              onClick={() => setSelectedPipeId(null)}
+            />
+          </div>
+        );
+      })()}
+
+      {/* Single Slide-Over "إضافة" Drawer (Rooms / Walls / Pipes / Elements) */}
+      {showAddDrawer && (
+        <div
+          className="fixed inset-0 z-[150] bg-slate-950/50 backdrop-blur-[2px] flex justify-end print:hidden"
+          onClick={() => setShowAddDrawer(false)}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="w-80 max-w-[90vw] h-full bg-white dark:bg-[#222831] border-r border-blue-200 dark:border-[#303947] p-4 overflow-y-auto space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#303947]">
+              <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
+                إضافة إلى المخطط
+              </h3>
+              <IconActionButton
+                icon={<X className="w-5 h-5" />}
+                label="إغلاق القائمة"
+                variant="ghost"
+                onClick={() => setShowAddDrawer(false)}
+              />
+            </div>
+
+            {/* Rooms & Walls */}
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold text-blue-600 dark:text-blue-400">الغرف والجدران</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddDrawer(false);
+                    setAddModalTab('room');
+                  }}
+                  className="min-h-[44px] rounded-xl bg-blue-50 dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-extrabold text-blue-700 dark:text-blue-300 cursor-pointer whitespace-nowrap px-2"
+                >
+                  + غرفة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddDrawer(false);
+                    setAddModalTab('wall');
+                  }}
+                  className="min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#191f28] border border-slate-200 dark:border-[#303947] text-xs font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap px-2"
+                >
+                  + جدار
+                </button>
+              </div>
+            </div>
+
+            {/* Conduits / Pipes */}
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold text-red-600 dark:text-red-400">مسارات الأنابيب</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['straight', 'curved', 'ortho'] as PipeRouteMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPipeRouteMode(m)}
+                    className={`min-h-[40px] rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                      pipeRouteMode === m
+                        ? 'bg-blue-600 border-blue-500 text-white'
+                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {m === 'straight' ? 'مستقيم' : m === 'curved' ? 'منحني' : 'زاوية 90°'}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTool({ kind: 'pipe', pipeKind: 'power' });
+                    setShowAddDrawer(false);
+                  }}
+                  className="min-h-[44px] rounded-xl bg-red-600 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap px-2 flex items-center justify-center gap-1"
+                >
+                  <Spline className="w-4 h-4 shrink-0" />
+                  <span>أنبوب قدرة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTool({ kind: 'pipe', pipeKind: 'signal' });
+                    setShowAddDrawer(false);
+                  }}
+                  className="min-h-[44px] rounded-xl bg-purple-600 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap px-2 flex items-center justify-center gap-1"
+                >
+                  <Route className="w-4 h-4 shrink-0" />
+                  <span>أنبوب إشارة</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Electrical Elements */}
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
+                العناصر (إنارة / مفاتيح / مآخذ...)
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {Object.values(CEILING_ELEMENTS).map((def) => (
+                  <button
+                    key={def.type}
+                    type="button"
+                    onClick={() => {
+                      setActiveTool({ kind: 'element', type: def.type });
+                      setShowAddDrawer(false);
+                    }}
+                    className="min-h-[44px] px-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 flex items-center gap-2 text-right cursor-pointer min-w-0"
+                  >
+                    <span
+                      style={{ backgroundColor: def.color }}
+                      className="w-3 h-3 rounded-full shrink-0"
+                    />
+                    <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                      {def.nameAr}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Symbol Legend Modal */}
+      {showLegend && (
+        <div
+          className="fixed inset-0 z-[155] bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden"
+          onClick={() => setShowLegend(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[80vh] bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 flex flex-col space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#303947]">
+              <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                دليل الرموز والمصطلحات
+              </h3>
+              <IconActionButton
+                icon={<X className="w-5 h-5" />}
+                label="إغلاق الدليل"
+                variant="ghost"
+                onClick={() => setShowLegend(false)}
+              />
+            </div>
+            <div className="flex-1 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {Object.values(CEILING_ELEMENTS).map((def) => (
+                <div
+                  key={def.type}
+                  className="flex items-center gap-2.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]"
+                >
+                  <span
+                    style={{ backgroundColor: def.color }}
+                    className="w-6 h-6 rounded-full text-white text-[9px] font-mono-tech font-extrabold flex items-center justify-center shrink-0"
+                  >
+                    {def.shortCode}
+                  </span>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                    {def.nameAr}
+                  </span>
+                </div>
+              ))}
+              <div className="flex items-center gap-2.5 p-2 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50">
+                <span className="w-6 h-1 bg-red-500 rounded-full shrink-0" />
+                <span className="text-xs font-bold text-red-700 dark:text-red-300">مسار أنبوب قدرة</span>
+              </div>
+              <div className="flex items-center gap-2.5 p-2 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/50">
+                <span className="w-6 h-0.5 border-t-2 border-dashed border-purple-500 shrink-0" />
+                <span className="text-xs font-bold text-purple-700 dark:text-purple-300">مسار أنبوب إشارة</span>
+              </div>
             </div>
           </div>
         </div>

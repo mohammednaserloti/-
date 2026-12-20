@@ -1,3 +1,5 @@
+import { getBrandingFooterText } from '../config/branding';
+
 export interface PointCatalogItem {
   id: string;
   number: number;
@@ -29,5 +31,4 @@ export interface ProjectPointEntry {
   noteAr?: string;
 }
 
-export const ATTRIBUTION_TEXT =
-  'تصميم وتنفيذ المهندس محمد الخفـــاجي | للتواصل 07717597403';
+export const ATTRIBUTION_TEXT = getBrandingFooterText();

@@ -10,6 +10,7 @@ import {
   Clock,
   Download,
   Edit3,
+  Flag,
   FolderKanban,
   HelpCircle,
   Loader2,
@@ -52,6 +53,10 @@ import {
 } from '../utils/notesFaultsStore';
 import { buildApiUrl } from '../utils/apiUrl';
 import type { SavedProjectMeta } from '../utils/projectStore';
+import { auth } from '../firebase';
+import { submitFaultForApproval } from '../services/firestoreMarketplace';
+import type { UserRole } from '../types/roles';
+import { ReportModal } from './ReportModal';
 
 interface FaultsWorkspaceProps {
   customFaults: ElectricalFaultItem[];
@@ -65,6 +70,7 @@ interface FaultsWorkspaceProps {
   onImportCustomFaults: (list: ElectricalFaultItem[]) => void;
   trashCount?: number;
   onOpenTrash?: () => void;
+  userRole?: UserRole;
 }
 
 interface FaultFormState {
@@ -112,7 +118,10 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
   onImportCustomFaults,
   trashCount = 0,
   onOpenTrash,
+  userRole,
 }) => {
+  const canEditFaults = !userRole || userRole === 'electrician';
+  const [reportTargetFault, setReportTargetFault] = useState<ElectricalFaultItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<FaultCategoryId | 'all'>('all');
   const [sortByMostUsed, setSortByMostUsed] = useState(false);
@@ -180,11 +189,19 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
         throw new Error(data.error || 'تعذّر الحصول على جواب حالياً');
       }
       const nowIso = new Date().toISOString();
+      const safeCategory: FaultCategoryId =
+        data.category && data.category in FAULT_CATEGORY_MAP
+          ? (data.category as FaultCategoryId)
+          : 'breakers_panel';
+      const safeSeverity: FaultSeverity =
+        data.severity && data.severity in SEVERITY_META
+          ? (data.severity as FaultSeverity)
+          : 'medium';
       const faultObj: ElectricalFaultItem = {
         id: `ai_fault_${Date.now()}`,
         name: data.name || q,
-        category: (data.category as FaultCategoryId) || 'breakers_panel',
-        severity: (data.severity as FaultSeverity) || 'medium',
+        category: safeCategory,
+        severity: safeSeverity,
         hasHazardBanner: Boolean(data.hasHazard) || data.severity === 'high',
         symptoms: data.symptoms || q,
         causes: Array.isArray(data.causes) ? data.causes : [],
@@ -255,14 +272,14 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
       if (activeCategory !== 'all' && f.category !== activeCategory) return false;
       if (q) {
         const hay = [
-          f.name,
-          FAULT_CATEGORY_MAP[f.category].label,
-          f.symptoms,
-          ...f.causes,
-          ...f.inspectionSteps,
-          ...f.treatment,
-          ...f.tools,
-          f.preventionTip,
+          f.name ?? '',
+          FAULT_CATEGORY_MAP[f.category]?.label ?? 'عام',
+          f.symptoms ?? '',
+          ...(Array.isArray(f.causes) ? f.causes : []),
+          ...(Array.isArray(f.inspectionSteps) ? f.inspectionSteps : []),
+          ...(Array.isArray(f.treatment) ? f.treatment : []),
+          ...(Array.isArray(f.tools) ? f.tools : []),
+          f.preventionTip ?? '',
           f.projectName ?? '',
           f.location ?? '',
         ]
@@ -381,7 +398,24 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
     onSaveCustomFault(saved);
     setShowEditor(false);
     setExpandedFaultId(saved.id);
-    showToast(form.id ? 'تم تحديث العطل بنجاح' : 'تم حفظ العطل الجديد في الدليل');
+    if (auth.currentUser && typeof navigator !== 'undefined' && navigator.onLine) {
+      void submitFaultForApproval({
+        id: `fsub_${saved.id}`,
+        titleAr: saved.name,
+        categoryAr: FAULT_CATEGORY_MAP[saved.category]?.label || 'عام',
+        symptomsAr: saved.symptoms,
+        causesAr: saved.causes.join(' | '),
+        solutionAr: saved.treatment.join(' | '),
+        safetyNoteAr: saved.preventionTip || '',
+        submittedByUid: auth.currentUser.uid,
+        submittedByName: auth.currentUser.displayName || 'كهربائي',
+        status: 'pending',
+        createdAt: Date.now(),
+      }).catch(() => undefined);
+      showToast('تم حفظ العطل محلياً وإرساله لموافقة المشرف للنشر العام');
+    } else {
+      showToast(form.id ? 'تم تحديث العطل بنجاح' : 'تم حفظ العطل الجديد في الدليل');
+    }
   };
 
   // Export & Import JSON backup for Custom Faults
@@ -511,57 +545,62 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
         onChange={handleImportCustomJson}
       />
 
-      {/* Single-Row Icon Toolbar */}
-      <div className="shrink-0 bg-[#f4f8ff] dark:bg-[#1c222b] border-b border-blue-200/70 dark:border-[#2c3442] px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        <button
-          type="button"
-          onClick={handleOpenAddFault}
-          title="أضف عطل صار وياي"
-          className="h-9 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-display font-bold text-xs flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer active:scale-95 transition-transform"
-        >
-          <Plus className="w-4 h-4" />
-          <span>أضف عطل</span>
-        </button>
+      {/* Single-Row Compact Icon-Only Toolbar */}
+      <div className="shrink-0 bg-[#f4f8ff] dark:bg-[#1c222b] border-b border-blue-200/70 dark:border-[#2c3442] px-2.5 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
+        {canEditFaults && (
+          <button
+            type="button"
+            onClick={handleOpenAddFault}
+            title="أضف عطل صار وياي"
+            aria-label="أضف عطل صار وياي"
+            className="h-8 w-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow-xs shrink-0 cursor-pointer active:scale-95 transition-transform"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        )}
 
         <button
           type="button"
           onClick={openWizard}
           title="شخّص العطل بأسئلة نعم / لا"
-          className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-display font-bold text-xs flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer active:scale-95 transition-transform"
+          aria-label="شخّص العطل بأسئلة نعم / لا"
+          className="h-8 w-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center shadow-xs shrink-0 cursor-pointer active:scale-95 transition-transform"
         >
           <HelpCircle className="w-4 h-4" />
-          <span>شخّص بالأسئلة</span>
         </button>
 
         <button
           type="button"
           onClick={() => setSortByMostUsed((s) => !s)}
           title={sortByMostUsed ? 'الترتيب حسب الأكثر استخداماً' : 'الترتيب الافتراضي'}
-          className={`h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+          aria-label={sortByMostUsed ? 'الترتيب حسب الأكثر استخداماً' : 'الترتيب الافتراضي'}
+          className={`h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
             sortByMostUsed
               ? 'bg-blue-600 border-blue-500 text-white'
               : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-400'
           }`}
         >
-          <ArrowUpDown className="w-4 h-4" />
+          <ArrowUpDown className="w-3.5 h-3.5" />
         </button>
 
         <button
           type="button"
           onClick={handleExportCustomJson}
           title="تصدير نسخة احتياطية للأعطال المضافة"
-          className="h-9 w-9 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 hover:border-blue-400 flex items-center justify-center shrink-0 cursor-pointer"
+          aria-label="تصدير نسخة احتياطية للأعطال المضافة"
+          className="h-8 w-8 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 hover:border-blue-400 flex items-center justify-center shrink-0 cursor-pointer"
         >
-          <Download className="w-4 h-4" />
+          <Download className="w-3.5 h-3.5" />
         </button>
 
         <button
           type="button"
           onClick={() => importInputRef.current?.click()}
           title="استيراد نسخة احتياطية للأعطال المضافة"
-          className="h-9 w-9 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-400 flex items-center justify-center shrink-0 cursor-pointer"
+          aria-label="استيراد نسخة احتياطية للأعطال المضافة"
+          className="h-8 w-8 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-400 flex items-center justify-center shrink-0 cursor-pointer"
         >
-          <Upload className="w-4 h-4" />
+          <Upload className="w-3.5 h-3.5" />
         </button>
 
         <span className="mr-auto text-[11px] font-bold text-slate-500 dark:text-slate-400 font-mono-tech tabular-nums shrink-0 pl-1">
@@ -605,14 +644,13 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
             disabled={aiFaultLoading}
             title="اسأل الذكاء الاصطناعي عن هذا العطل"
             aria-label="اسأل الذكاء الاصطناعي عن هذا العطل"
-            className="h-10 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-display font-bold text-xs flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer active:scale-95 transition-transform"
+            className="h-9 w-9 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white flex items-center justify-center shadow-xs shrink-0 cursor-pointer active:scale-95 transition-transform"
           >
             {aiFaultLoading ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Sparkles className="w-4 h-4" />
             )}
-            <span className="hidden sm:inline">اسأل الذكاء</span>
           </button>
         </div>
 
@@ -702,13 +740,13 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
                     </span>
                     <span className="text-slate-300 dark:text-slate-600">·</span>
                     <span className="text-slate-600 dark:text-slate-300">
-                      {FAULT_CATEGORY_MAP[aiFaultResult.category]?.label}
+                      {FAULT_CATEGORY_MAP[aiFaultResult.category]?.label ?? 'عام'}
                     </span>
                     <span className="text-slate-300 dark:text-slate-600">·</span>
                     <span
-                      className={`px-2 py-0.5 rounded-md border ${SEVERITY_META[aiFaultResult.severity].bgClass} ${SEVERITY_META[aiFaultResult.severity].borderClass} ${SEVERITY_META[aiFaultResult.severity].textClass}`}
+                      className={`px-2 py-0.5 rounded-md border ${(SEVERITY_META[aiFaultResult.severity] ?? SEVERITY_META.medium).bgClass} ${(SEVERITY_META[aiFaultResult.severity] ?? SEVERITY_META.medium).borderClass} ${(SEVERITY_META[aiFaultResult.severity] ?? SEVERITY_META.medium).textClass}`}
                     >
-                      {SEVERITY_META[aiFaultResult.severity].label}
+                      {(SEVERITY_META[aiFaultResult.severity] ?? SEVERITY_META.medium).label}
                     </span>
                   </div>
                   <h3 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
@@ -806,10 +844,11 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleShareFault(aiFaultResult)}
-                  className="py-2 px-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                  title="مشاركة التشخيص"
+                  aria-label="مشاركة التشخيص"
+                  className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 flex items-center justify-center cursor-pointer shrink-0"
                 >
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span>مشاركة</span>
+                  <Share2 className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -864,7 +903,7 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
           filteredFaults.map((fault) => {
             const isExpanded = expandedFaultId === fault.id;
             const hazard = faultNeedsHazardBanner(fault);
-            const sev = SEVERITY_META[fault.severity];
+            const sev = SEVERITY_META[fault.severity] ?? SEVERITY_META.medium;
             const usage = usageMap[fault.id];
             const occurrenceCount = usage?.count ?? 0;
 
@@ -900,7 +939,7 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      <span>{FAULT_CATEGORY_MAP[fault.category].label}</span>
+                      <span>{FAULT_CATEGORY_MAP[fault.category]?.label ?? 'عام'}</span>
                       <span>·</span>
                       <span className={sev.textClass}>{sev.label}</span>
                       <span>·</span>
@@ -952,7 +991,16 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
                       <Share2 className="w-3.5 h-3.5" />
                     </button>
 
-                    {fault.isCustom && (
+                    <button
+                      type="button"
+                      onClick={() => setReportTargetFault(fault)}
+                      title="إبلاغ عن العطل"
+                      className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-rose-100 dark:hover:bg-rose-500/20 text-slate-500 hover:text-rose-600 dark:text-slate-400 flex items-center justify-center cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                    </button>
+
+                    {canEditFaults && fault.isCustom && (
                       <>
                         <button
                           type="button"
@@ -1254,10 +1302,11 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={stepBackWizard}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  title="رجوع"
+                  aria-label="رجوع"
+                  className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
                 >
-                  <ArrowRight className="w-3.5 h-3.5" />
-                  <span>رجوع</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
@@ -1651,6 +1700,15 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
         <div className="fixed bottom-[132px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold shadow-xl border border-slate-700 whitespace-nowrap">
           {feedbackMsg}
         </div>
+      )}
+
+      {reportTargetFault && (
+        <ReportModal
+          targetType="fault"
+          targetId={reportTargetFault.id}
+          targetTitle={reportTargetFault.name}
+          onClose={() => setReportTargetFault(null)}
+        />
       )}
     </div>
   );

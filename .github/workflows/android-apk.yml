@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build APK (ورشة الكهربائي)
+    name: Build APK (كهربجي)
     runs-on: ubuntu-latest
 
     steps:
@@ -53,13 +53,13 @@ jobs:
           rm -rf android
           npx cap add android
 
-          ICON_SRC="public/assets/aistudio/1797518244921_6a1dbf68.jpg"
+          ICON_SRC="public/assets/aistudio/kahrabji_logo_concepts_b3077df6.png"
 
-          # Remove white adaptive icon background & replace with edge-matching deep blue
+          # Adaptive icon background matching Kahrabji dark slate logo
           cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="ic_launcher_background">#0E3A6E</color>
+              <color name="ic_launcher_background">#15191E</color>
           </resources>
           EOF
 
@@ -112,7 +112,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v2.5.${{ github.run_number }}
-          name: ورشة الكهربائي v2.5.${{ github.run_number }}
-          body: تحديث تطبيق ورشة الكهربائي للأندرويد (يعمل بدون إنترنت).
+          name: كهربجي v2.5.${{ github.run_number }}
+          body: تحديث تطبيق كهربجي للأندرويد (إضاءة بلس - Light Plus).
           files: apk-output/warshat-alkahrabai.apk
           make_latest: true

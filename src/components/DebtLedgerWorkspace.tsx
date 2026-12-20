@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { APP_NAME } from '../config/branding';
 import {
   CheckCircle2,
   ChevronDown,
@@ -528,7 +529,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
         {/* Print-only Header */}
         <div className="hidden print:block border-b-2 border-slate-900 pb-2 mb-3">
           <h1 className="text-lg font-extrabold text-slate-900">
-            ورشة الكهربائي — سجل الديون والحسابات
+            {APP_NAME} — سجل الديون والحسابات
           </h1>
           <div className="text-xs text-slate-700 mt-1">
             التاريخ: {todayIso()} · عدد القيود: {filteredEntries.length}

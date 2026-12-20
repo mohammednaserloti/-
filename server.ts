@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -123,7 +124,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -356,10 +357,345 @@ async function startServer() {
     }
   });
 
+  // =========================================================================
+  // 3) Server-side Subscription Verification & QiCard Payment Adapter Routes
+  // =========================================================================
+  const FIREBASE_PROJECT_ID = (() => {
+    try {
+      const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+      if (fs.existsSync(cfgPath)) {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+        if (cfg.projectId) return cfg.projectId;
+      }
+    } catch {
+      // ignore
+    }
+    return process.env.FIREBASE_PROJECT_ID || 'banded-deployment-8f6vf';
+  })();
+
+  const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'mohammednaserloti.1@gmail.com').toLowerCase();
+  const SUBS_DATA_DIR = path.resolve(__dirname, 'data');
+  const SUBS_FILE = path.join(SUBS_DATA_DIR, 'subscriptions.json');
+
+  interface ServerSubscriptionRecord {
+    uid: string;
+    email: string;
+    displayName: string;
+    role: 'electrician' | 'company' | 'homeowner';
+    planId: 'electrician_trial' | 'electrician_pro' | 'company_monthly';
+    status: 'none' | 'trial' | 'active' | 'expired' | 'pending_review';
+    startedAt: number;
+    expiresAt: number;
+    trialUsed: boolean;
+    provider: 'qicard' | 'manual' | 'trial';
+    lastTransactionId?: string;
+    updatedAt: number;
+  }
+
+  function loadSubsStore(): Record<string, ServerSubscriptionRecord> {
+    try {
+      if (!fs.existsSync(SUBS_FILE)) return {};
+      return JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8')) as Record<string, ServerSubscriptionRecord>;
+    } catch {
+      return {};
+    }
+  }
+
+  function saveSubsStore(store: Record<string, ServerSubscriptionRecord>): void {
+    try {
+      if (!fs.existsSync(SUBS_DATA_DIR)) fs.mkdirSync(SUBS_DATA_DIR, { recursive: true });
+      fs.writeFileSync(SUBS_FILE, JSON.stringify(store, null, 2), 'utf8');
+    } catch (e) {
+      console.error('Failed to persist subscriptions store:', e);
+    }
+  }
+
+  // Cached Google SecureToken x509 certs for verifying Firebase ID tokens without firebase-admin IAM keys
+  let cachedCerts: { map: Record<string, string>; expiresAt: number } = { map: {}, expiresAt: 0 };
+  async function getGoogleCerts(): Promise<Record<string, string>> {
+    if (Date.now() < cachedCerts.expiresAt && Object.keys(cachedCerts.map).length > 0) {
+      return cachedCerts.map;
+    }
+    const resp = await fetch(
+      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+    );
+    if (!resp.ok) throw new Error('Unable to fetch Firebase public certificates');
+    const certs = (await resp.json()) as Record<string, string>;
+    cachedCerts = { map: certs, expiresAt: Date.now() + 3600 * 1000 };
+    return certs;
+  }
+
+  interface VerifiedAuthUser {
+    uid: string;
+    email: string;
+    name: string;
+    emailVerified: boolean;
+  }
+
+  async function verifyFirebaseBearerToken(req: Request): Promise<VerifiedAuthUser | null> {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.slice(7).trim();
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    try {
+      const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as {
+        alg?: string;
+        kid?: string;
+      };
+      if (header.alg !== 'RS256' || !header.kid) return null;
+      const certs = await getGoogleCerts();
+      const cert = certs[header.kid];
+      if (!cert) return null;
+      const verifier = crypto.createVerify('RSA-SHA256');
+      verifier.update(`${parts[0]}.${parts[1]}`);
+      verifier.end();
+      const validSig = verifier.verify(cert, Buffer.from(parts[2], 'base64url'));
+      if (!validSig) return null;
+
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+        aud?: string;
+        iss?: string;
+        sub?: string;
+        exp?: number;
+        email?: string;
+        name?: string;
+        email_verified?: boolean;
+      };
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        payload.aud !== FIREBASE_PROJECT_ID ||
+        payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+        !payload.sub ||
+        typeof payload.exp !== 'number' ||
+        payload.exp < nowSec
+      ) {
+        return null;
+      }
+      return {
+        uid: payload.sub,
+        email: String(payload.email || '').toLowerCase(),
+        name: String(payload.name || '').slice(0, 80),
+        emailVerified: Boolean(payload.email_verified),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function normalizeSubStatus(rec: ServerSubscriptionRecord | undefined): ServerSubscriptionRecord | null {
+    if (!rec) return null;
+    if ((rec.status === 'active' || rec.status === 'trial') && rec.expiresAt <= Date.now()) {
+      return { ...rec, status: 'expired' };
+    }
+    return rec;
+  }
+
+  app.get('/api/subscriptions/status', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول للتحقق من الاشتراك.' });
+      return;
+    }
+    const store = loadSubsStore();
+    const record = normalizeSubStatus(store[user.uid]);
+    res.json({
+      record,
+      serverTime: Date.now(),
+      qicardConfigured: Boolean(
+        process.env.QICARD_MERCHANT_ID &&
+          process.env.QICARD_SECRET_KEY &&
+          process.env.QICARD_API_URL
+      ),
+    });
+  });
+
+  app.post('/api/subscriptions/start-trial', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول بحساب Google أولاً.' });
+      return;
+    }
+    const store = loadSubsStore();
+    const existing = store[user.uid];
+    if (existing?.trialUsed) {
+      res.status(409).json({ error: 'لقد استخدمت الفترة التجريبية المجانية مسبقاً لهذا الحساب.' });
+      return;
+    }
+    const now = Date.now();
+    const rec: ServerSubscriptionRecord = {
+      uid: user.uid,
+      email: user.email,
+      displayName: user.name || user.email.split('@')[0] || 'كهربائي',
+      role: 'electrician',
+      planId: 'electrician_trial',
+      status: 'trial',
+      startedAt: now,
+      expiresAt: now + 30 * 86400000,
+      trialUsed: true,
+      provider: 'trial',
+      updatedAt: now,
+    };
+    store[user.uid] = rec;
+    saveSubsStore(store);
+    res.json({ record: rec });
+  });
+
+  app.post('/api/subscriptions/checkout', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول بحساب Google أولاً.' });
+      return;
+    }
+    const planId = req.body?.planId;
+    const role = req.body?.role;
+    if (
+      (planId !== 'electrician_pro' && planId !== 'company_monthly') ||
+      (role !== 'electrician' && role !== 'company')
+    ) {
+      res.status(400).json({ error: 'خطة الاشتراك غير صالحة.' });
+      return;
+    }
+
+    const qicardReady = Boolean(
+      process.env.QICARD_MERCHANT_ID &&
+        process.env.QICARD_SECRET_KEY &&
+        process.env.QICARD_API_URL
+    );
+
+    const store = loadSubsStore();
+    const txId = `qi_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const prev = store[user.uid];
+    const now = Date.now();
+
+    if (!qicardReady) {
+      // Queue for manual approval until live QiCard credentials are configured
+      const pendingRec: ServerSubscriptionRecord = {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.name || prev?.displayName || 'مستخدم',
+        role,
+        planId,
+        status: 'pending_review',
+        startedAt: prev?.startedAt || now,
+        expiresAt: prev?.expiresAt || 0,
+        trialUsed: Boolean(prev?.trialUsed),
+        provider: 'manual',
+        lastTransactionId: txId,
+        updatedAt: now,
+      };
+      store[user.uid] = pendingRec;
+      saveSubsStore(store);
+      res.json({
+        mode: 'pending_manual',
+        transactionId: txId,
+        record: pendingRec,
+        messageAr:
+          'تم تسجيل طلب الاشتراك بنجاح وهو بانتظار التفعيل من المشرف لحين ربط بوابة كي كارد المباشرة.',
+      });
+      return;
+    }
+
+    // QiCard live adapter placeholder: replace endpoint payload with official QiCard merchant docs
+    res.json({
+      mode: 'unconfigured',
+      transactionId: txId,
+      messageAr: 'تم استلام إعدادات كي كارد — يرجى استكمال ربط مسار بوابة الدفع حسب وثائق كي كارد الرسمية.',
+    });
+  });
+
+  app.post('/api/subscriptions/webhook/qicard', (req: Request, res: Response) => {
+    const secret = process.env.QICARD_WEBHOOK_SECRET;
+    if (!secret) {
+      res.status(503).json({ error: 'Webhook secret not configured' });
+      return;
+    }
+    const sigHeader = String(req.headers['x-qicard-signature'] || '');
+    const rawPayload = JSON.stringify(req.body || {});
+    const expected = crypto.createHmac('sha256', secret).update(rawPayload).digest('hex');
+    const a = Buffer.from(sigHeader);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ error: 'Invalid signature' });
+      return;
+    }
+    const uid = typeof req.body?.uid === 'string' ? req.body.uid : '';
+    const planId = req.body?.planId === 'company_monthly' ? 'company_monthly' : 'electrician_pro';
+    const paid = req.body?.status === 'paid';
+    if (uid && paid) {
+      const store = loadSubsStore();
+      const prev = store[uid];
+      const now = Date.now();
+      store[uid] = {
+        uid,
+        email: prev?.email || '',
+        displayName: prev?.displayName || 'مشترك',
+        role: planId === 'company_monthly' ? 'company' : 'electrician',
+        planId,
+        status: 'active',
+        startedAt: now,
+        expiresAt: Math.max(now, prev?.expiresAt || 0) + 30 * 86400000,
+        trialUsed: Boolean(prev?.trialUsed),
+        provider: 'qicard',
+        lastTransactionId: String(req.body?.transactionId || ''),
+        updatedAt: now,
+      };
+      saveSubsStore(store);
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/subscriptions/admin-list', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const store = loadSubsStore();
+    const items = Object.values(store)
+      .map((r) => normalizeSubStatus(r)!)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    res.json({ items });
+  });
+
+  app.post('/api/subscriptions/admin-update', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const targetUid = typeof req.body?.uid === 'string' ? req.body.uid : '';
+    const action = req.body?.action;
+    if (!targetUid || (action !== 'activate_30d' && action !== 'expire' && action !== 'reject')) {
+      res.status(400).json({ error: 'طلب غير صالح.' });
+      return;
+    }
+    const store = loadSubsStore();
+    const prev = store[targetUid];
+    if (!prev) {
+      res.status(404).json({ error: 'المستخدم غير موجود.' });
+      return;
+    }
+    const now = Date.now();
+    const next: ServerSubscriptionRecord = {
+      ...prev,
+      status: action === 'activate_30d' ? 'active' : 'expired',
+      expiresAt:
+        action === 'activate_30d' ? Math.max(now, prev.expiresAt || 0) + 30 * 86400000 : 0,
+      updatedAt: now,
+    };
+    store[targetUid] = next;
+    saveSubsStore(store);
+    res.json({ record: next });
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

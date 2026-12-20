@@ -25,9 +25,11 @@ import { usePinchZoom } from '../utils/usePinchZoom';
 import { IecSymbolSvg } from './IecSymbolSvg';
 import { RealisticDeviceSvg } from './RealisticDeviceSvg';
 
+import { DEVELOPER_NAME, getBrandingFooterText } from '../config/branding';
+
 const QUICK_COLORS = ['#facc15', '#ef4444', '#22c55e', '#38bdf8', '#f97316', '#f8fafc'];
 const COLORABLE_TYPES = new Set(['lamp', 'buzzer', 'pb_start', 'pb_stop', 'switch_spst']);
-const DESIGNER_ATTRIBUTION_BAR = 'تصميم وتنفيذ المهندس محمد الخفـــاجي | للتواصل 07717597403';
+const DESIGNER_ATTRIBUTION_BAR = getBrandingFooterText();
 const FRAME_PAD = 24;
 
 interface CircuitCanvasProps {
@@ -1482,7 +1484,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     <td className="px-2 py-1">
                       <span className="block text-[9px] text-slate-500 dark:text-slate-400">المصمم</span>
                       <span className="font-bold text-blue-700 dark:text-blue-300">
-                        {titleBlock.engineerName || 'المهندس محمد الخفاجي'}
+                        {titleBlock.engineerName || DEVELOPER_NAME}
                       </span>
                     </td>
                     <td className="px-2 py-1">

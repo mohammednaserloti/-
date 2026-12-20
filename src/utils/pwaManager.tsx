@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { APP_NAME } from '../config/branding';
 import {
   CheckCircle2,
   Download,
@@ -451,12 +452,12 @@ export const PWAInstallBanner: React.FC = () => {
       <div className="mb-3 rounded-2xl bg-white/95 dark:bg-[#222831] border border-blue-200 dark:border-[#303947] px-3.5 py-2.5 shadow-xs flex items-center gap-2.5">
         <img
           src="/pwa-192x192.png"
-          alt="ورشة الكهربائي"
+          alt={APP_NAME}
           className="w-10 h-10 rounded-xl object-cover shrink-0"
         />
         <div className="flex-1 min-w-0">
           <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-            ثبّت ورشة الكهربائي كتطبيق أندرويد
+            ثبّت {APP_NAME} كتطبيق أندرويد
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
             يعمل بالكامل بدون إنترنت مع تحديث داخلي تلقائي

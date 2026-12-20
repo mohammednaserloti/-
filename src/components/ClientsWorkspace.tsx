@@ -1,14 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Cable,
   Calculator,
   ChevronDown,
   ChevronUp,
   Edit3,
-  FolderOpen,
   LayoutGrid,
   Link2,
   MapPin,
+  MessageCircle,
+  Minus,
+  Package,
   Phone,
   Plus,
   Search,
@@ -18,8 +21,14 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { computeEntryPoints } from '../data/pointsCatalog';
+import { getPdfOwnerHeaderLine, shareReportRowsPdf } from '../utils/exportHelpers';
+import { IconActionButton } from './IconActionButton';
+import { computeEntryPoints, DEFAULT_POINTS_CATALOG } from '../data/pointsCatalog';
+import type { ElectricalFaultItem, FaultCategoryId, FaultSeverity } from '../types/faults';
+import { FAULT_CATEGORIES } from '../types/faults';
+import type { InventoryProjectLine, InventoryProjectList, InventoryUnit } from '../types/inventory';
 import { ProjectPointEntry } from '../types/points';
+import { loadCustomFaults, saveCustomFaults } from '../utils/notesFaultsStore';
 import {
   AppSectionId,
   ClientProfileMeta,
@@ -27,10 +36,18 @@ import {
   normalizeCustomerKey,
   renameCustomerInProjects,
   saveClientProfiles,
+  saveProjectToStore,
   SavedProjectMeta,
   SECTION_NAMES_AR,
 } from '../utils/projectStore';
+import {
+  loadSectionFilterState,
+  loadSectionScroll,
+  saveSectionFilterState,
+  saveSectionScroll,
+} from '../utils/navStack';
 import { useSubBackHandler } from '../utils/subBackRegistry';
+import { AppSelect } from './AppSelect';
 import { CeilingSavedPayload } from './CeilingPlanWorkspace';
 import { DebtBillingMode, DebtDirection, DebtEntry } from './DebtLedgerWorkspace';
 import { EngineeringCalcSavedPayload } from './EngineeringCalcWorkspace';
@@ -41,12 +58,16 @@ interface ClientsWorkspaceProps {
   favoriteProjectIds?: string[];
   onToggleFavoriteProject?: (projectId: string) => void;
   onOpenProject: (proj: SavedProjectMeta) => void;
-  onLaunchNewForCustomer: (section: AppSectionId, customerName: string) => void;
+  onOpenInventoryProject?: (inventoryId: string) => void;
+  onLaunchNewForCustomer?: (section: AppSectionId, customerName: string) => void;
   onDeleteProject: (projectId: string) => void;
   onProjectsUpdated?: () => void;
+  onFaultAdded?: (fault: ElectricalFaultItem) => void;
+  reloadNonce?: number;
 }
 
 const LEDGER_STORAGE_KEY = 'electrician_debt_ledger_v1';
+const INVENTORY_PROJECTS_KEY = 'electrician_inventory_projects_v1';
 
 const SECTION_BADGE_MAP: Partial<
   Record<AppSectionId, { label: string; color: string; icon: React.ReactNode }>
@@ -84,20 +105,45 @@ const readDebtEntriesFromStorage = (): DebtEntry[] => {
   return [];
 };
 
+const readInventoryProjectsFromStorage = (): InventoryProjectList[] => {
+  try {
+    const raw = localStorage.getItem(INVENTORY_PROJECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as InventoryProjectList[]) : [];
+  } catch {
+    return [];
+  }
+};
+
 export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
   recentProjects,
   favoriteProjectIds = [],
   onToggleFavoriteProject,
   onOpenProject,
-  onLaunchNewForCustomer,
+  onOpenInventoryProject,
   onDeleteProject,
   onProjectsUpdated,
+  onFaultAdded,
+  reloadNonce = 0,
 }) => {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [profiles, setProfiles] = useState<ClientProfileMeta[]>(() => loadClientProfiles());
   const [debtEntries, setDebtEntries] = useState<DebtEntry[]>(() => readDebtEntriesFromStorage());
-  const [searchText, setSearchText] = useState('');
-  const [showSearchBar, setShowSearchBar] = useState(false);
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [inventoryList, setInventoryList] = useState<InventoryProjectList[]>(() =>
+    readInventoryProjectsFromStorage()
+  );
+  const [customFaults, setCustomFaults] = useState<ElectricalFaultItem[]>(() => loadCustomFaults());
+  const [searchText, setSearchText] = useState(() =>
+    loadSectionFilterState<string>('clients_search', '')
+  );
+  const [showSearchBar, setShowSearchBar] = useState(() =>
+    loadSectionFilterState<boolean>('clients_show_search', false)
+  );
+  const [expandedKey, setExpandedKey] = useState<string | null>(() =>
+    loadSectionFilterState<string | null>('clients_expanded_key', null)
+  );
+  const [quickMenuKey, setQuickMenuKey] = useState<string | null>(null);
   const [linkingSource, setLinkingSource] = useState<{ key: string; displayName: string } | null>(
     null
   );
@@ -119,9 +165,264 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
   const [editDebtPaid, setEditDebtPaid] = useState('');
   const [newLinkName, setNewLinkName] = useState('');
 
+  // Inline Quick Add Modals executed inside Clients page itself
+  const [inlineAction, setInlineAction] = useState<{
+    type: 'inventory' | 'debt' | 'fault' | 'points';
+    customerName: string;
+  } | null>(null);
+
+  // Inline Debt Add state
+  const [newDebtDir, setNewDebtDir] = useState<DebtDirection>('receivable');
+  const [newDebtBilling, setNewDebtBilling] = useState<DebtBillingMode>('lump_sum');
+  const [newDebtReason, setNewDebtReason] = useState('');
+  const [newDebtTotal, setNewDebtTotal] = useState('');
+  const [newDebtPaid, setNewDebtPaid] = useState('');
+
+  // Inline Inventory Add state
+  const [newInvTitle, setNewInvTitle] = useState('');
+  const [newInvMatName, setNewInvMatName] = useState('');
+  const [newInvMatQty, setNewInvMatQty] = useState('1');
+  const [newInvMatUnit, setNewInvMatUnit] = useState<InventoryUnit>('قطعة');
+  const [newInvLines, setNewInvLines] = useState<InventoryProjectLine[]>([]);
+
+  // Inline Fault Add state
+  const [newFaultName, setNewFaultName] = useState('');
+  const [newFaultCategory, setNewFaultCategory] = useState<FaultCategoryId>('breakers_panel');
+  const [newFaultSeverity, setNewFaultSeverity] = useState<FaultSeverity>('medium');
+  const [newFaultSymptoms, setNewFaultSymptoms] = useState('');
+  const [newFaultTreatment, setNewFaultTreatment] = useState('');
+
+  // Inline Points Add state
+  const [newPointsPrice, setNewPointsPrice] = useState('5000');
+  const [newPointsSearch, setNewPointsSearch] = useState('');
+  const [newPointsDraft, setNewPointsDraft] = useState<
+    { catalogId: string; nameAr: string; pointsPerUnit: number; qty: number }[]
+  >([]);
+
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg(null), 2300);
+  };
+
+  useSubBackHandler(Boolean(inlineAction), () => setInlineAction(null));
+  useSubBackHandler(Boolean(quickMenuKey), () => setQuickMenuKey(null));
   useSubBackHandler(Boolean(editingDebt), () => setEditingDebt(null));
   useSubBackHandler(Boolean(linkingSource), () => setLinkingSource(null));
   useSubBackHandler(showClientForm, () => setShowClientForm(false));
+
+  const openInlineAction = (
+    type: 'inventory' | 'debt' | 'fault' | 'points',
+    customerName: string
+  ) => {
+    setQuickMenuKey(null);
+    if (type === 'debt') {
+      setNewDebtDir('receivable');
+      setNewDebtBilling('lump_sum');
+      setNewDebtReason('');
+      setNewDebtTotal('');
+      setNewDebtPaid('');
+    } else if (type === 'inventory') {
+      setNewInvTitle(`جرد - ${customerName}`);
+      setNewInvMatName('');
+      setNewInvMatQty('1');
+      setNewInvMatUnit('قطعة');
+      setNewInvLines([]);
+    } else if (type === 'fault') {
+      setNewFaultName('');
+      setNewFaultCategory('breakers_panel');
+      setNewFaultSeverity('medium');
+      setNewFaultSymptoms('');
+      setNewFaultTreatment('');
+    } else if (type === 'points') {
+      setNewPointsSearch('');
+      setNewPointsDraft([]);
+    }
+    setInlineAction({ type, customerName });
+  };
+
+  const handleSaveInlineDebt = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineAction) return;
+    const total = Math.max(0, Number(newDebtTotal) || 0);
+    const paid =
+      newDebtBilling === 'points'
+        ? Math.max(0, Number(newDebtPaid) || 0)
+        : Math.min(total, Math.max(0, Number(newDebtPaid) || 0));
+    const finalTotal = newDebtBilling === 'points' ? Math.max(total, paid) : total;
+    const entry: DebtEntry = {
+      id: `debt_${Date.now()}`,
+      personName: inlineAction.customerName,
+      phone: '',
+      direction: newDebtDir,
+      billingMode: newDebtBilling,
+      projectOrReason: newDebtReason.trim() || 'حساب عمل كهربائي',
+      totalAmount: finalTotal,
+      paidAmount: paid,
+      date: new Date().toISOString().slice(0, 10),
+      payments: paid > 0
+        ? [
+            {
+              id: `pay_${Date.now()}`,
+              amount: paid,
+              date: new Date().toISOString().slice(0, 10),
+              note: 'دفعة أولية',
+            },
+          ]
+        : [],
+    };
+    const next = [entry, ...readDebtEntriesFromStorage()];
+    try {
+      localStorage.setItem(LEDGER_STORAGE_KEY, JSON.stringify({ entries: next }));
+    } catch {
+      // ignore
+    }
+    setDebtEntries(next);
+    setInlineAction(null);
+    showToast('تم إضافة الدين داخل ملف الزبون');
+  };
+
+  const handleAddInlineInvMat = () => {
+    const clean = newInvMatName.trim();
+    if (!clean) return;
+    const qty = Math.max(1, Number(newInvMatQty) || 1);
+    setNewInvLines((prev) => [
+      {
+        id: `cli_inv_ln_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        name: clean,
+        category: 'wires',
+        unit: newInvMatUnit,
+        baseQty: qty,
+        wastePercentApplied: 0,
+        finalQty: qty,
+        disbursedQty: 0,
+        source: 'manual',
+      },
+      ...prev,
+    ]);
+    setNewInvMatName('');
+    setNewInvMatQty('1');
+  };
+
+  const handleSaveInlineInventory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineAction) return;
+    const pendingLine = newInvMatName.trim()
+      ? [
+          {
+            id: `cli_inv_ln_${Date.now()}`,
+            name: newInvMatName.trim(),
+            category: 'wires' as const,
+            unit: newInvMatUnit,
+            baseQty: Math.max(1, Number(newInvMatQty) || 1),
+            wastePercentApplied: 0,
+            finalQty: Math.max(1, Number(newInvMatQty) || 1),
+            disbursedQty: 0,
+            source: 'manual' as const,
+          },
+        ]
+      : [];
+    const created: InventoryProjectList = {
+      id: `inv_proj_${Date.now()}`,
+      projectName: newInvTitle.trim() || `جرد - ${inlineAction.customerName}`,
+      customerName: inlineAction.customerName,
+      wastePercent: 0,
+      lines: [...pendingLine, ...newInvLines],
+      updatedAt: new Date().toISOString(),
+    };
+    const next = [created, ...readInventoryProjectsFromStorage()];
+    try {
+      localStorage.setItem(INVENTORY_PROJECTS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    setInventoryList(next);
+    setInlineAction(null);
+    showToast('تم حفظ الجرد داخل ملف الزبون');
+  };
+
+  const handleSaveInlineFault = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineAction || !newFaultName.trim()) return;
+    const fault: ElectricalFaultItem = {
+      id: `fault_cli_${Date.now()}`,
+      name: newFaultName.trim(),
+      category: newFaultCategory,
+      severity: newFaultSeverity,
+      symptoms: newFaultSymptoms.trim() || 'عطل مسجل لدى الزبون',
+      causes: ['بحاجة فحص ميداني'],
+      inspectionSteps: ['فصل القاطع الرئيسي وفحص الدائرة'],
+      treatment: newFaultTreatment.trim() ? [newFaultTreatment.trim()] : ['إصلاح أو استبدال الجزء التالف'],
+      tools: ['أفوميتر', 'فاحص'],
+      estimatedTime: '30 دقيقة',
+      preventionTip: 'التأكد من جودة الربط والحماية',
+      isCustom: true,
+      projectName: inlineAction.customerName,
+      createdAt: new Date().toISOString(),
+    };
+    if (onFaultAdded) {
+      onFaultAdded(fault);
+    } else {
+      const next = [fault, ...loadCustomFaults()];
+      saveCustomFaults(next);
+    }
+    setCustomFaults((prev) => [fault, ...prev]);
+    setInlineAction(null);
+    showToast('تم تسجيل العطل داخل ملف الزبون');
+  };
+
+  const handleSaveInlinePoints = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineAction || newPointsDraft.length === 0) return;
+    const pointPrice = Math.max(0, Number(newPointsPrice) || 5000);
+    const entries: ProjectPointEntry[] = newPointsDraft.map((item, idx) => ({
+      id: `pt_cli_${Date.now()}_${idx}`,
+      number: idx + 1,
+      catalogId: item.catalogId,
+      nameAr: item.nameAr,
+      unit: 'count',
+      unitStep: 1,
+      selectedPointsPerUnit: item.pointsPerUnit,
+      quantity: item.qty,
+      heightMeters: 3,
+      location: inlineAction.customerName,
+      isAgreedByContract: false,
+    }));
+    const totalPts = entries.reduce(
+      (sum, en) =>
+        sum + computeEntryPoints(en.quantity, en.unitStep, en.selectedPointsPerUnit, en.heightMeters),
+      0
+    );
+    const totalMoney = Math.round(totalPts * pointPrice);
+    const saved: SavedProjectMeta = {
+      id: `proj_pts_${Date.now()}`,
+      section: 'points',
+      nameAr: `نقاط - ${inlineAction.customerName}`,
+      customerName: inlineAction.customerName,
+      updatedAt: Date.now(),
+      summaryAr: `${totalPts.toFixed(1)} نقطة · ${totalMoney.toLocaleString('en-US')} د.ع`,
+      payload: {
+        title: `نقاط - ${inlineAction.customerName}`,
+        pointPrice,
+        entries,
+      },
+    };
+    saveProjectToStore(saved);
+    onProjectsUpdated?.();
+    setInlineAction(null);
+    showToast('تم حفظ كشف النقاط داخل ملف الزبون');
+  };
+
+  const handleDeleteInventoryFromClient = (invId: string) => {
+    const next = readInventoryProjectsFromStorage().filter((x) => x.id !== invId);
+    try {
+      localStorage.setItem(INVENTORY_PROJECTS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    setInventoryList(next);
+    showToast('تم حذف ملف الجرد');
+  };
 
   const openEditDebtModal = (debt: DebtEntry) => {
     setEditingDebt(debt);
@@ -181,18 +482,44 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
   }, [profiles]);
 
   useEffect(() => {
-    const onFocus = () => setDebtEntries(readDebtEntriesFromStorage());
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    saveSectionFilterState('clients_search', searchText);
+  }, [searchText]);
+
+  useEffect(() => {
+    saveSectionFilterState('clients_show_search', showSearchBar);
+  }, [showSearchBar]);
+
+  useEffect(() => {
+    saveSectionFilterState('clients_expanded_key', expandedKey);
+  }, [expandedKey]);
+
+  useEffect(() => {
+    const refresh = () => {
+      setDebtEntries(readDebtEntriesFromStorage());
+      setInventoryList(readInventoryProjectsFromStorage());
+      setCustomFaults(loadCustomFaults());
+      setProfiles(loadClientProfiles());
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [reloadNonce]);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = loadSectionScroll('clients_list');
+    }
   }, []);
 
-  // Automatically group saved projects + manual profiles + matching debts
+  // Automatically group saved projects + inventories + faults + manual profiles + matching debts
   const customerFolders = useMemo(() => {
     interface FolderAccumulator {
       key: string;
       displayName: string;
       profile?: ClientProfileMeta;
       projects: SavedProjectMeta[];
+      inventories: InventoryProjectList[];
+      faults: ElectricalFaultItem[];
       debts: DebtEntry[];
       lastUpdated: number;
     }
@@ -207,6 +534,8 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
         displayName: prof.nameAr.trim(),
         profile: prof,
         projects: [],
+        inventories: [],
+        faults: [],
         debts: [],
         lastUpdated: prof.updatedAt || 0,
       });
@@ -233,9 +562,47 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
           key,
           displayName: rawCustomerName,
           projects: [proj],
+          inventories: [],
+          faults: [],
           debts: [],
           lastUpdated: proj.updatedAt || 0,
         });
+      }
+    }
+
+    // Group saved inventory files linked to this customer!
+    for (const inv of inventoryList) {
+      const rawName = inv.customerName?.trim() || '';
+      if (!rawName) continue;
+      const key = normalizeCustomerKey(rawName);
+      if (!key) continue;
+      const ts = new Date(inv.updatedAt).getTime() || 0;
+      const existing = map.get(key);
+      if (existing) {
+        existing.inventories.push(inv);
+        existing.lastUpdated = Math.max(existing.lastUpdated, ts);
+      } else {
+        map.set(key, {
+          key,
+          displayName: rawName,
+          projects: [],
+          inventories: [inv],
+          faults: [],
+          debts: [],
+          lastUpdated: ts,
+        });
+      }
+    }
+
+    // Group custom faults linked to this customer!
+    for (const flt of customFaults) {
+      const rawName = flt.projectName?.trim() || '';
+      if (!rawName) continue;
+      const key = normalizeCustomerKey(rawName);
+      if (!key) continue;
+      const existing = map.get(key);
+      if (existing) {
+        existing.faults.push(flt);
       }
     }
 
@@ -313,7 +680,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
       : list;
 
     return filtered.sort((a, b) => b.lastUpdated - a.lastUpdated);
-  }, [profiles, recentProjects, debtEntries, searchText]);
+  }, [profiles, recentProjects, inventoryList, customFaults, debtEntries, searchText]);
 
   const savedTargetCustomerNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -350,6 +717,20 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
       // ignore
     }
     setDebtEntries(nextDebts);
+
+    // 2b. Re-tag matching inventory lists
+    const currentInvs = readInventoryProjectsFromStorage();
+    const nextInvs = currentInvs.map((inv) =>
+      normalizeCustomerKey(inv.customerName) === sourceKey
+        ? { ...inv, customerName: cleanTarget }
+        : inv
+    );
+    try {
+      localStorage.setItem(INVENTORY_PROJECTS_KEY, JSON.stringify(nextInvs));
+    } catch {
+      // ignore
+    }
+    setInventoryList(nextInvs);
 
     // 3. Merge/clean profiles
     setProfiles((prev) => {
@@ -453,7 +834,11 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
+    <div
+      ref={scrollRef}
+      onScroll={(e) => saveSectionScroll('clients_list', e.currentTarget.scrollTop)}
+      className="flex-1 overflow-y-auto p-3 sm:p-5 pb-24 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100"
+    >
       <div className="max-w-5xl mx-auto space-y-3">
         {/* Compact Icon-First Top Toolbar */}
         <div className="flex items-center justify-between gap-2 bg-white/95 dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl px-3.5 py-2 shadow-xs">
@@ -585,29 +970,56 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
                     {/* Link Icon beside Expand Arrow */}
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
+                      <IconActionButton
+                        icon={<MessageCircle className="w-5 h-5" />}
+                        label="مشاركة ملف الزبون PDF عبر واتساب"
+                        variant="save"
+                        onClick={() => {
+                          const ownerHeader = getPdfOwnerHeaderLine();
+                          const rows: { label: string; value: string }[] = [
+                            { label: 'اسم الزبون', value: folder.displayName },
+                            { label: 'الهاتف', value: folder.profile?.phone || '-' },
+                            { label: 'العنوان', value: folder.profile?.address || '-' },
+                            { label: 'عدد الملفات', value: `${folder.projects.length}` },
+                            { label: 'مجموع النقاط', value: `${folder.totalPoints}` },
+                            { label: 'قوائم الجرد', value: `${folder.inventories.length}` },
+                            { label: 'صافي الحساب', value: `${Math.round(folder.combinedAmount).toLocaleString()} د.ع` },
+                          ];
+                          void shareReportRowsPdf(
+                            `ملف الزبون — ${folder.displayName}`,
+                            ownerHeader,
+                            rows,
+                            [
+                              { label: 'النقاط', value: `${folder.totalPoints}`, tone: 'blue' },
+                              { label: 'الأحمال', value: `${folder.totalCalcLoads}`, tone: 'amber' },
+                              { label: 'الرصيد', value: `${Math.round(folder.combinedAmount).toLocaleString()}`, tone: 'emerald' },
+                            ],
+                            false
+                          );
+                        }}
+                      />
+
+                      <IconActionButton
+                        icon={<Link2 className="w-5 h-5" />}
+                        label="ربط باسم زبون محفوظ سابقاً"
+                        variant="neutral"
                         onClick={() =>
                           setLinkingSource({ key: folder.key, displayName: folder.displayName })
                         }
-                        title="ربط باسم زبون محفوظ سابقاً"
-                        className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
-                      >
-                        <Link2 className="w-4 h-4" />
-                      </button>
+                      />
 
-                      <button
-                        type="button"
+                      <IconActionButton
+                        icon={
+                          isExpanded ? (
+                            <ChevronUp className="w-5 h-5" />
+                          ) : (
+                            <ChevronDown className="w-5 h-5" />
+                          )
+                        }
+                        label={isExpanded ? 'إغلاق حساب الزبون' : 'فتح حساب الزبون'}
+                        variant={isExpanded ? 'primary' : 'neutral'}
                         onClick={() => setExpandedKey(isExpanded ? null : folder.key)}
-                        title={isExpanded ? 'إغلاق حساب الزبون' : 'فتح حساب الزبون'}
-                        className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 cursor-pointer"
-                      >
-                        {isExpanded ? (
-                          <ChevronUp className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
-                      </button>
+                      />
                     </div>
                   </div>
 
@@ -632,28 +1044,24 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
+                        <div className="flex items-center gap-1.5">
+                          <IconActionButton
+                            icon={<Edit3 className="w-4 h-4" />}
+                            label="تعديل بيانات الزبون"
+                            variant="neutral"
                             onClick={() => openEditForm(folder.displayName, folder.profile)}
-                            title="تعديل بيانات الزبون"
-                            className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 hover:text-blue-600 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
+                          />
                           {folder.profile && (
-                            <button
-                              type="button"
+                            <IconActionButton
+                              icon={<Trash2 className="w-4 h-4" />}
+                              label="حذف بطاقة الزبون"
+                              variant="delete"
                               onClick={() =>
                                 setProfiles((prev) =>
                                   prev.filter((p) => p.id !== folder.profile?.id)
                                 )
                               }
-                              title="حذف بطاقة الزبون"
-                              className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-500 hover:text-red-600 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            />
                           )}
                         </div>
                       </div>
@@ -664,35 +1072,121 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                         </div>
                       )}
 
-                      {/* Quick Launch New Calc Tagged to Customer */}
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onLaunchNewForCustomer('points', folder.displayName)}
-                          className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 text-[11px] font-bold cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>نقاط</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onLaunchNewForCustomer('ceiling', folder.displayName)}
-                          className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 text-[11px] font-bold cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>سقف</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onLaunchNewForCustomer('calculator', folder.displayName)}
-                          className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 text-[11px] font-bold cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>أسلاك</span>
-                        </button>
+                      {/* Requirement 1: Single "+" icon button opening compact in-page menu */}
+                      <div className="relative flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-600 dark:text-slate-300">
+                          إضافة داخل ملف الزبون (جرد / دين / عطل / نقاط)
+                        </span>
+                        <IconActionButton
+                          icon={<Plus className="w-5 h-5" />}
+                          label="إضافة داخل ملف الزبون"
+                          variant="primary"
+                          size="lg"
+                          onClick={() =>
+                            setQuickMenuKey(quickMenuKey === folder.key ? null : folder.key)
+                          }
+                        />
+                        {quickMenuKey === folder.key && (
+                          <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] animate-popover-in">
+                            <button
+                              type="button"
+                              onClick={() => openInlineAction('inventory', folder.displayName)}
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-blue-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                            >
+                              <Package className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                              <span>إضافة جرد</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openInlineAction('debt', folder.displayName)}
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-emerald-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                            >
+                              <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              <span>إضافة دين</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openInlineAction('fault', folder.displayName)}
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-amber-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                              <span>إضافة عطل</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openInlineAction('points', folder.displayName)}
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-rose-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                            >
+                              <Calculator className="w-3.5 h-3.5 text-rose-500" />
+                              <span>إضافة نقاط</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
 
-                      {folder.projects.length === 0 ? (
+                      {/* Linked Inventories (Requirement 2) */}
+                      {folder.inventories.length > 0 && (
+                        <div className="pt-1 space-y-1">
+                          <div className="text-[11px] font-extrabold text-blue-700 dark:text-blue-300 flex items-center gap-1">
+                            <Package className="w-3.5 h-3.5" />
+                            <span>ملفات الجرد المرتبطة ({folder.inventories.length}):</span>
+                          </div>
+                          {folder.inventories.map((inv) => (
+                            <div
+                              key={inv.id}
+                              className="flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onOpenInventoryProject?.(inv.id)}
+                                className="flex-1 min-w-0 text-right cursor-pointer"
+                              >
+                                <div className="font-bold text-slate-900 dark:text-white truncate">
+                                  {inv.projectName}
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  {inv.lines.length} مادة
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteInventoryFromClient(inv.id)}
+                                title="حذف الجرد"
+                                className="p-1 text-slate-400 hover:text-red-500 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Linked Faults */}
+                      {folder.faults.length > 0 && (
+                        <div className="pt-1 space-y-1">
+                          <div className="text-[11px] font-extrabold text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span>الأعطال المسجلة ({folder.faults.length}):</span>
+                          </div>
+                          {folder.faults.map((flt) => (
+                            <div
+                              key={flt.id}
+                              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60"
+                            >
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {flt.name}
+                              </div>
+                              <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
+                                {flt.symptoms}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {folder.projects.length === 0 &&
+                      folder.inventories.length === 0 &&
+                      folder.faults.length === 0 ? (
                         <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
                           لا توجد مشاريع محفوظة مرتبطة بهذا الاسم حتى الآن.
                         </div>
@@ -1058,6 +1552,368 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Inline Quick Add Modal (Inventory / Debt / Fault / Points) executed inside Clients page */}
+      {inlineAction && (
+        <div
+          onClick={() => setInlineAction(null)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[88svh] overflow-y-auto bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                {inlineAction.type === 'inventory'
+                  ? `إضافة جرد — ${inlineAction.customerName}`
+                  : inlineAction.type === 'debt'
+                  ? `إضافة دين — ${inlineAction.customerName}`
+                  : inlineAction.type === 'fault'
+                  ? `إضافة عطل — ${inlineAction.customerName}`
+                  : `إضافة نقاط — ${inlineAction.customerName}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInlineAction(null)}
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {inlineAction.type === 'debt' && (
+              <form onSubmit={handleSaveInlineDebt} className="space-y-2.5">
+                <div className="flex gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+                  <button
+                    type="button"
+                    onClick={() => setNewDebtDir('receivable')}
+                    className={`flex-1 py-1.5 rounded-lg font-extrabold cursor-pointer ${
+                      newDebtDir === 'receivable' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    لي (أطلب الزبون)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewDebtDir('payable')}
+                    className={`flex-1 py-1.5 rounded-lg font-extrabold cursor-pointer ${
+                      newDebtDir === 'payable' ? 'bg-rose-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    عليّ
+                  </button>
+                </div>
+                <div className="flex gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+                  <button
+                    type="button"
+                    onClick={() => setNewDebtBilling('lump_sum')}
+                    className={`flex-1 py-1.5 rounded-lg font-extrabold cursor-pointer ${
+                      newDebtBilling === 'lump_sum' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    بالمجمل
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewDebtBilling('points')}
+                    className={`flex-1 py-1.5 rounded-lg font-extrabold cursor-pointer ${
+                      newDebtBilling === 'points' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    بالنقاط
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={newDebtReason}
+                  onChange={(e) => setNewDebtReason(e.target.value)}
+                  placeholder="السبب / تفاصيل العمل..."
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                />
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={0}
+                    value={newDebtTotal}
+                    onChange={(e) => setNewDebtTotal(e.target.value)}
+                    placeholder="المبلغ الكلي"
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-mono-tech font-bold"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => appendThreeZeros(setNewDebtTotal, newDebtTotal)}
+                    className="px-2.5 py-2 rounded-xl bg-blue-600/15 border border-blue-300 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 font-mono-tech font-extrabold cursor-pointer"
+                  >
+                    000
+                  </button>
+                </div>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={0}
+                    value={newDebtPaid}
+                    onChange={(e) => setNewDebtPaid(e.target.value)}
+                    placeholder="الواصل"
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-mono-tech font-bold"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => appendThreeZeros(setNewDebtPaid, newDebtPaid)}
+                    className="px-2.5 py-2 rounded-xl bg-blue-600/15 border border-blue-300 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 font-mono-tech font-extrabold cursor-pointer"
+                  >
+                    000
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold cursor-pointer"
+                >
+                  حفظ الدين
+                </button>
+              </form>
+            )}
+
+            {inlineAction.type === 'inventory' && (
+              <form onSubmit={handleSaveInlineInventory} className="space-y-2.5">
+                <input
+                  type="text"
+                  value={newInvTitle}
+                  onChange={(e) => setNewInvTitle(e.target.value)}
+                  placeholder="اسم ملف الجرد..."
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newInvMatName}
+                    onChange={(e) => setNewInvMatName(e.target.value)}
+                    placeholder="اسم المادة..."
+                    className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={newInvMatQty}
+                    onChange={(e) => setNewInvMatQty(e.target.value)}
+                    className="w-16 px-2 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-mono-tech font-bold text-center"
+                  />
+                  <div className="w-20 shrink-0">
+                    <AppSelect
+                      value={newInvMatUnit}
+                      onChange={(val) => setNewInvMatUnit(val as InventoryUnit)}
+                      options={[
+                        { value: 'قطعة', label: 'قطعة' },
+                        { value: 'لفة', label: 'لفة' },
+                        { value: 'متر', label: 'متر' },
+                        { value: 'رول', label: 'رول' },
+                        { value: 'علبة', label: 'علبة' },
+                      ]}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddInlineInvMat}
+                    className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+                {newInvLines.length > 0 && (
+                  <div className="max-h-36 overflow-y-auto space-y-1">
+                    {newInvLines.map((ln) => (
+                      <div
+                        key={ln.id}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947]"
+                      >
+                        <span className="font-bold truncate">
+                          {ln.name} — {ln.finalQty} {ln.unit}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setNewInvLines((prev) => prev.filter((x) => x.id !== ln.id))}
+                          className="text-red-500 p-0.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold cursor-pointer"
+                >
+                  حفظ الجرد بملف الزبون
+                </button>
+              </form>
+            )}
+
+            {inlineAction.type === 'fault' && (
+              <form onSubmit={handleSaveInlineFault} className="space-y-2.5">
+                <input
+                  type="text"
+                  required
+                  value={newFaultName}
+                  onChange={(e) => setNewFaultName(e.target.value)}
+                  placeholder="عنوان العطل..."
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <AppSelect
+                    value={newFaultCategory}
+                    onChange={(val) => setNewFaultCategory(val as FaultCategoryId)}
+                    options={FAULT_CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
+                  />
+                  <AppSelect
+                    value={newFaultSeverity}
+                    onChange={(val) => setNewFaultSeverity(val as FaultSeverity)}
+                    options={[
+                      { value: 'low', label: 'بسيط' },
+                      { value: 'medium', label: 'متوسط' },
+                      { value: 'high', label: 'خطر' },
+                    ]}
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  value={newFaultSymptoms}
+                  onChange={(e) => setNewFaultSymptoms(e.target.value)}
+                  placeholder="وصف الأعراض والموقع..."
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                />
+                <input
+                  type="text"
+                  value={newFaultTreatment}
+                  onChange={(e) => setNewFaultTreatment(e.target.value)}
+                  placeholder="العلاج أو الإجراء المقترح..."
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer"
+                >
+                  تسجيل العطل
+                </button>
+              </form>
+            )}
+
+            {inlineAction.type === 'points' && (
+              <form onSubmit={handleSaveInlinePoints} className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-bold shrink-0">سعر النقطة:</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={250}
+                    value={newPointsPrice}
+                    onChange={(e) => setNewPointsPrice(e.target.value)}
+                    className="w-28 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-mono-tech font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={newPointsSearch}
+                    onChange={(e) => setNewPointsSearch(e.target.value)}
+                    placeholder="ابحث بند..."
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                  />
+                </div>
+                <div className="max-h-36 overflow-y-auto grid grid-cols-1 gap-1">
+                  {DEFAULT_POINTS_CATALOG.filter((it) =>
+                    newPointsSearch.trim()
+                      ? it.nameAr.includes(newPointsSearch.trim())
+                      : true
+                  )
+                    .slice(0, 18)
+                    .map((it) => {
+                      const ptsVal = it.basePoints ?? 1;
+                      return (
+                        <button
+                          key={it.id}
+                          type="button"
+                          onClick={() => {
+                            setNewPointsDraft((prev) => {
+                              const found = prev.find((x) => x.catalogId === it.id);
+                              if (found) {
+                                return prev.map((x) =>
+                                  x.catalogId === it.id ? { ...x, qty: x.qty + 1 } : x
+                                );
+                              }
+                              return [
+                                { catalogId: it.id, nameAr: it.nameAr, pointsPerUnit: ptsVal, qty: 1 },
+                                ...prev,
+                              ];
+                            });
+                          }}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947] hover:border-blue-500 text-right cursor-pointer"
+                        >
+                          <span className="truncate font-bold">{it.nameAr}</span>
+                          <span className="font-mono-tech text-[11px] font-extrabold text-blue-600 dark:text-blue-400 shrink-0">
+                            +{ptsVal} نقطة
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+                {newPointsDraft.length > 0 && (
+                  <div className="max-h-32 overflow-y-auto space-y-1 border-t border-blue-200/70 dark:border-[#303947] pt-2">
+                    {newPointsDraft.map((d) => (
+                      <div key={d.catalogId} className="flex items-center justify-between gap-2">
+                        <span className="truncate font-bold">{d.nameAr}</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewPointsDraft((prev) =>
+                                prev
+                                  .map((x) =>
+                                    x.catalogId === d.catalogId ? { ...x, qty: x.qty - 1 } : x
+                                  )
+                                  .filter((x) => x.qty > 0)
+                              )
+                            }
+                            className="w-6 h-6 rounded-md bg-slate-200 dark:bg-[#191f28] flex items-center justify-center cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="font-mono-tech font-extrabold min-w-[20px] text-center">
+                            {d.qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewPointsDraft((prev) =>
+                                prev.map((x) =>
+                                  x.catalogId === d.catalogId ? { ...x, qty: x.qty + 1 } : x
+                                )
+                              )
+                            }
+                            className="w-6 h-6 rounded-md bg-blue-600 text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={newPointsDraft.length === 0}
+                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-extrabold cursor-pointer"
+                >
+                  حفظ النقاط بملف الزبون
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-emerald-500/60 text-white text-xs font-extrabold shadow-2xl">
+          {toastMsg}
         </div>
       )}
     </div>

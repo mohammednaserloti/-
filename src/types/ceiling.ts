@@ -64,11 +64,15 @@ export interface CeilingElement {
   stage?: CeilingWorkflowStage;
 }
 
+export type PipeRouteMode = 'straight' | 'curved' | 'ortho';
+
 export interface PipePath {
   id: string;
   kind: 'power' | 'signal';
   points: { xM: number; yM: number }[];
   labelAr: string;
+  routeMode?: PipeRouteMode;
+  controlPoint?: { xM: number; yM: number };
 }
 
 export interface PrePourCheckItem {

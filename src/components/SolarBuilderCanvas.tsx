@@ -1452,10 +1452,11 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                 onChangeWires((prev) => prev.filter((w) => w.id !== selectedWireId));
                 setSelectedWireId(null);
               }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold cursor-pointer"
+              title="حذف السلك"
+              aria-label="حذف السلك"
+              className="flex items-center justify-center w-8 h-8 rounded-lg bg-red-600 hover:bg-red-500 text-white cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>حذف</span>
             </button>
           </div>
         )}

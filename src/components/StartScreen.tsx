@@ -45,18 +45,48 @@ import { PLC_EXERCISES } from '../data/plcExercises';
 import { SOLAR_BUILDER_EXAMPLES } from '../data/solarPresets';
 import {
   AppSectionId,
+  loadClientProfiles,
   SavedProjectMeta,
   SECTION_NAMES_AR,
 } from '../utils/projectStore';
 import {
   exportAllWorkshopBackup,
+  FontSizeScale,
   importAllWorkshopBackup,
   loadWorkshopSettings,
   WorkshopSettings,
 } from '../utils/workshopSettings';
+import {
+  loadTrashRetentionDays,
+  saveTrashRetentionDays,
+  TrashRetentionDays,
+} from '../utils/trashStaging';
+import {
+  APP_LOGO_PATH,
+  APP_NAME,
+  APP_TAGLINE_AR,
+  CONTACT_PHONE,
+  DEVELOPER_NAME,
+  ENABLE_SUBSCRIBER_HEADER_BRANDING,
+} from '../config/branding';
+import { restoreCloudBackup, saveCloudBackupNow } from '../services/cloudBackupService';
+import { useSubBackHandler } from '../utils/subBackRegistry';
+import { IconActionButton } from './IconActionButton';
 import type { BottomNavTab } from './BottomTaskBar';
 import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 import { PWAInstallBanner, PWAStatusSettingsCard } from '../utils/pwaManager';
+import { ADMIN_EMAIL, USER_ROLE_LABELS_AR, UserRole } from '../types/roles';
+import {
+  Building2,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
+  Inbox,
+  Info,
+  Shield,
+  Store,
+  Type as TypeIcon,
+} from 'lucide-react';
 
 export type { BottomNavTab };
 
@@ -98,6 +128,12 @@ interface StartScreenProps {
   trashTotalCount?: number;
   trashExpiringCount?: number;
   onOpenRecycleBin?: () => void;
+  userRole?: UserRole;
+  isAdmin?: boolean;
+  isSubscribed?: boolean;
+  onOpenRoleSelect?: () => void;
+  onOpenSubscription?: () => void;
+  onOpenAdmin?: () => void;
 }
 
 const DEFAULT_ORDER: AppSectionId[] = [
@@ -112,7 +148,53 @@ const DEFAULT_ORDER: AppSectionId[] = [
   'clients',
   'notes',
   'faults',
+  'math_calc',
+  'market',
+  'company_inventory',
+  'market_manage',
+  'orders_inbox',
+  'cost_estimator',
+  'request_electrician',
 ];
+
+const ROLE_ALLOWED_SECTIONS: Record<UserRole, AppSectionId[]> = {
+  electrician: [
+    'circuits',
+    'plc',
+    'solar',
+    'points',
+    'ceiling',
+    'inventory',
+    'calculator',
+    'ledger',
+    'clients',
+    'notes',
+    'faults',
+    'math_calc',
+    'market',
+  ],
+  company: [
+    'company_inventory',
+    'market_manage',
+    'orders_inbox',
+    'market',
+    'circuits',
+    'plc',
+    'solar',
+    'faults',
+    'notes',
+  ],
+  homeowner: [
+    'cost_estimator',
+    'request_electrician',
+    'solar',
+    'market',
+    'circuits',
+    'plc',
+    'faults',
+    'notes',
+  ],
+};
 
 const SECTION_CARDS: {
   id: AppSectionId;
@@ -257,6 +339,90 @@ const SECTION_CARDS: {
     accentBtnClass: 'bg-red-600 hover:bg-red-500',
     icon: <Wrench className="w-5 h-5" />,
   },
+  {
+    id: 'math_calc',
+    titleAr: 'الآلة الحاسبة',
+    subtitleAr: 'حسابات سريعة · نسب · تحويل',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-emerald-50/90 shadow-[0_6px_18px_rgba(16,185,129,0.16)]',
+    iconHaloDark: 'bg-emerald-500/12 shadow-[0_6px_18px_rgba(16,185,129,0.12)]',
+    iconBadgeClass: 'bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-[0_4px_12px_rgba(13,148,136,0.35)]',
+    accentBtnClass: 'bg-emerald-600 hover:bg-emerald-500',
+    icon: <Calculator className="w-5 h-5" />,
+  },
+  {
+    id: 'market',
+    titleAr: 'السوق',
+    subtitleAr: 'أسعار المواد · شركات العراق',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-emerald-50/90 shadow-[0_6px_18px_rgba(16,185,129,0.16)]',
+    iconHaloDark: 'bg-emerald-500/12 shadow-[0_6px_18px_rgba(16,185,129,0.12)]',
+    iconBadgeClass: 'bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow-[0_4px_12px_rgba(5,150,105,0.35)]',
+    accentBtnClass: 'bg-emerald-600 hover:bg-emerald-500',
+    icon: <Store className="w-5 h-5" />,
+  },
+  {
+    id: 'company_inventory',
+    titleAr: 'جرد الشركة',
+    subtitleAr: 'مواد · صور · نشر بضغطة',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-teal-50/90 shadow-[0_6px_18px_rgba(20,184,166,0.16)]',
+    iconHaloDark: 'bg-teal-500/12 shadow-[0_6px_18px_rgba(20,184,166,0.12)]',
+    iconBadgeClass: 'bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-[0_4px_12px_rgba(13,148,136,0.35)]',
+    accentBtnClass: 'bg-teal-600 hover:bg-teal-500',
+    icon: <Building2 className="w-5 h-5" />,
+  },
+  {
+    id: 'market_manage',
+    titleAr: 'إدارة منشورات السوق',
+    subtitleAr: 'تعديل · إخفاء · تجديد',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-sky-50/90 shadow-[0_6px_18px_rgba(14,165,233,0.16)]',
+    iconHaloDark: 'bg-sky-500/12 shadow-[0_6px_18px_rgba(14,165,233,0.12)]',
+    iconBadgeClass: 'bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_4px_12px_rgba(2,132,199,0.35)]',
+    accentBtnClass: 'bg-sky-600 hover:bg-sky-500',
+    icon: <Package className="w-5 h-5" />,
+  },
+  {
+    id: 'orders_inbox',
+    titleAr: 'الطلبات الواردة',
+    subtitleAr: 'رسائل وطلبات الزبائن',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-indigo-50/90 shadow-[0_6px_18px_rgba(99,102,241,0.16)]',
+    iconHaloDark: 'bg-indigo-500/12 shadow-[0_6px_18px_rgba(99,102,241,0.12)]',
+    iconBadgeClass: 'bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-[0_4px_12px_rgba(79,70,229,0.35)]',
+    accentBtnClass: 'bg-indigo-600 hover:bg-indigo-500',
+    icon: <Inbox className="w-5 h-5" />,
+  },
+  {
+    id: 'cost_estimator',
+    titleAr: 'تقدير تكلفة الكهربائيات',
+    subtitleAr: 'حساب تقريبي للمساحة والنقاط',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-indigo-50/90 shadow-[0_6px_18px_rgba(99,102,241,0.16)]',
+    iconHaloDark: 'bg-indigo-500/12 shadow-[0_6px_18px_rgba(99,102,241,0.12)]',
+    iconBadgeClass: 'bg-gradient-to-br from-indigo-500 to-blue-600 text-white shadow-[0_4px_12px_rgba(79,70,229,0.35)]',
+    accentBtnClass: 'bg-indigo-600 hover:bg-indigo-500',
+    icon: <Calculator className="w-5 h-5" />,
+  },
+  {
+    id: 'request_electrician',
+    titleAr: 'طلب كهربائي',
+    subtitleAr: 'تواصل سريع مع فني بمنطقتك',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-amber-50/90 shadow-[0_6px_18px_rgba(245,158,11,0.18)]',
+    iconHaloDark: 'bg-amber-500/12 shadow-[0_6px_18px_rgba(245,158,11,0.14)]',
+    iconBadgeClass: 'bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-[0_4px_12px_rgba(217,119,6,0.35)]',
+    accentBtnClass: 'bg-amber-600 hover:bg-amber-500',
+    icon: <Wrench className="w-5 h-5" />,
+  },
 ];
 
 export const StartScreen: React.FC<StartScreenProps> = ({
@@ -284,7 +450,24 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   trashTotalCount = 0,
   trashExpiringCount = 0,
   onOpenRecycleBin,
+  userRole = 'electrician',
+  isAdmin = false,
+  isSubscribed = false,
+  onOpenRoleSelect,
+  onOpenSubscription,
+  onOpenAdmin,
 }) => {
+  const subscriberName = (
+    settings.ownerDisplayName?.trim() ||
+    authUser?.displayName?.trim() ||
+    ''
+  );
+  const subscriberAvatar = settings.avatarDataUrl || authUser?.photoURL || '';
+  const showSubscriberHeader =
+    ENABLE_SUBSCRIBER_HEADER_BRANDING &&
+    Boolean(isSubscribed) &&
+    Boolean(subscriberName || subscriberAvatar);
+
   const [activeBranch, setActiveBranch] = useState<CircuitBranchId>('residential');
 
   const [selectedSection, setSelectedSection] = useState<AppSectionId | null>(null);
@@ -308,12 +491,41 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   // Local draft for Settings form
   const [draftSettings, setDraftSettings] = useState<WorkshopSettings>(settings);
   const [authBusy, setAuthBusy] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
+  const [settingsSubPage, setSettingsSubPage] = useState<
+    null | 'account_settings' | 'general_settings' | 'backup_restore' | 'about'
+  >(null);
+  const [trashRetentionDays, setTrashRetentionDays] = useState<TrashRetentionDays>(() =>
+    loadTrashRetentionDays()
+  );
   const backupInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setDraftSettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    if (activeTab !== 'settings' && activeTab !== 'account') {
+      setSettingsSubPage(null);
+    }
+  }, [activeTab]);
+
+  useSubBackHandler(
+    Boolean((activeTab === 'settings' || activeTab === 'account') && settingsSubPage),
+    () => setSettingsSubPage(null)
+  );
+
+  const clientMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return loadClientProfiles().filter(
+      (c) =>
+        c.nameAr.toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q) ||
+        (c.address || '').toLowerCase().includes(q)
+    );
+  }, [searchQuery]);
 
   const isSettingsDirty = useMemo(
     () =>
@@ -323,7 +535,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       draftSettings.defaultPaperSize !== settings.defaultPaperSize ||
       draftSettings.defaultPointPrice !== settings.defaultPointPrice ||
       draftSettings.currencyLabel !== settings.currencyLabel ||
-      draftSettings.showQuickFab !== settings.showQuickFab,
+      draftSettings.showQuickFab !== settings.showQuickFab ||
+      draftSettings.fontSizeScale !== settings.fontSizeScale ||
+      draftSettings.weeklyAutoBackupEnabled !== settings.weeklyAutoBackupEnabled,
     [draftSettings, settings]
   );
 
@@ -369,8 +583,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   }, [selectedSection]);
 
   const orderedCards = useMemo(() => {
+    const allowedSet = new Set(ROLE_ALLOWED_SECTIONS[userRole]);
     const byId = new Map(SECTION_CARDS.map((c) => [c.id, c]));
     const full = sectionOrder
+      .filter((id) => allowedSet.has(id))
       .map((id) => byId.get(id))
       .filter((c): c is (typeof SECTION_CARDS)[number] => Boolean(c));
     const q = searchQuery.trim().toLowerCase();
@@ -380,19 +596,66 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         c.titleAr.toLowerCase().includes(q) ||
         c.subtitleAr.toLowerCase().includes(q)
     );
-  }, [sectionOrder, searchQuery]);
+  }, [sectionOrder, searchQuery, userRole]);
+
+  const [recentlyOpenedIds, setRecentlyOpenedIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('electrician_recent_opened_ids_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const recordOpenedProject = (projectId: string) => {
+    setRecentlyOpenedIds((prev) => {
+      const next = [projectId, ...prev.filter((id) => id !== projectId)].slice(0, 20);
+      try {
+        localStorage.setItem('electrician_recent_opened_ids_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const launchProject = (proj: SavedProjectMeta) => {
+    recordOpenedProject(proj.id);
+    onLaunch({
+      section: proj.section,
+      mode: 'saved',
+      savedProject: proj,
+    });
+  };
 
   const filteredRecent = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return recentProjects;
-    return recentProjects.filter(
-      (p) =>
-        p.nameAr.toLowerCase().includes(q) ||
-        (p.customerName ?? '').toLowerCase().includes(q) ||
-        SECTION_NAMES_AR[p.section].toLowerCase().includes(q) ||
-        p.summaryAr.toLowerCase().includes(q)
-    );
+    const match = (p: SavedProjectMeta) =>
+      !q ||
+      p.nameAr.toLowerCase().includes(q) ||
+      (p.customerName ?? '').toLowerCase().includes(q) ||
+      SECTION_NAMES_AR[p.section].toLowerCase().includes(q) ||
+      p.summaryAr.toLowerCase().includes(q);
+    return recentProjects.filter(match);
   }, [recentProjects, searchQuery]);
+
+  const recentlyOpenedProjects = useMemo(() => {
+    const byId = new Map<string, SavedProjectMeta>(recentProjects.map((p) => [p.id, p]));
+    const q = searchQuery.trim().toLowerCase();
+    return recentlyOpenedIds
+      .map((id) => byId.get(id))
+      .filter((p): p is SavedProjectMeta => Boolean(p))
+      .filter(
+        (p) =>
+          !q ||
+          p.nameAr.toLowerCase().includes(q) ||
+          (p.customerName ?? '').toLowerCase().includes(q) ||
+          SECTION_NAMES_AR[p.section].toLowerCase().includes(q) ||
+          p.summaryAr.toLowerCase().includes(q)
+      );
+  }, [recentlyOpenedIds, recentProjects, searchQuery]);
 
   const favoriteProjectList = useMemo(
     () => recentProjects.filter((p) => favoriteProjectIds.includes(p.id)),
@@ -726,64 +989,101 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         {/* Top Transparent Header (keeps top animated PCB lines & gradient visible behind it) */}
         <header className="shrink-0 flex items-center justify-between gap-2 pb-2 bg-transparent">
           <div className="flex items-center gap-2.5 min-w-0">
-            {showCircuitsHub ? (
+            {showCircuitsHub && (
               <button
                 type="button"
                 onClick={() => onSetShowCircuitsHub(false)}
-                className="w-9 h-9 rounded-xl bg-white/90 dark:bg-[#222831] border border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-slate-200 hover:border-blue-500 flex items-center justify-center shadow-xs cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-lg bg-white/90 dark:bg-[#222831] border border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-slate-200 hover:border-blue-500 flex items-center justify-center shadow-xs cursor-pointer shrink-0"
                 title="العودة للأقسام"
+                aria-label="العودة للأقسام"
               >
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onChangeTab('settings')}
-                title="حساب صاحب الورشة"
-                className="w-9 h-9 rounded-full bg-blue-600 text-white font-display font-extrabold text-sm flex items-center justify-center shadow-sm cursor-pointer shrink-0 ring-2 ring-white/80 dark:ring-[#2f3744]"
-              >
-                {authUser?.photoURL ? (
-                  <img
-                    src={authUser.photoURL}
-                    alt={ownerInitials}
-                    className="w-full h-full rounded-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  ownerInitials
-                )}
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
-            <div className="text-right leading-tight min-w-0">
+            <div className="flex items-center gap-2.5 text-right leading-tight min-w-0">
               {!showCircuitsHub && activeTab === 'home' && (
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                  مرحباً بك في
-                </p>
+                showSubscriberHeader ? (
+                  subscriberAvatar ? (
+                    <img
+                      src={subscriberAvatar}
+                      alt={subscriberName || APP_NAME}
+                      className="w-10 h-10 rounded-xl object-cover shadow-xs shrink-0 border border-blue-200/60 dark:border-[#303947]"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-blue-600/15 dark:bg-blue-500/20 text-blue-600 dark:text-blue-300 border border-blue-200/60 dark:border-blue-500/30 flex items-center justify-center shrink-0">
+                      <UserIcon className="w-5 h-5" />
+                    </div>
+                  )
+                ) : (
+                  <img
+                    src={APP_LOGO_PATH}
+                    alt={APP_NAME}
+                    className="w-10 h-10 rounded-xl object-cover shadow-xs shrink-0 border border-blue-200/60 dark:border-[#303947]"
+                  />
+                )
               )}
-              <h1 className="font-display text-lg sm:text-2xl font-extrabold text-blue-600 dark:text-white tracking-tight truncate">
-                {showCircuitsHub
-                  ? 'الدوائر الكهربائية'
-                  : activeTab === 'recent'
-                  ? 'المحفوظات الأخيرة'
-                  : activeTab === 'favorites'
-                  ? 'المفضلة'
-                  : activeTab === 'settings'
-                  ? 'الإعدادات'
-                  : settings.workshopName || 'ورشة الكهربائي'}
-              </h1>
-              {!showCircuitsHub && activeTab === 'home' && (
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 truncate mt-0.5 font-mono-tech">
-                  {(settings.ownerDisplayName && settings.ownerDisplayName !== 'كهربائي محترف'
-                    ? settings.ownerDisplayName
-                    : 'المهندس محمد الخفاجي')}{' '}
-                  · {settings.ownerPhone?.trim() || '07717597403'}
-                </p>
-              )}
+              <div className="min-w-0">
+                <h1 className="font-display text-lg sm:text-2xl font-extrabold text-blue-600 dark:text-white tracking-tight truncate">
+                  {showCircuitsHub
+                    ? 'الدوائر الكهربائية'
+                    : activeTab === 'recent'
+                    ? 'المفتوحة مؤخراً'
+                    : activeTab === 'favorites'
+                    ? 'المفضلة'
+                    : activeTab === 'settings' || activeTab === 'account'
+                    ? settingsSubPage === 'account_settings'
+                      ? 'إعدادات الحساب'
+                      : settingsSubPage === 'general_settings'
+                      ? 'الإعدادات العامة'
+                      : settingsSubPage === 'backup_restore'
+                      ? 'النسخ الاحتياطي'
+                      : settingsSubPage === 'about'
+                      ? 'حول التطبيق'
+                      : 'حسابي والإعدادات'
+                    : APP_NAME}
+                </h1>
+                {!showCircuitsHub && activeTab === 'home' && (
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                    {showSubscriberHeader && subscriberName ? subscriberName : APP_TAGLINE_AR}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Shortcut Icons ONLY (Search & Dark Mode) */}
+          {/* Shortcut Icons ONLY (Recent, Favorites, Search & Dark Mode) */}
           <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+            {!showCircuitsHub && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onChangeTab(activeTab === 'recent' ? 'home' : 'recent')}
+                  title="المفتوحة مؤخراً"
+                  aria-label="المفتوحة مؤخراً"
+                  className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
+                    activeTab === 'recent'
+                      ? 'bg-sky-600 border-sky-500 text-white'
+                      : 'bg-white/90 dark:bg-[#222831] border-blue-200/80 dark:border-[#2f3744] text-sky-600 dark:text-sky-400 hover:border-sky-500'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTab(activeTab === 'favorites' ? 'home' : 'favorites')}
+                  title="المفضلة"
+                  aria-label="المفضلة"
+                  className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
+                    activeTab === 'favorites'
+                      ? 'bg-amber-500 border-amber-400 text-slate-950'
+                      : 'bg-white/90 dark:bg-[#222831] border-blue-200/80 dark:border-[#2f3744] text-amber-500 dark:text-amber-400 hover:border-amber-500'
+                  }`}
+                >
+                  <Star className={`w-3.5 h-3.5 ${activeTab === 'favorites' ? 'fill-current' : ''}`} />
+                </button>
+              </>
+            )}
+
             {!showCircuitsHub && (activeTab === 'home' || activeTab === 'recent') && (
               <button
                 type="button"
@@ -793,13 +1093,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 }}
                 title="بحث"
                 aria-label="بحث"
-                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
+                className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
                   showSearch
                     ? 'bg-blue-600 border-blue-500 text-white'
                     : 'bg-white/90 dark:bg-[#222831] border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-slate-200 hover:border-blue-500'
                 }`}
               >
-                <Search className="w-4 h-4" />
+                <Search className="w-3.5 h-3.5" />
               </button>
             )}
 
@@ -808,9 +1108,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               onClick={onToggleTheme}
               title={theme === 'dark' ? 'الوضع النهاري' : 'الوضع المظلم'}
               aria-label={theme === 'dark' ? 'الوضع النهاري' : 'الوضع المظلم'}
-              className="w-9 h-9 rounded-xl bg-white/90 dark:bg-[#222831] border border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-amber-300 hover:border-blue-500 flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs"
+              className="w-8 h-8 rounded-lg bg-white/90 dark:bg-[#222831] border border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-amber-300 hover:border-blue-500 flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
           </div>
         </header>
@@ -824,17 +1124,16 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث عن قسم أو مشروع..."
+              placeholder="ابحث عن قسم، ملف، أو زبون..."
               className="flex-1 bg-transparent text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none"
             />
             {searchQuery && (
-              <button
-                type="button"
+              <IconActionButton
+                icon={<X className="w-4 h-4" />}
+                label="مسح البحث"
+                variant="ghost"
                 onClick={() => setSearchQuery('')}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              />
             )}
           </div>
         )}
@@ -1045,13 +1344,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         compact
                         isFavorite={favoriteProjectIds.includes(proj.id)}
                         subtitle={`${proj.summaryAr} · ${formatTime(proj.updatedAt)}`}
-                        onOpen={(p) =>
-                          onLaunch({
-                            section: p.section,
-                            mode: 'saved',
-                            savedProject: p,
-                          })
-                        }
+                        onOpen={launchProject}
                         onToggleFavorite={onToggleFavoriteProject}
                         onDelete={(p) => onDeleteProject(p.id)}
                       />
@@ -1068,6 +1361,60 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             className="relative flex-1 min-h-0 overflow-y-auto no-scrollbar pt-7 sm:pt-10 pb-28 animate-hero-slide-down"
           >
             <PWAInstallBanner />
+            {/* Global Search Results for Saved Files & Clients */}
+            {searchQuery.trim().length > 0 && (
+              <div className="mb-3 space-y-2">
+                {filteredRecent.length > 0 && (
+                  <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-3 space-y-1.5">
+                    <div className="text-[11px] font-extrabold text-blue-600 dark:text-blue-400">
+                      ملفات مطابقة ({filteredRecent.length})
+                    </div>
+                    {filteredRecent.slice(0, 5).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => launchProject(p)}
+                        className="w-full text-right flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-blue-50 dark:hover:bg-[#1a1f27] cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{p.nameAr}</div>
+                          <div className="text-[10px] text-slate-500 truncate">{SECTION_NAMES_AR[p.section]}</div>
+                        </div>
+                        <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {clientMatches.length > 0 && (
+                  <div className="bg-white dark:bg-[#222831] border border-emerald-200/80 dark:border-emerald-900/50 rounded-2xl p-3 space-y-1.5">
+                    <div className="text-[11px] font-extrabold text-emerald-600 dark:text-emerald-400">
+                      زبائن مطابقون ({clientMatches.length})
+                    </div>
+                    {clientMatches.slice(0, 5).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => onLaunch({ section: 'clients', mode: 'resume' })}
+                        className="w-full text-right flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-emerald-50 dark:hover:bg-[#1a1f27] cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{c.nameAr}</div>
+                          <div className="text-[10px] text-slate-500 truncate font-mono-tech">{c.phone || c.address || 'زبون مسجّل'}</div>
+                        </div>
+                        <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Role badge */}
+            <div className="flex items-center gap-2 mb-3">
+              <span className="px-3 py-1 rounded-full bg-blue-600/10 text-blue-700 dark:text-blue-300 text-[11px] font-extrabold shrink-0">
+                {USER_ROLE_LABELS_AR[userRole]}
+              </span>
+            </div>
             <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
               {orderedCards.map((card) => {
                 const isSelected = selectedSection === card.id;
@@ -1373,13 +1720,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             compact
                             isFavorite={favoriteProjectIds.includes(proj.id)}
                             subtitle={`${proj.summaryAr} · ${formatTime(proj.updatedAt)}`}
-                            onOpen={(p) =>
-                              onLaunch({
-                                section: p.section,
-                                mode: 'saved',
-                                savedProject: p,
-                              })
-                            }
+                            onOpen={launchProject}
                             onToggleFavorite={onToggleFavoriteProject}
                             onDelete={(p) => onDeleteProject(p.id)}
                           />
@@ -1392,32 +1733,26 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             )}
           </section>
         ) : activeTab === 'recent' ? (
-          /* ================= VIEW C: RECENT PROJECTS TAB ================= */
+          /* ================= VIEW C: RECENTLY OPENED TAB ================= */
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-2.5">
-            {filteredRecent.length === 0 ? (
+            {recentlyOpenedProjects.length === 0 ? (
               <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-8 text-center space-y-2 shadow-xs">
                 <Clock className="w-10 h-10 text-blue-500/60 mx-auto" />
                 <h3 className="font-display text-sm font-extrabold text-slate-800 dark:text-white">
-                  لا توجد محفوظات بعد
+                  لا توجد ملفات مفتوحة مؤخراً
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  عند حفظ أي دائرة أو مشروع أو كشف نقاط سيظهر هنا للوصول السريع.
+                  افتح أي ملف من الأقسام وسيظهر هنا للوصول السريع.
                 </p>
               </div>
             ) : (
-              filteredRecent.map((proj) => (
+              recentlyOpenedProjects.map((proj) => (
                 <SwipeableSavedProjectCard
                   key={proj.id}
                   project={proj}
                   isFavorite={favoriteProjectIds.includes(proj.id)}
                   subtitle={`${SECTION_NAMES_AR[proj.section]} · ${proj.summaryAr} · ${formatTime(proj.updatedAt)}`}
-                  onOpen={(p) =>
-                    onLaunch({
-                      section: p.section,
-                      mode: 'saved',
-                      savedProject: p,
-                    })
-                  }
+                  onOpen={launchProject}
                   onToggleFavorite={onToggleFavoriteProject}
                   onDelete={(p) => onDeleteProject(p.id)}
                 />
@@ -1497,13 +1832,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       compact
                       isFavorite
                       subtitle={`${SECTION_NAMES_AR[proj.section]} · ${proj.summaryAr}`}
-                      onOpen={(p) =>
-                        onLaunch({
-                          section: p.section,
-                          mode: 'saved',
-                          savedProject: p,
-                        })
-                      }
+                      onOpen={launchProject}
                       onToggleFavorite={onToggleFavoriteProject}
                       onDelete={(p) => onDeleteProject(p.id)}
                     />
@@ -1513,8 +1842,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </div>
           </section>
         ) : (
-          /* ================= VIEW E: SETTINGS TAB ================= */
-          <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-3.5">
+          /* ================= VIEW E: DRILL-DOWN SETTINGS / ACCOUNT TAB ================= */
+          <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-3">
             {settingsMsg && (
               <div className="px-3.5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold flex items-center gap-2 shadow-sm">
                 <Check className="w-4 h-4 shrink-0" />
@@ -1522,196 +1851,424 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </div>
             )}
 
-            {/* 1. Sign-in & Account Owner Info */}
-            <form
-              onSubmit={handleSaveSettingsSubmit}
-              className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3.5 shadow-xs"
-            >
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-[#2f3744]">
-                <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  <UserIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <span>الحساب ومعلومات صاحب الورشة</span>
-                </h2>
-                {authReady && authUser ? (
-                  <button
-                    type="button"
-                    disabled={authBusy}
-                    onClick={async () => {
-                      setAuthBusy(true);
-                      try {
-                        await onSignOut();
-                      } finally {
-                        setAuthBusy(false);
-                      }
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-bold cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>خروج</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={authBusy || !authReady}
-                    onClick={async () => {
-                      setAuthBusy(true);
-                      try {
-                        await onSignInGoogle();
-                      } catch (err) {
-                        const msg =
-                          err instanceof Error && err.message
-                            ? err.message
-                            : 'تعذر تسجيل الدخول بـ Google — يمكنك العمل بالملف الشخصي المحلي';
-                        setSettingsMsg(msg);
-                        window.setTimeout(() => setSettingsMsg(null), 4200);
-                      } finally {
-                        setAuthBusy(false);
-                      }
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>تسجيل الدخول Google</span>
-                  </button>
-                )}
+            {/* Back button bar when inside any sub-page */}
+            {settingsSubPage && (
+              <div className="flex items-center gap-2">
+                <IconActionButton
+                  icon={<ArrowRight className="w-5 h-5" />}
+                  label="رجوع لقائمة الإعدادات"
+                  variant="neutral"
+                  onClick={() => setSettingsSubPage(null)}
+                />
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                  العودة إلى القائمة الرئيسية للإعدادات
+                </span>
               </div>
+            )}
 
-              {/* Authenticated User Summary Banner or Local Offline Profile Banner */}
-              {authUser ? (
-                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-blue-50/70 dark:bg-[#1a222d] border border-blue-200/70 dark:border-[#2e3b4e]">
-                  {authUser.photoURL ? (
-                    <img
-                      src={authUser.photoURL}
-                      alt={authUser.displayName ?? 'User'}
-                      className="w-10 h-10 rounded-full object-cover shrink-0"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold shrink-0">
-                      {ownerInitials}
+            {/* MAIN DRILL-DOWN LIST MENU */}
+            {!settingsSubPage && (
+              <>
+                {/* 1. Account Hero */}
+                <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl overflow-hidden shadow-xs">
+                  <div className="h-24 bg-gradient-to-l from-blue-700 via-blue-600 to-indigo-700 relative">
+                    <div className="absolute inset-0 opacity-20 bg-[radial-gradient(circle_at_25%_30%,white,transparent_55%)]" />
+                  </div>
+                  <div className="px-4 pb-4 -mt-10 relative">
+                    <div className="flex items-end justify-between gap-3">
+                      {authUser?.photoURL || draftSettings.avatarDataUrl ? (
+                        <img
+                          src={draftSettings.avatarDataUrl || authUser?.photoURL || ''}
+                          alt={authUser?.displayName ?? APP_NAME}
+                          className="w-20 h-20 rounded-2xl object-cover border-4 border-white dark:border-[#222831] shadow-md bg-white shrink-0"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="w-20 h-20 rounded-2xl bg-blue-600 text-white border-4 border-white dark:border-[#222831] shadow-md flex items-center justify-center font-display text-2xl font-extrabold shrink-0">
+                          {ownerInitials}
+                        </div>
+                      )}
+
+                      {!authUser && (
+                        <IconActionButton
+                          icon={<LogIn className="w-5 h-5" />}
+                          label="تسجيل الدخول بحساب Google"
+                          variant="primary"
+                          size="lg"
+                          disabled={authBusy || !authReady}
+                          onClick={async () => {
+                            setAuthBusy(true);
+                            try {
+                              await onSignInGoogle();
+                            } catch (err) {
+                              const msg =
+                                err instanceof Error && err.message
+                                  ? err.message
+                                  : 'تعذر تسجيل الدخول بـ Google — يمكنك العمل محلياً';
+                              setSettingsMsg(msg);
+                              window.setTimeout(() => setSettingsMsg(null), 4200);
+                            } finally {
+                              setAuthBusy(false);
+                            }
+                          }}
+                        />
+                      )}
                     </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
-                      <span>{authUser.displayName || draftSettings.ownerDisplayName}</span>
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono-tech" dir="ltr">
-                      {authUser.email}
+
+                    <div className="mt-2.5 min-w-0">
+                      <div className="font-display text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                        <span className="truncate">
+                          {authUser?.displayName || draftSettings.ownerDisplayName || APP_NAME}
+                        </span>
+                        {authUser && <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />}
+                      </div>
+                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {authUser ? (
+                          <span className="font-mono-tech" dir="ltr">
+                            {authUser.email}
+                          </span>
+                        ) : (
+                          'غير مسجّل دخول — البيانات محفوظة محلياً على هذا الجهاز'
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
-              ) : (
-                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50/75 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-800/60">
-                  <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold shrink-0">
-                    {ownerInitials}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <span>ملف شخصي محلي (يعمل بدون إنترنت)</span>
+
+                {/* Drill-down Navigation Cards */}
+                <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl divide-y divide-slate-100 dark:divide-[#2f3744] overflow-hidden shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSubPage('account_settings')}
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                        <UserIcon className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                          إعدادات الحساب
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          الاسم، اسم الورشة/الشركة، رقم الهاتف، نوع الحساب
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">
-                      تُحفظ بياناتك تلقائياً على هذا الجهاز ويمكنك الربط بحساب Google عند توفر الإنترنت.
+                    <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSubPage('general_settings')}
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                        <Wrench className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                          الإعدادات العامة
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          المظهر، حجم الخط، العملة، الزر العائم، مدة سلة المحذوفات
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              )}
+                    <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <label className="block font-bold text-slate-600 dark:text-slate-300">
-                  اسم صاحب الحساب
-                  <input
-                    type="text"
-                    value={draftSettings.ownerDisplayName}
-                    onChange={(e) =>
-                      setDraftSettings((s) => ({ ...s, ownerDisplayName: e.target.value }))
-                    }
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-bold"
-                  />
-                </label>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSubPage('backup_restore')}
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <Cloud className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                          النسخ الاحتياطي والاستعادة
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          نسخ أسبوعي تلقائي للحساب + تصدير واستعادة ملف
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
 
-                <label className="block font-bold text-slate-600 dark:text-slate-300">
-                  اسم الورشة / المكتب
-                  <input
-                    type="text"
-                    value={draftSettings.workshopName}
-                    onChange={(e) =>
-                      setDraftSettings((s) => ({ ...s, workshopName: e.target.value }))
-                    }
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-bold"
-                  />
-                </label>
-
-                <label className="block font-bold text-slate-600 dark:text-slate-300">
-                  رقم هاتف صاحب الحساب
-                  <input
-                    type="tel"
-                    value={draftSettings.ownerPhone}
-                    onChange={(e) =>
-                      setDraftSettings((s) => ({ ...s, ownerPhone: e.target.value }))
-                    }
-                    placeholder="077..."
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech font-bold"
-                  />
-                </label>
-
-                <div className="font-bold text-slate-600 dark:text-slate-300">
-                  المظهر العام للتطبيق
-                  <div className="grid grid-cols-2 gap-1.5 mt-1">
+                  {onOpenRecycleBin && (
                     <button
                       type="button"
+                      onClick={onOpenRecycleBin}
+                      className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-rose-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                          <Trash2 className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                            <span>سلة المحذوفات</span>
+                            <span className="font-mono-tech text-[11px] font-extrabold bg-rose-600 text-white rounded-full px-2 py-0.5">
+                              {trashTotalCount}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {trashExpiringCount > 0
+                              ? `${trashExpiringCount} عناصر ستُحذف خلال 3 أيام`
+                              : `الحذف النهائي بعد ${trashRetentionDays} يوم`}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={onOpenSubscription}
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-amber-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                        <Sparkles className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                          الاشتراك (ترقية البرنامج)
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          توثيق الحساب ونشر السوق عبر كي كارد
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronLeft className="w-4 h-4 text-amber-500 shrink-0" />
+                  </button>
+
+                  {(isAdmin || authUser?.email?.toLowerCase() === ADMIN_EMAIL) && onOpenAdmin && (
+                    <button
+                      type="button"
+                      onClick={onOpenAdmin}
+                      className="w-full text-right p-4 flex items-center justify-between gap-3 bg-slate-900/5 dark:bg-blue-950/30 hover:bg-blue-50 dark:hover:bg-blue-950/50 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                          <Shield className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                            لوحة تحكم المشرف
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-blue-200 truncate">
+                            مراجعة الأعطال المقترحة، البلاغات، الاشتراكات
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronLeft className="w-4 h-4 text-blue-500 shrink-0" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSubPage('about')}
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-cyan-50 dark:bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
+                        <Info className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                          حول التطبيق
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {APP_NAME} · {DEVELOPER_NAME}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                </div>
+
+                {/* Sign Out at bottom */}
+                {authReady && authUser && (
+                  <div className="flex items-center justify-between bg-red-50/80 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 rounded-2xl px-4 py-3">
+                    <span className="text-xs font-extrabold text-red-700 dark:text-red-300">
+                      تسجيل الخروج من الحساب
+                    </span>
+                    <IconActionButton
+                      icon={<LogOut className="w-5 h-5" />}
+                      label="تسجيل الخروج"
+                      variant="delete"
+                      disabled={authBusy}
+                      onClick={async () => {
+                        setAuthBusy(true);
+                        try {
+                          await onSignOut();
+                        } finally {
+                          setAuthBusy(false);
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* SUB-PAGE: ACCOUNT SETTINGS */}
+            {settingsSubPage === 'account_settings' && (
+              <form
+                onSubmit={handleSaveSettingsSubmit}
+                className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 shadow-xs"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <label className="block font-bold text-slate-600 dark:text-slate-300">
+                    اسم صاحب الحساب
+                    <input
+                      type="text"
+                      value={draftSettings.ownerDisplayName}
+                      onChange={(e) =>
+                        setDraftSettings((s) => ({ ...s, ownerDisplayName: e.target.value }))
+                      }
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-bold"
+                    />
+                  </label>
+
+                  <label className="block font-bold text-slate-600 dark:text-slate-300">
+                    اسم الورشة / الشركة (يُطبع على PDF)
+                    <input
+                      type="text"
+                      value={draftSettings.workshopName}
+                      onChange={(e) =>
+                        setDraftSettings((s) => ({ ...s, workshopName: e.target.value }))
+                      }
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-bold"
+                    />
+                  </label>
+
+                  <label className="block font-bold text-slate-600 dark:text-slate-300 sm:col-span-2">
+                    رقم هاتف صاحب الحساب (يُطبع على PDF)
+                    <input
+                      type="tel"
+                      value={draftSettings.ownerPhone}
+                      onChange={(e) =>
+                        setDraftSettings((s) => ({ ...s, ownerPhone: e.target.value }))
+                      }
+                      placeholder="077..."
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    />
+                  </label>
+                </div>
+
+                {onOpenRoleSelect && (
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                    <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200">
+                      نوع الحساب الحالي:{' '}
+                      <span className="text-blue-600 dark:text-blue-400">
+                        {USER_ROLE_LABELS_AR[userRole]}
+                      </span>
+                    </div>
+                    <IconActionButton
+                      icon={<RotateCcw className="w-4 h-4" />}
+                      label="تغيير نوع الحساب"
+                      variant="primary"
+                      onClick={onOpenRoleSelect}
+                    />
+                  </div>
+                )}
+
+                {isSettingsDirty && (
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                      تغييرات غير محفوظة
+                    </span>
+                    <IconActionButton
+                      type="submit"
+                      icon={<Save className="w-5 h-5" />}
+                      label="حفظ إعدادات الحساب"
+                      variant="save"
+                      size="lg"
+                    />
+                  </div>
+                )}
+              </form>
+            )}
+
+            {/* SUB-PAGE: GENERAL SETTINGS */}
+            {settingsSubPage === 'general_settings' && (
+              <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    المظهر العام ({theme === 'dark' ? 'ليلي' : 'نهاري'})
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <IconActionButton
+                      icon={<Sun className="w-5 h-5" />}
+                      label="الوضع النهاري"
+                      variant={theme === 'light' ? 'primary' : 'neutral'}
                       onClick={() => {
                         if (theme !== 'light') onToggleTheme();
                       }}
-                      className={`py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
-                        theme === 'light'
-                          ? 'bg-blue-600 border-blue-500 text-white'
-                          : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      <Sun className="w-3.5 h-3.5" />
-                      <span>نهاري</span>
-                    </button>
-                    <button
-                      type="button"
+                    />
+                    <IconActionButton
+                      icon={<Moon className="w-5 h-5" />}
+                      label="الوضع الليلي"
+                      variant={theme === 'dark' ? 'primary' : 'neutral'}
                       onClick={() => {
                         if (theme !== 'dark') onToggleTheme();
                       }}
-                      className={`py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
-                        theme === 'dark'
-                          ? 'bg-blue-600 border-blue-500 text-white'
-                          : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      <Moon className="w-3.5 h-3.5" />
-                      <span>ليلي</span>
-                    </button>
+                    />
                   </div>
                 </div>
 
-                <div className="font-bold text-slate-600 dark:text-slate-300">
-                  مقاس الورقة الافتراضي
-                  <div className="grid grid-cols-2 gap-1.5 mt-1">
-                    {(['A4', 'A3'] as const).map((sz) => (
+                {/* Font Size */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <TypeIcon className="w-4 h-4 text-blue-500" />
+                    <span>
+                      حجم الخط (
+                      {(draftSettings.fontSizeScale || 'md') === 'sm'
+                        ? 'صغير'
+                        : (draftSettings.fontSizeScale || 'md') === 'lg'
+                        ? 'كبير'
+                        : 'متوسط'}
+                      )
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'sm' as FontSizeScale, label: 'صغير' },
+                        { id: 'md' as FontSizeScale, label: 'متوسط' },
+                        { id: 'lg' as FontSizeScale, label: 'كبير' },
+                      ]
+                    ).map((opt) => (
                       <button
-                        key={sz}
+                        key={opt.id}
                         type="button"
-                        onClick={() =>
-                          setDraftSettings((s) => ({ ...s, defaultPaperSize: sz }))
-                        }
-                        className={`py-2 rounded-xl border text-xs font-mono-tech font-bold cursor-pointer ${
-                          draftSettings.defaultPaperSize === sz
+                        onClick={() => {
+                          const updated = { ...draftSettings, fontSizeScale: opt.id };
+                          setDraftSettings(updated);
+                          onUpdateSettings(updated);
+                        }}
+                        className={`min-h-[44px] rounded-xl border text-xs font-extrabold cursor-pointer ${
+                          (draftSettings.fontSizeScale || 'md') === opt.id
                             ? 'bg-blue-600 border-blue-500 text-white'
                             : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
                         }`}
                       >
-                        {sz}
+                        {opt.label}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
+                {/* Currency & Point Price */}
+                <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-[#2f3744] text-xs">
                   <label className="block font-bold text-slate-600 dark:text-slate-300">
                     سعر النقطة الافتراضي
                     <input
@@ -1719,153 +2276,246 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       min={0}
                       step={250}
                       value={draftSettings.defaultPointPrice}
-                      onChange={(e) =>
-                        setDraftSettings((s) => ({
-                          ...s,
+                      onChange={(e) => {
+                        const updated = {
+                          ...draftSettings,
                           defaultPointPrice: Math.max(0, Number(e.target.value)),
-                        }))
-                      }
+                        };
+                        setDraftSettings(updated);
+                        onUpdateSettings(updated);
+                      }}
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech font-bold"
                     />
                   </label>
                   <label className="block font-bold text-slate-600 dark:text-slate-300">
-                    العملة
+                    وحدة العملة
                     <input
                       type="text"
                       value={draftSettings.currencyLabel}
-                      onChange={(e) =>
-                        setDraftSettings((s) => ({ ...s, currencyLabel: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        const updated = { ...draftSettings, currencyLabel: e.target.value };
+                        setDraftSettings(updated);
+                        onUpdateSettings(updated);
+                      }}
                       className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-bold text-center"
                     />
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/70 dark:border-[#2f3744]">
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-700 dark:text-slate-200 text-xs">
-                      الزر العائم السريع (+)
-                    </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      إظهار أو إزالة زر الاختصارات السريعة من الشاشات
-                    </div>
+                {/* Trash Retention Days */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    مدة الاحتفاظ بسلة المحذوفات ({trashRetentionDays} يوم)
                   </div>
-                  <button
-                    type="button"
+                  <div className="grid grid-cols-3 gap-2">
+                    {([7, 30, 90] as TrashRetentionDays[]).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          saveTrashRetentionDays(d);
+                          setTrashRetentionDays(d);
+                        }}
+                        className={`min-h-[44px] rounded-xl border text-xs font-mono-tech font-extrabold cursor-pointer ${
+                          trashRetentionDays === d
+                            ? 'bg-rose-600 border-rose-500 text-white'
+                            : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {d} يوم
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Paper Size & Quick FAB */}
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    الزر العائم السريع ({draftSettings.showQuickFab !== false ? 'ظاهر' : 'مُزال'})
+                  </div>
+                  <IconActionButton
+                    icon={draftSettings.showQuickFab !== false ? <Check className="w-5 h-5" /> : <X className="w-5 h-5" />}
+                    label={draftSettings.showQuickFab !== false ? 'إخفاء الزر العائم' : 'إظهار الزر العائم'}
+                    variant={draftSettings.showQuickFab !== false ? 'save' : 'neutral'}
                     onClick={() => {
                       const nextVal = !(draftSettings.showQuickFab ?? true);
                       const updated = { ...draftSettings, showQuickFab: nextVal };
                       setDraftSettings(updated);
                       onUpdateSettings(updated);
                     }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 transition-colors border ${
-                      draftSettings.showQuickFab !== false
-                        ? 'bg-blue-600 border-blue-500 text-white'
-                        : 'bg-slate-100 dark:bg-[#181c22] border-slate-300 dark:border-[#2f3744] text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {draftSettings.showQuickFab !== false ? 'ظاهر' : 'مُزال'}
-                  </button>
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    إعادة ترتيب الأقسام الافتراضي
+                  </span>
+                  <IconActionButton
+                    icon={<RotateCcw className="w-5 h-5" />}
+                    label="إعادة ترتيب الأقسام"
+                    variant="warning"
+                    onClick={resetOrder}
+                  />
                 </div>
               </div>
-
-              {isSettingsDirty && (
-                <button
-                  type="submit"
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer shadow-xs"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>حفظ الإعدادات ومعلومات الحساب</span>
-                </button>
-              )}
-            </form>
-
-            {/* 2. Practical Tools: Backup, Restore & Reset */}
-            <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-2.5 shadow-xs">
-              <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                <Wrench className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>النسخ الاحتياطي وإدارة البيانات</span>
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => exportAllWorkshopBackup()}
-                  className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200 dark:border-[#2f3744] hover:border-blue-500 text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <span>تصدير نسخة احتياطية</span>
-                </button>
-                <input
-                  ref={backupInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={handleRestoreBackup}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => backupInputRef.current?.click()}
-                  className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200 dark:border-[#2f3744] hover:border-emerald-500 text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  <Upload className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>استعادة نسخة</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={resetOrder}
-                  className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200 dark:border-[#2f3744] hover:border-amber-500 text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4 text-amber-500" />
-                  <span>إعادة ترتيب الأقسام</span>
-                </button>
-              </div>
-            </div>
-
-            {/* 3. Android App Install, Offline Cache & Internal Update */}
-            <PWAStatusSettingsCard />
-
-            {/* 3.5 Recycle Bin Entry Card */}
-            {onOpenRecycleBin && (
-              <button
-                type="button"
-                onClick={onOpenRecycleBin}
-                className="w-full text-right bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-rose-400 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3 cursor-pointer transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                    <Trash2 className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                      <span>سلة المحذوفات</span>
-                      <span className="font-mono-tech text-[11px] font-extrabold bg-rose-600 text-white rounded-full px-2 py-0.5">
-                        {trashTotalCount}
-                      </span>
-                    </div>
-                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
-                      {trashExpiringCount > 0
-                        ? `تنبيه: ${trashExpiringCount} عناصر ستُحذف نهائياً خلال 3 أيام`
-                        : 'استرجاع الملاحظات والأعطال والمشاريع ومواد الجرد'}
-                    </div>
-                  </div>
-                </div>
-                <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
-              </button>
             )}
 
-            {/* 4. Designer Attribution Card */}
-            <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-md space-y-1.5">
-              <div className="text-[11px] font-semibold text-blue-100">معلومات عن المصمم</div>
-              <div className="font-display text-base font-extrabold">
-                المهندس محمد الخفاجي
+            {/* SUB-PAGE: BACKUP & RESTORE (Weekly Firebase Auto-Backup + Local JSON) */}
+            {settingsSubPage === 'backup_restore' && (
+              <div className="space-y-3">
+                <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 shadow-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                        النسخ الاحتياطي السحابي الأسبوعي
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {draftSettings.lastCloudBackupAt
+                          ? `آخر نسخة: ${formatTime(draftSettings.lastCloudBackupAt)}`
+                          : 'لم يتم إنشاء نسخة سحابية بعد'}
+                      </div>
+                    </div>
+                    <IconActionButton
+                      icon={draftSettings.weeklyAutoBackupEnabled !== false ? <Check className="w-5 h-5" /> : <X className="w-5 h-5" />}
+                      label={
+                        draftSettings.weeklyAutoBackupEnabled !== false
+                          ? 'إيقاف النسخ الأسبوعي التلقائي'
+                          : 'تفعيل النسخ الأسبوعي التلقائي'
+                      }
+                      variant={draftSettings.weeklyAutoBackupEnabled !== false ? 'save' : 'neutral'}
+                      onClick={() => {
+                        const updated = {
+                          ...draftSettings,
+                          weeklyAutoBackupEnabled: !(draftSettings.weeklyAutoBackupEnabled !== false),
+                        };
+                        setDraftSettings(updated);
+                        onUpdateSettings(updated);
+                      }}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#181c22]">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        حفظ سحابي الآن
+                      </span>
+                      <IconActionButton
+                        icon={<CloudUpload className="w-5 h-5" />}
+                        label="رفع نسخة احتياطية لحسابي"
+                        variant="primary"
+                        disabled={!authUser || cloudBusy}
+                        onClick={async () => {
+                          if (!authUser) return;
+                          setCloudBusy(true);
+                          try {
+                            const res = await saveCloudBackupNow(authUser.uid);
+                            setDraftSettings((s) => ({ ...s, lastCloudBackupAt: res.savedAt }));
+                            setSettingsMsg(`تم حفظ نسخة سحابية (${res.itemCount} سجل)`);
+                          } catch (err) {
+                            setSettingsMsg(err instanceof Error ? err.message : 'تعذر النسخ السحابي');
+                          } finally {
+                            setCloudBusy(false);
+                            window.setTimeout(() => setSettingsMsg(null), 3500);
+                          }
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#181c22]">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        استعادة من الحساب
+                      </span>
+                      <IconActionButton
+                        icon={<CloudDownload className="w-5 h-5" />}
+                        label="استعادة النسخة السحابية"
+                        variant="save"
+                        disabled={!authUser || cloudBusy}
+                        onClick={async () => {
+                          if (!authUser) return;
+                          setCloudBusy(true);
+                          try {
+                            const res = await restoreCloudBackup(authUser.uid);
+                            setSettingsMsg(`تم استعادة ${res.restoredKeys} سجل من حسابك`);
+                            onBackupRestored?.();
+                          } catch (err) {
+                            setSettingsMsg(err instanceof Error ? err.message : 'تعذر الاستعادة');
+                          } finally {
+                            setCloudBusy(false);
+                            window.setTimeout(() => setSettingsMsg(null), 3500);
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 shadow-xs">
+                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    نسخ احتياطي محلي (ملف JSON)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#181c22]">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        تصدير ملف
+                      </span>
+                      <IconActionButton
+                        icon={<Download className="w-5 h-5" />}
+                        label="تصدير نسخة احتياطية"
+                        variant="primary"
+                        onClick={() => exportAllWorkshopBackup()}
+                      />
+                    </div>
+                    <input
+                      ref={backupInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleRestoreBackup}
+                      className="hidden"
+                    />
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#181c22]">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        استعادة ملف
+                      </span>
+                      <IconActionButton
+                        icon={<Upload className="w-5 h-5" />}
+                        label="استعادة من ملف JSON"
+                        variant="save"
+                        onClick={() => backupInputRef.current?.click()}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <PWAStatusSettingsCard />
               </div>
-              <div className="text-xs text-blue-100 flex items-center gap-2 font-mono-tech">
-                <Phone className="w-3.5 h-3.5 shrink-0" />
-                <a href="tel:07717597403" className="underline decoration-blue-200/60">
-                  07717597403
-                </a>
+            )}
+
+            {/* SUB-PAGE: ABOUT */}
+            {settingsSubPage === 'about' && (
+              <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-6 text-center space-y-3 shadow-xs">
+                <img
+                  src={APP_LOGO_PATH}
+                  alt={APP_NAME}
+                  className="w-24 h-24 rounded-3xl object-cover mx-auto shadow-lg border border-blue-200/60 dark:border-[#303947]"
+                />
+                <div className="space-y-1">
+                  <h2 className="font-display text-2xl font-extrabold text-slate-900 dark:text-white">
+                    {APP_NAME}
+                  </h2>
+                  <p className="text-sm font-bold text-blue-600 dark:text-blue-400">
+                    {DEVELOPER_NAME}
+                  </p>
+                  {CONTACT_PHONE.trim() && (
+                    <p className="text-xs font-mono-tech font-bold text-slate-600 dark:text-slate-300">
+                      للتواصل: {CONTACT_PHONE.trim()}
+                    </p>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-sm mx-auto">
+                  تطبيق هندسي وميداني شامل للكهربائيين والشركات وأصحاب المنازل، يعمل محلياً بدون إنترنت مع مزامنة ونسخ احتياطي اختياري.
+                </p>
               </div>
-            </div>
+            )}
           </section>
         )}
       </main>

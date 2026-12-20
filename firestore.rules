@@ -28,6 +28,12 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'mohammednaserloti.1@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'updatedAt'])
         && data.keys().hasOnly([
@@ -36,6 +42,8 @@ service cloud.firestore {
           'email',
           'phone',
           'workshopName',
+          'role',
+          'governorate',
           'defaultPaperSize',
           'defaultPointPrice',
           'currencyLabel',
@@ -53,6 +61,8 @@ service cloud.firestore {
         && data.email.size() <= 160
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
         && (!('workshopName' in data) || (data.workshopName is string && data.workshopName.size() <= 100))
+        && (!('role' in data) || (data.role in ['electrician', 'company', 'homeowner']))
+        && (!('governorate' in data) || (data.governorate is string && data.governorate.size() <= 40))
         && (!('defaultPaperSize' in data) || (data.defaultPaperSize in ['A4', 'A3']))
         && (!('defaultPointPrice' in data) || (data.defaultPointPrice is number && data.defaultPointPrice >= 0 && data.defaultPointPrice <= 10000000))
         && (!('currencyLabel' in data) || (data.currencyLabel is string && data.currencyLabel.size() <= 24))
@@ -60,8 +70,8 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
-      allow list: if false;
+      allow get: if (isSignedIn() && request.auth.uid == userId && isValidId(userId)) || isAdmin();
+      allow list: if isAdmin();
 
       allow create: if isVerifiedOwner(userId)
         && isValidId(userId)
@@ -76,6 +86,8 @@ service cloud.firestore {
           'email',
           'phone',
           'workshopName',
+          'role',
+          'governorate',
           'defaultPaperSize',
           'defaultPointPrice',
           'currencyLabel',
@@ -83,6 +95,139 @@ service cloud.firestore {
         ]);
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      match /backups/{backupId} {
+        allow get: if isSignedIn() && request.auth.uid == userId && isValidId(backupId);
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create, update: if isSignedIn()
+          && request.auth.uid == userId
+          && isValidId(backupId)
+          && incoming().keys().hasAll(['uid', 'version', 'createdAtMs', 'itemCount', 'payloadJson', 'updatedAt'])
+          && incoming().keys().hasOnly(['uid', 'version', 'createdAtMs', 'itemCount', 'payloadJson', 'updatedAt'])
+          && incoming().uid == request.auth.uid
+          && incoming().version is number
+          && incoming().createdAtMs is number
+          && incoming().itemCount is number
+          && incoming().payloadJson is string
+          && incoming().payloadJson.size() <= 760000
+          && incoming().updatedAt == request.time;
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(backupId);
+      }
+    }
+
+    match /electrician_profiles/{uid} {
+      allow read: if true;
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && incoming().uid == uid
+        && incoming().displayName is string
+        && incoming().displayName.size() >= 1
+        && incoming().displayName.size() <= 80
+        && incoming().isVerified == false
+        && incoming().ratingCount == 0;
+
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == uid
+        && incoming().uid == existing().uid
+        && incoming().isVerified == existing().isVerified
+        && incoming().subscriptionActive == existing().subscriptionActive
+        && incoming().subscriptionExpiresAt == existing().subscriptionExpiresAt
+      ) || (
+        isSignedIn()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ratingAvg', 'ratingCount', 'updatedAt'])
+        && incoming().ratingAvg is number
+        && incoming().ratingAvg >= 0
+        && incoming().ratingAvg <= 5
+        && incoming().ratingCount is number
+      );
+
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+    }
+
+    match /electrician_ratings/{ratingId} {
+      allow read: if true;
+      allow create, update: if isSignedIn()
+        && incoming().raterUid == request.auth.uid
+        && incoming().stars is number
+        && incoming().stars >= 1
+        && incoming().stars <= 5;
+      allow delete: if isAdmin() || (isSignedIn() && existing().raterUid == request.auth.uid);
+    }
+
+    match /market_listings/{listingId} {
+      allow read: if true;
+
+      allow create: if isSignedIn()
+        && isValidId(listingId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().title is string
+        && incoming().title.size() >= 1
+        && incoming().title.size() <= 120
+        && incoming().priceIqd is number
+        && incoming().priceIqd >= 0;
+
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+      );
+
+      allow delete: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+    }
+
+    match /service_requests/{requestId} {
+      allow get: if isAdmin() || (
+        isSignedIn() && (
+          existing().fromUid == request.auth.uid ||
+          existing().targetUid == request.auth.uid ||
+          existing().targetType == 'open'
+        )
+      );
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && incoming().fromUid == request.auth.uid
+        && incoming().title is string
+        && incoming().title.size() >= 1
+        && incoming().title.size() <= 120
+        && incoming().status == 'open';
+
+      allow update: if isAdmin() || (
+        isSignedIn() && (
+          existing().fromUid == request.auth.uid ||
+          existing().targetUid == request.auth.uid ||
+          existing().targetType == 'open'
+        )
+      );
+
+      allow delete: if isAdmin() || (isSignedIn() && existing().fromUid == request.auth.uid);
+    }
+
+    match /fault_submissions/{submissionId} {
+      allow read: if isAdmin()
+        || existing().status == 'approved'
+        || (isSignedIn() && existing().submittedByUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && incoming().submittedByUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().titleAr is string
+        && incoming().titleAr.size() >= 1
+        && incoming().titleAr.size() <= 140;
+
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (isSignedIn() && existing().submittedByUid == request.auth.uid);
+    }
+
+    match /content_reports/{reportId} {
+      allow read: if isAdmin();
+      allow create: if isSignedIn()
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().targetType in ['market_listing', 'fault', 'electrician'];
+      allow update, delete: if isAdmin();
     }
   }
 }

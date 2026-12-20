@@ -92,7 +92,6 @@ export const SwipeableSavedProjectCard: React.FC<SwipeableSavedProjectCardProps>
           }`}
         >
           <Trash2 className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-          <span>حذف</span>
         </div>
         <div
           className={`h-full flex items-center gap-1.5 px-3 text-white font-extrabold transition-opacity ${
@@ -101,7 +100,6 @@ export const SwipeableSavedProjectCard: React.FC<SwipeableSavedProjectCardProps>
             swipeDx < -16 ? 'opacity-100 bg-amber-500' : 'opacity-0 bg-amber-500'
           }`}
         >
-          <span>{isFavorite ? 'إزالة' : 'المفضلة'}</span>
           <Star className={`${compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-white`} />
         </div>
       </div>

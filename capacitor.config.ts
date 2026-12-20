@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.mohammedalkhafaji.workshop',
-  appName: 'ورشة الكهربائي',
+  appName: 'كهربجي',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

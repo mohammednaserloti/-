@@ -131,6 +131,22 @@ import {
 } from './utils/workshopSettings';
 import { initPWAManager, PWAUpdateBanner } from './utils/pwaManager';
 import { runTopSubBackHandler } from './utils/subBackRegistry';
+import { ExportFeedbackOverlay } from './components/ExportFeedbackOverlay';
+import { peekNavEntry, popNavEntry, pushNavEntry } from './utils/navStack';
+import { RoleSelectModal } from './components/RoleSelectModal';
+import { SimpleSolarCalculator } from './components/SimpleSolarCalculator';
+import { ElectriciansWorkspace } from './components/ElectriciansWorkspace';
+import { MarketWorkspace } from './components/MarketWorkspace';
+import { CompanyInventoryWorkspace } from './components/CompanyInventoryWorkspace';
+import { HomeownerToolsWorkspace } from './components/HomeownerToolsWorkspace';
+import { AdminWorkspace } from './components/AdminWorkspace';
+import { SubscriptionModal } from './components/SubscriptionModal';
+import { fetchServerSubscriptionStatus } from './services/paymentService';
+import { ADMIN_EMAIL, isSubscriptionValid, SubscriptionRecord, UserRole } from './types/roles';
+import { DEVELOPER_NAME } from './config/branding';
+import { maybeRunWeeklyAutoBackup } from './services/cloudBackupService';
+import { initNumericInputTracker } from './utils/calcBridge';
+import { Check } from 'lucide-react';
 
 const STORAGE_KEY = 'electrician_workshop_v1';
 const POINTS_ENTRIES_STORAGE_KEY = 'electrician_points_entries_v1';
@@ -144,7 +160,7 @@ const DEFAULT_TITLE_BLOCK: SchematicTitleBlock = {
   sheetNo: '1 / 1',
   date: new Date().toISOString().slice(0, 10),
   revisionNo: '00',
-  engineerName: 'المهندس محمد الخفاجي',
+  engineerName: DEVELOPER_NAME,
   checkedBy: 'قسم الهندسة الكهربائية',
   scale: '1:1',
   voltageFreq: '230/400V · 50Hz',
@@ -155,7 +171,7 @@ const DEFAULT_TITLE_BLOCK: SchematicTitleBlock = {
       rev: '00',
       date: new Date().toISOString().slice(0, 10),
       description: 'إصدار أولي للتنفيذ',
-      by: 'م. محمد الخفاجي',
+      by: DEVELOPER_NAME,
     },
   ],
 };
@@ -193,6 +209,14 @@ const SECTION_THEMES: Record<
   math_calc: UNIFIED_LIGHT_THEME,
   notes: UNIFIED_LIGHT_THEME,
   faults: UNIFIED_LIGHT_THEME,
+  market: UNIFIED_LIGHT_THEME,
+  electricians: UNIFIED_LIGHT_THEME,
+  company_inventory: UNIFIED_LIGHT_THEME,
+  market_manage: UNIFIED_LIGHT_THEME,
+  orders_inbox: UNIFIED_LIGHT_THEME,
+  cost_estimator: UNIFIED_LIGHT_THEME,
+  request_electrician: UNIFIED_LIGHT_THEME,
+  admin: UNIFIED_LIGHT_THEME,
 };
 
 function cloneExercise(ex: ExerciseDefinition): {
@@ -357,6 +381,27 @@ export default function App() {
     loadWorkshopSettings()
   );
 
+  const [showRoleModal, setShowRoleModal] = useState(
+    () => !loadWorkshopSettings().role
+  );
+  const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [subscriptionRecord, setSubscriptionRecord] = useState<SubscriptionRecord | null>(null);
+  const activeRole: UserRole = workshopSettings.role || 'electrician';
+
+  useEffect(() => {
+    initNumericInputTracker();
+  }, []);
+
+  useEffect(() => {
+    const scale = workshopSettings.fontSizeScale || 'md';
+    document.documentElement.style.fontSize =
+      scale === 'sm' ? '14px' : scale === 'lg' ? '18px' : '16px';
+  }, [workshopSettings.fontSizeScale]);
+  const isAdminUser = Boolean(
+    authUser?.email && authUser.email.toLowerCase() === ADMIN_EMAIL
+  );
+
   useEffect(() => {
     const unsub = subscribeToAuth(async (user) => {
       setAuthUser(user);
@@ -371,6 +416,8 @@ export default function App() {
                 ownerDisplayName: cloud.displayName || user.displayName || prev.ownerDisplayName,
                 ownerPhone: cloud.phone || prev.ownerPhone,
                 workshopName: cloud.workshopName || prev.workshopName,
+                role: cloud.role || prev.role,
+                governorate: cloud.governorate || prev.governorate,
                 defaultPaperSize: cloud.defaultPaperSize || prev.defaultPaperSize,
                 defaultPointPrice:
                   cloud.defaultPointPrice !== undefined
@@ -379,6 +426,7 @@ export default function App() {
                 currencyLabel: cloud.currencyLabel || prev.currencyLabel,
               };
               saveWorkshopSettings(merged);
+              if (merged.role) setShowRoleModal(false);
               return merged;
             });
           } else {
@@ -393,6 +441,14 @@ export default function App() {
         } catch {
           // ignore offline cloud fetch issues
         }
+        // Check server-verified subscription status
+        void fetchServerSubscriptionStatus()
+          .then((res) => setSubscriptionRecord(res.record))
+          .catch(() => undefined);
+        // Weekly automatic backup to Firebase when online and enabled
+        void maybeRunWeeklyAutoBackup(user.uid);
+      } else {
+        setSubscriptionRecord(null);
       }
     });
     return () => unsub();
@@ -421,12 +477,37 @@ export default function App() {
         email: authUser.email || '',
         phone: next.ownerPhone,
         workshopName: next.workshopName,
+        role: next.role || 'electrician',
+        governorate: next.governorate || 'بغداد',
         defaultPaperSize: next.defaultPaperSize,
         defaultPointPrice: next.defaultPointPrice,
         currencyLabel: next.currencyLabel,
       });
     },
     [authUser, handleUpdateWorkshopSettings]
+  );
+
+  const handleSelectRole = useCallback(
+    (role: UserRole) => {
+      const next: WorkshopSettings = { ...workshopSettings, role };
+      handleUpdateWorkshopSettings(next);
+      setShowRoleModal(false);
+      if (authUser) {
+        void saveUserProfileToCloud({
+          uid: authUser.uid,
+          displayName: next.ownerDisplayName || authUser.displayName || 'مستخدم الورشة',
+          email: authUser.email || '',
+          phone: next.ownerPhone,
+          workshopName: next.workshopName,
+          role,
+          governorate: next.governorate || 'بغداد',
+          defaultPaperSize: next.defaultPaperSize,
+          defaultPointPrice: next.defaultPointPrice,
+          currencyLabel: next.currencyLabel,
+        }).catch(() => undefined);
+      }
+    },
+    [workshopSettings, authUser, handleUpdateWorkshopSettings]
   );
 
   // Modals & Popovers
@@ -657,6 +738,7 @@ export default function App() {
     filter: TrashFilterId;
   }>({ open: false, filter: 'all' });
   const [inventoryReloadNonce, setInventoryReloadNonce] = useState(0);
+  const [initialInventoryProjectId, setInitialInventoryProjectId] = useState<string | null>(null);
 
   useEffect(() => {
     const syncTrash = () => setTrashCounts(getTrashCounts());
@@ -2171,6 +2253,13 @@ export default function App() {
           inWorkspaceHistoryRef.current = false;
           return;
         }
+        // Only at Home root: ask confirmation before exiting app
+        setShowExitConfirm(true);
+        try {
+          window.history.pushState({ workshopSection: 'home_exit_guard' }, '');
+        } catch {
+          // ignore
+        }
         return;
       }
 
@@ -2201,6 +2290,15 @@ export default function App() {
       }
 
       inWorkspaceHistoryRef.current = false;
+      const returnEntry = peekNavEntry();
+      if (returnEntry && !returnEntry.showStartScreen && returnEntry.section) {
+        const popped = popNavEntry();
+        if (popped && popped.section) {
+          setActiveWorkName(popped.activeWorkName ?? SECTION_NAMES_AR[popped.section]);
+          executeNavigation({ type: 'section', section: popped.section }, true);
+          return;
+        }
+      }
       if (snap.hasUnsavedChanges) {
         setPendingNavigation({ type: 'home' });
       } else {
@@ -2334,11 +2432,26 @@ export default function App() {
 
   const handleSelectBottomTab = useCallback(
     (tab: BottomNavTab) => {
+      if (tab === 'market') {
+        setShowCircuitsHub(false);
+        setActiveWorkName(SECTION_NAMES_AR.market);
+        setActiveSection('market');
+        setShowStartScreen(false);
+        return;
+      }
+      if (tab === 'electricians') {
+        setShowCircuitsHub(false);
+        setActiveWorkName(SECTION_NAMES_AR.electricians);
+        setActiveSection('electricians');
+        setShowStartScreen(false);
+        return;
+      }
+      const mappedTab: BottomNavTab = tab === 'account' ? 'settings' : tab;
       if (showStartScreen) {
         setShowCircuitsHub(false);
-        setBottomTab(tab);
+        setBottomTab(mappedTab);
       } else {
-        requestNavigation({ type: 'home', tab });
+        requestNavigation({ type: 'home', tab: mappedTab });
       }
     },
     [showStartScreen, requestNavigation]
@@ -2459,7 +2572,7 @@ export default function App() {
     !showStartScreen &&
     (activeSection === 'circuits' ||
       activeSection === 'panel' ||
-      activeSection === 'solar' ||
+      (activeSection === 'solar' && activeRole !== 'homeowner') ||
       activeSection === 'plc' ||
       activeSection === 'ceiling');
 
@@ -2499,6 +2612,16 @@ export default function App() {
           trashTotalCount={trashCounts.total}
           trashExpiringCount={trashCounts.expiringSoon}
           onOpenRecycleBin={() => handleOpenRecycleBin('all')}
+          userRole={activeRole}
+          isAdmin={isAdminUser}
+          isSubscribed={isSubscriptionValid(subscriptionRecord)}
+          onOpenRoleSelect={() => setShowRoleModal(true)}
+          onOpenSubscription={() => setShowSubscriptionModal(true)}
+          onOpenAdmin={() => {
+            setActiveWorkName(SECTION_NAMES_AR.admin);
+            setActiveSection('admin');
+            setShowStartScreen(false);
+          }}
         />
       ) : (
         <div
@@ -2508,32 +2631,43 @@ export default function App() {
         >
           {/* Row 1 Header: Home + Workspace Name + Favorite + Theme Toggle + Save (except Calc) + Run/Stop */}
           <header
-            className={`flex items-center justify-between gap-2 px-3 sm:px-4 h-12 ${activeTheme.header} border-b shrink-0 z-40 transition-colors duration-300 print:hidden`}
+            className={`flex items-center justify-between gap-2 px-2.5 sm:px-4 h-10 sm:h-11 ${activeTheme.header} border-b shrink-0 z-40 transition-colors duration-300 print:hidden`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => requestNavigation({ type: 'home' })}
-                title="العودة للشاشة الرئيسية"
-                aria-label="العودة للشاشة الرئيسية"
-                className="flex items-center justify-center w-8 h-8 rounded-xl bg-blue-50 dark:bg-[#2a313c] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#394252] text-blue-700 dark:text-blue-300 transition-colors cursor-pointer shrink-0"
+                onClick={() => {
+                  const caller = peekNavEntry();
+                  if (caller && !caller.showStartScreen && caller.section) {
+                    const popped = popNavEntry();
+                    if (popped?.section) {
+                      setActiveWorkName(popped.activeWorkName ?? SECTION_NAMES_AR[popped.section]);
+                      requestNavigation({ type: 'section', section: popped.section });
+                      return;
+                    }
+                  }
+                  requestNavigation({ type: 'home' });
+                }}
+                title={peekNavEntry()?.section ? 'الرجوع للقسم السابق' : 'العودة للشاشة الرئيسية'}
+                aria-label={peekNavEntry()?.section ? 'الرجوع للقسم السابق' : 'العودة للشاشة الرئيسية'}
+                className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-blue-50 dark:bg-[#2a313c] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#394252] text-blue-700 dark:text-blue-300 transition-colors cursor-pointer shrink-0"
               >
-                <Home className="w-4 h-4" />
+                <Home className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
-              <span className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+              <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white truncate">
                 {headerDisplayTitle}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={toggleTheme}
                 title={theme === 'dark' ? 'الوضع النهاري' : 'الوضع المظلم'}
                 aria-label={theme === 'dark' ? 'الوضع النهاري' : 'الوضع المظلم'}
-                className="flex items-center justify-center w-8 h-8 rounded-xl bg-slate-100 dark:bg-[#2a313c] hover:bg-blue-100 dark:hover:bg-[#353f4e] border border-slate-200 dark:border-[#394252] text-slate-700 dark:text-amber-300 transition-colors cursor-pointer"
+                className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-100 dark:bg-[#2a313c] hover:bg-blue-100 dark:hover:bg-[#353f4e] border border-slate-200 dark:border-[#394252] text-slate-700 dark:text-amber-300 transition-colors cursor-pointer"
               >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
               </button>
 
               {activeSection !== 'clients' &&
@@ -2546,13 +2680,14 @@ export default function App() {
                   type="button"
                   onClick={handleOpenSaveModal}
                   title={hasUnsavedChanges ? 'حفظ التغييرات' : 'حفظ المشروع'}
-                  className={`relative flex items-center justify-center w-8 h-8 rounded-xl border transition-colors cursor-pointer ${
+                  aria-label={hasUnsavedChanges ? 'حفظ التغييرات' : 'حفظ المشروع'}
+                  className={`relative flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg border transition-colors cursor-pointer ${
                     hasUnsavedChanges
                       ? 'bg-amber-100 dark:bg-amber-600/25 border-amber-500 text-amber-800 dark:text-amber-300'
                       : 'bg-slate-100 dark:bg-[#2a313c] hover:bg-blue-100 dark:hover:bg-[#353f4e] border-slate-200 dark:border-[#394252] text-blue-700 dark:text-blue-300'
                   }`}
                 >
-                  <Save className="w-4 h-4" />
+                  <Save className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   {hasUnsavedChanges && (
                     <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500" />
                   )}
@@ -2564,14 +2699,15 @@ export default function App() {
                   type="button"
                   onClick={toggleSimulation}
                   title={isSimRunning ? 'إيقاف المحاكاة' : 'تشغيل الدائرة'}
-                  className={`flex items-center justify-center w-8 h-8 rounded-xl text-white transition-colors cursor-pointer shadow-xs ${
+                  aria-label={isSimRunning ? 'إيقاف المحاكاة' : 'تشغيل الدائرة'}
+                  className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-white transition-colors cursor-pointer shadow-xs ${
                     isSimRunning ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'
                   }`}
                 >
                   {isSimRunning ? (
-                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <Square className="w-3 h-3 fill-current" />
                   ) : (
-                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <Play className="w-3 h-3 fill-current" />
                   )}
                 </button>
               )}
@@ -2580,14 +2716,15 @@ export default function App() {
                   type="button"
                   onClick={() => setIsPlcRunning((r) => !r)}
                   title={isPlcRunning ? 'إيقاف الـ PLC' : 'شغّل الـ PLC'}
-                  className={`flex items-center justify-center w-8 h-8 rounded-xl text-white transition-colors cursor-pointer shadow-xs ${
+                  aria-label={isPlcRunning ? 'إيقاف الـ PLC' : 'شغّل الـ PLC'}
+                  className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-white transition-colors cursor-pointer shadow-xs ${
                     isPlcRunning ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'
                   }`}
                 >
                   {isPlcRunning ? (
-                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <Square className="w-3 h-3 fill-current" />
                   ) : (
-                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <Play className="w-3 h-3 fill-current" />
                   )}
                 </button>
               )}
@@ -2596,14 +2733,15 @@ export default function App() {
                   type="button"
                   onClick={() => setIsSolarRunning((r) => !r)}
                   title={isSolarRunning ? 'إيقاف الحركة' : 'شغّل المنظومة'}
-                  className={`flex items-center justify-center w-8 h-8 rounded-xl text-white transition-colors cursor-pointer shadow-xs ${
+                  aria-label={isSolarRunning ? 'إيقاف الحركة' : 'شغّل المنظومة'}
+                  className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-white transition-colors cursor-pointer shadow-xs ${
                     isSolarRunning ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'
                   }`}
                 >
                   {isSolarRunning ? (
-                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <Square className="w-3 h-3 fill-current" />
                   ) : (
-                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <Play className="w-3 h-3 fill-current" />
                   )}
                 </button>
               )}
@@ -3152,6 +3290,9 @@ export default function App() {
           onStateSnapshot={(snap) => handleChildSnapshot('plc', snap)}
         />
       ) : activeSection === 'solar' ? (
+        activeRole === 'homeowner' ? (
+          <SimpleSolarCalculator />
+        ) : (
         <SolarWorkspace
           isSolarRunning={isSolarRunning}
           externalSeed={solarSeed}
@@ -3176,6 +3317,7 @@ export default function App() {
           }}
           onStateSnapshot={(snap) => handleChildSnapshot('solar', snap)}
         />
+        )
       ) : activeSection === 'points' ? (
         <PointsCalculatorWorkspace
           entries={pointsEntries}
@@ -3307,24 +3449,37 @@ export default function App() {
           recentProjects={recentProjects}
           favoriteProjectIds={favoriteProjectIds}
           onToggleFavoriteProject={(id) => handleToggleFavoriteProject(id)}
-          onOpenProject={(proj) =>
+          onOpenProject={(proj) => {
+            pushNavEntry({
+              showStartScreen: false,
+              bottomTab,
+              section: 'clients',
+              activeWorkName: SECTION_NAMES_AR.clients,
+            });
             handleStartLaunch({
               section: proj.section,
               mode: 'saved',
               savedProject: proj,
-            })
-          }
-          onLaunchNewForCustomer={(section, customerName) => {
-            handleStartLaunch({ section, mode: 'new' });
-            activeCustomerNameRef.current = customerName;
-            setActiveWorkName(`${SECTION_NAMES_AR[section]} · ${customerName}`);
-            if (section === 'points') {
-              setPointsTitleSeed(customerName);
-              pointsMetaRef.current = {
-                title: customerName,
-                pointPrice: pointsMetaRef.current.pointPrice,
-              };
-            }
+            });
+          }}
+          onOpenInventoryProject={(inventoryProjectId) => {
+            pushNavEntry({
+              showStartScreen: false,
+              bottomTab,
+              section: 'clients',
+              activeWorkName: SECTION_NAMES_AR.clients,
+            });
+            setInitialInventoryProjectId(inventoryProjectId);
+            setActiveWorkName(SECTION_NAMES_AR.inventory);
+            setActiveSection('inventory');
+            setShowStartScreen(false);
+          }}
+          onFaultAdded={(fault) => {
+            setCustomFaultsList((prev) => {
+              const next = [fault, ...prev.filter((f) => f.id !== fault.id)];
+              saveCustomFaults(next);
+              return next;
+            });
           }}
           onDeleteProject={(id) => {
             const target = recentProjects.find((x) => x.id === id);
@@ -3339,6 +3494,17 @@ export default function App() {
           favoriteProjectIds={favoriteProjectIds}
           onToggleFavoriteProject={(id) => handleToggleFavoriteProject(id)}
           reloadNonce={inventoryReloadNonce}
+          initialProjectId={initialInventoryProjectId}
+          onClearInitialProjectId={() => setInitialInventoryProjectId(null)}
+          onReturnToCaller={() => {
+            const caller = popNavEntry();
+            if (caller?.section) {
+              setActiveWorkName(caller.activeWorkName ?? SECTION_NAMES_AR[caller.section]);
+              setActiveSection(caller.section);
+            } else {
+              requestNavigation({ type: 'home' });
+            }
+          }}
         />
       ) : activeSection === 'notes' ? (
         <NotesWorkspace
@@ -3365,7 +3531,56 @@ export default function App() {
           onDeleteCustomFault={handleDeleteCustomFaultSoft}
           onLogOccurrence={handleLogFaultOccurrence}
           onImportCustomFaults={handleImportCustomFaults}
+          userRole={activeRole}
         />
+      ) : activeSection === 'market' ? (
+        <MarketWorkspace
+          showManageShortcut={activeRole === 'company'}
+          onOpenCompanyManage={() => {
+            setActiveWorkName(SECTION_NAMES_AR.company_inventory);
+            setActiveSection('company_inventory');
+          }}
+        />
+      ) : activeSection === 'electricians' ? (
+        <ElectriciansWorkspace
+          authUser={authUser}
+          userRole={activeRole}
+          defaultDisplayName={workshopSettings.ownerDisplayName}
+          defaultPhone={workshopSettings.ownerPhone}
+          defaultGovernorate={workshopSettings.governorate || 'بغداد'}
+          defaultPointPrice={workshopSettings.defaultPointPrice}
+          subscription={subscriptionRecord}
+          onOpenSubscription={() => setShowSubscriptionModal(true)}
+        />
+      ) : activeSection === 'company_inventory' ||
+        activeSection === 'market_manage' ||
+        activeSection === 'orders_inbox' ? (
+        <CompanyInventoryWorkspace
+          initialTab={
+            activeSection === 'market_manage'
+              ? 'manage'
+              : activeSection === 'orders_inbox'
+              ? 'orders'
+              : 'inventory'
+          }
+          authUser={authUser}
+          companyName={workshopSettings.workshopName || workshopSettings.ownerDisplayName}
+          defaultPhone={workshopSettings.ownerPhone}
+          defaultGovernorate={workshopSettings.governorate || 'بغداد'}
+          subscription={subscriptionRecord}
+          onOpenSubscription={() => setShowSubscriptionModal(true)}
+        />
+      ) : activeSection === 'cost_estimator' || activeSection === 'request_electrician' ? (
+        <HomeownerToolsWorkspace
+          mode={activeSection}
+          authUser={authUser}
+          defaultName={workshopSettings.ownerDisplayName}
+          defaultPhone={workshopSettings.ownerPhone}
+          defaultGovernorate={workshopSettings.governorate || 'بغداد'}
+          defaultPointPrice={workshopSettings.defaultPointPrice}
+        />
+      ) : activeSection === 'admin' && isAdminUser ? (
+        <AdminWorkspace />
       ) : activeSection === 'math_calc' ? (
         <MathCalculatorWorkspace />
       ) : (
@@ -4041,7 +4256,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Persistent Global Bottom Task Bar (الرئيسية · المحفوظات · المفضلة · الحاسبة · الإعدادات) */}
+      {/* Persistent Global Bottom Task Bar (الرئيسية · السوق · الكهربائيين · حسابي) */}
       <BottomTaskBar
         activeTab={bottomTab}
         isInWorkspace={isCanvasWorkspace}
@@ -4049,6 +4264,7 @@ export default function App() {
         isAtStartScreen={showStartScreen}
         isCircuitsHubOpen={showStartScreen && showCircuitsHub}
         isMathCalcOpen={!showStartScreen && activeSection === 'math_calc'}
+        activeSection={activeSection}
         onSelectTab={handleSelectBottomTab}
         onOpenMathCalc={handleOpenMathCalcSection}
       />
@@ -4164,6 +4380,80 @@ export default function App() {
 
       {/* In-App Update Notification Banner */}
       <PWAUpdateBanner />
+
+      {/* Export Loading / Toast / Quick Share Overlay */}
+      <ExportFeedbackOverlay />
+
+      {/* First-Launch / Switch Role Modal */}
+      {showRoleModal && (
+        <RoleSelectModal
+          currentRole={workshopSettings.role}
+          allowClose={Boolean(workshopSettings.role)}
+          onSelectRole={handleSelectRole}
+          onClose={() => setShowRoleModal(false)}
+        />
+      )}
+
+      {/* Server-Verified Subscription Modal */}
+      {showSubscriptionModal && (
+        <SubscriptionModal
+          authUser={authUser}
+          userRole={activeRole}
+          subscription={subscriptionRecord}
+          onSubscriptionUpdated={(rec) => setSubscriptionRecord(rec)}
+          onSignInGoogle={handleSignInGoogle}
+          onClose={() => setShowSubscriptionModal(false)}
+        />
+      )}
+
+      {/* Home-only Exit Confirmation Modal (icon-only Check / X) */}
+      {showExitConfirm && (
+        <div
+          className="fixed inset-0 z-[220] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setShowExitConfirm(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-5 text-center space-y-4 shadow-2xl"
+          >
+            <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+              تأكيد الخروج من التطبيق؟
+            </h3>
+            <div className="flex items-center justify-center gap-4">
+              <button
+                type="button"
+                aria-label="تأكيد الخروج"
+                title="تأكيد الخروج"
+                onClick={() => {
+                  setShowExitConfirm(false);
+                  try {
+                    const cap = (window as unknown as { Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } } }).Capacitor;
+                    if (cap?.Plugins?.App?.exitApp) {
+                      cap.Plugins.App.exitApp();
+                    } else {
+                      window.history.back();
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="min-w-[52px] min-h-[52px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center shadow-md cursor-pointer"
+              >
+                <Check className="w-6 h-6" />
+              </button>
+              <button
+                type="button"
+                aria-label="إلغاء والبقاء بالتطبيق"
+                title="إلغاء"
+                onClick={() => setShowExitConfirm(false)}
+                className="min-w-[52px] min-h-[52px] rounded-2xl bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow-md cursor-pointer"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -131,11 +131,19 @@ export const QuickFabMenu: React.FC<QuickFabMenuProps> = ({ onTriggerAction }) =
   const isKeyboardOpen = useKeyboardOpen();
   const [items, setItems] = useState<QuickFabItem[]>(loadFabItems);
   const [isOpen, setIsOpen] = useState(false);
+  const [isEditMode, setIsEditMode] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showEditor, setShowEditor] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [newAction, setNewAction] = useState<QuickFabActionId>('faults');
   const [newLabel, setNewLabel] = useState('');
   const [newColor, setNewColor] = useState<QuickFabColor>('blue');
+
+  const holdTimerRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const draggingIdRef = useRef<string | null>(null);
+  const pointerStartYRef = useRef<number>(0);
 
   useEffect(() => {
     try {
@@ -145,10 +153,24 @@ export const QuickFabMenu: React.FC<QuickFabMenuProps> = ({ onTriggerAction }) =
     }
   }, [items]);
 
-  useSubBackHandler(isOpen || showEditor, () => {
+  useEffect(() => {
+    if (!isOpen) {
+      setIsEditMode(false);
+      setDraggingId(null);
+      draggingIdRef.current = null;
+    }
+  }, [isOpen]);
+
+  useSubBackHandler(isOpen || showEditor || isEditMode, () => {
     if (showEditor) {
       setShowEditor(false);
       setEditingId(null);
+      return true;
+    }
+    if (isEditMode) {
+      setIsEditMode(false);
+      setDraggingId(null);
+      draggingIdRef.current = null;
       return true;
     }
     if (isOpen) {
@@ -158,9 +180,87 @@ export const QuickFabMenu: React.FC<QuickFabMenuProps> = ({ onTriggerAction }) =
     return false;
   });
 
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
   const handleSelectItem = (item: QuickFabItem) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (isEditMode) return;
     setIsOpen(false);
     onTriggerAction(item.action);
+  };
+
+  const handleItemPointerDown = (itemId: string, e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    suppressClickRef.current = false;
+    pointerStartYRef.current = e.clientY;
+    if (isEditMode) {
+      draggingIdRef.current = itemId;
+      setDraggingId(itemId);
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+    clearHoldTimer();
+    holdTimerRef.current = window.setTimeout(() => {
+      suppressClickRef.current = true;
+      setIsEditMode(true);
+      draggingIdRef.current = itemId;
+      setDraggingId(itemId);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(25);
+      }
+    }, 420);
+  };
+
+  const handleItemPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const activeDragId = draggingIdRef.current;
+    if (!activeDragId) {
+      if (Math.abs(e.clientY - pointerStartYRef.current) > 10) {
+        clearHoldTimer();
+      }
+      return;
+    }
+    const y = e.clientY;
+    let targetId: string | null = null;
+    for (const it of items) {
+      if (it.id === activeDragId) continue;
+      const el = itemRefs.current[it.id];
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (y >= r.top && y <= r.bottom) {
+        targetId = it.id;
+        break;
+      }
+    }
+    if (targetId) {
+      setItems((prev) => {
+        const fromIdx = prev.findIndex((x) => x.id === activeDragId);
+        const toIdx = prev.findIndex((x) => x.id === targetId);
+        if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
+        const next = [...prev];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        return next;
+      });
+    }
+  };
+
+  const handleItemPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    clearHoldTimer();
+    if (draggingIdRef.current) {
+      draggingIdRef.current = null;
+      setDraggingId(null);
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
   };
 
   const handleMove = (index: number, dir: -1 | 1) => {
@@ -212,40 +312,91 @@ export const QuickFabMenu: React.FC<QuickFabMenuProps> = ({ onTriggerAction }) =
       {!isKeyboardOpen && (
       <div className="fixed bottom-20 left-3 z-40 flex flex-col items-start gap-2 print:hidden">
         {isOpen && (
-          <div className="flex flex-col items-start gap-2 mb-1 animate-popover-in">
-            {/* Customize / Add / Edit Button */}
-            <button
-              type="button"
-              onClick={() => {
-                setIsOpen(false);
-                setShowEditor(true);
-              }}
-              className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-full bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 shadow-lg text-xs font-extrabold cursor-pointer active:scale-95 transition-transform"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>تعديل / إضافة</span>
-            </button>
+          <div className="flex flex-col items-start gap-2.5 mb-1 animate-popover-in">
+            {/* Edit Mode Top Bar: Add (+) button + Done (✓) button */}
+            {isEditMode && (
+              <div className="flex items-center gap-2 mb-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEditor(true);
+                  }}
+                  title="إضافة عنصر جديد"
+                  aria-label="إضافة عنصر جديد"
+                  className="w-10 h-10 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg flex items-center justify-center border border-emerald-300 cursor-pointer active:scale-95 transition-transform"
+                >
+                  <Plus className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditMode(false);
+                    setDraggingId(null);
+                    draggingIdRef.current = null;
+                  }}
+                  title="إنهاء التعديل"
+                  aria-label="إنهاء التعديل"
+                  className="w-10 h-10 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-950 shadow-lg flex items-center justify-center border border-white/40 cursor-pointer active:scale-95 transition-transform"
+                >
+                  <Check className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
             {items.map((item) => {
               const meta = ACTION_CATALOG[item.action];
               const Icon = meta.icon;
               const style = COLOR_STYLES[item.color] ?? COLOR_STYLES.blue;
+              const isDragging = draggingId === item.id;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => handleSelectItem(item)}
-                  className="group flex items-center gap-2.5 cursor-pointer active:scale-95 transition-transform"
+                  ref={(el) => {
+                    itemRefs.current[item.id] = el;
+                  }}
+                  onPointerDown={(e) => handleItemPointerDown(item.id, e)}
+                  onPointerMove={handleItemPointerMove}
+                  onPointerUp={handleItemPointerUpOrCancel}
+                  onPointerCancel={handleItemPointerUpOrCancel}
+                  onContextMenu={(e) => e.preventDefault()}
+                  className={`relative select-none flex items-center gap-2.5 transition-transform ${
+                    isEditMode ? 'touch-none cursor-grab active:cursor-grabbing' : ''
+                  } ${isDragging ? 'scale-105 z-50 opacity-90' : isEditMode ? 'animate-pulse' : ''}`}
                 >
-                  <span
-                    className={`w-10 h-10 rounded-full ${style.bg} shadow-lg flex items-center justify-center border border-white/30 shrink-0`}
+                  {isEditMode && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRemove(item.id);
+                      }}
+                      title={`حذف ${item.label}`}
+                      aria-label={`حذف ${item.label}`}
+                      className="absolute -top-2 -right-2 z-10 w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-md border border-white cursor-pointer"
+                    >
+                      <X className="w-3 h-3 stroke-[3]" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectItem(item)}
+                    className={`group flex items-center gap-2.5 ${
+                      isEditMode ? 'pointer-events-none' : 'cursor-pointer active:scale-95'
+                    } transition-transform`}
                   >
-                    <Icon className="w-4 h-4" />
-                  </span>
-                  <span className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white text-xs font-extrabold shadow-md whitespace-nowrap">
-                    {item.label}
-                  </span>
-                </button>
+                    <span
+                      className={`w-10 h-10 rounded-full ${style.bg} shadow-lg flex items-center justify-center border shrink-0 ${
+                        isEditMode ? 'border-white ring-2 ring-blue-400/70' : 'border-white/30'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white text-xs font-extrabold shadow-md whitespace-nowrap">
+                      {item.label}
+                    </span>
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -498,10 +649,11 @@ export const QuickFabMenu: React.FC<QuickFabMenuProps> = ({ onTriggerAction }) =
                   <button
                     type="button"
                     onClick={handleAddNewItem}
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer shrink-0"
+                    title="إضافة عنصر"
+                    aria-label="إضافة عنصر"
+                    className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center cursor-pointer shrink-0"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>إضافة</span>
+                    <Plus className="w-4 h-4" />
                   </button>
                 </div>
               </div>

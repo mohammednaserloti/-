@@ -14,6 +14,7 @@ export default defineConfig(() => {
         registerType: 'prompt',
         injectRegister: false,
         includeAssets: [
+          'icon.svg',
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
@@ -21,9 +22,9 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'ورشة الكهربائي — المحاكي والتصميم الهندسي',
-          short_name: 'الكهربائي',
-          description: 'برنامج ورشة الكهربائي التعليمي والهندسي يعمل بدون إنترنت بواجهة عربية سهلة.',
+          name: 'كهربجي — المحاكي والتصميم الهندسي',
+          short_name: 'كهربجي',
+          description: 'برنامج كهربجي التعليمي والهندسي من إضاءة بلس - Light Plus يعمل بدون إنترنت بواجهة عربية سهلة.',
           lang: 'ar',
           dir: 'rtl',
           theme_color: '#1e3a8a',

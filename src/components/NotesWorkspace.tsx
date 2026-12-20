@@ -261,17 +261,17 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
       className="relative flex-1 min-h-0 flex flex-col bg-[#eef5ff] dark:bg-[#181c22] overflow-hidden"
       onClick={() => setShowTemplatesMenu(false)}
     >
-      {/* Single-Row Icon Toolbar */}
-      <div className="shrink-0 bg-[#f4f8ff] dark:bg-[#1c222b] border-b border-blue-200/70 dark:border-[#2c3442] px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+      {/* Single-Row Compact Icon-Only Toolbar */}
+      <div className="shrink-0 bg-[#f4f8ff] dark:bg-[#1c222b] border-b border-blue-200/70 dark:border-[#2c3442] px-2.5 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
         {/* Add Note */}
         <button
           type="button"
           onClick={() => onOpenQuickAdd(null)}
           title="إضافة ملاحظة جديدة"
-          className="h-9 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-display font-bold text-xs flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer active:scale-95 transition-transform"
+          aria-label="إضافة ملاحظة جديدة"
+          className="h-8 w-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow-xs shrink-0 cursor-pointer active:scale-95 transition-transform"
         >
           <Plus className="w-4 h-4" />
-          <span>ملاحظة</span>
         </button>
 
         {/* Quick Templates Dropdown */}
@@ -280,15 +280,14 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
             type="button"
             onClick={() => setShowTemplatesMenu((v) => !v)}
             title="قوالب جاهزة"
-            className={`h-9 px-2.5 rounded-xl border flex items-center gap-1 text-xs font-bold cursor-pointer transition-colors ${
+            aria-label="قوالب جاهزة"
+            className={`h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
               showTemplatesMenu
                 ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-400'
+                : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-amber-500 hover:border-blue-400'
             }`}
           >
-            <Sparkles className="w-4 h-4 text-amber-500" />
-            <span className="hidden sm:inline">قوالب</span>
-            <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+            <Sparkles className="w-3.5 h-3.5" />
           </button>
 
           {showTemplatesMenu && (
@@ -318,13 +317,13 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
           type="button"
           onClick={() => setShowFilterDrawer(true)}
           title="تصفية وبحث متقدم"
-          className={`relative h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+          className={`relative h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
             activeFiltersCount > 0
               ? 'bg-blue-600 border-blue-500 text-white'
               : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-400'
           }`}
         >
-          <Filter className="w-4 h-4" />
+          <Filter className="w-3.5 h-3.5" />
           {activeFiltersCount > 0 && (
             <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold flex items-center justify-center">
               {activeFiltersCount}
@@ -337,13 +336,14 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
           type="button"
           onClick={() => setShowDone((v) => !v)}
           title={showDone ? 'إخفاء الملاحظات المنجزة' : 'إظهار الملاحظات المنجزة'}
-          className={`h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+          aria-label={showDone ? 'إخفاء الملاحظات المنجزة' : 'إظهار الملاحظات المنجزة'}
+          className={`h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
             !showDone
               ? 'bg-emerald-600 border-emerald-500 text-white'
               : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-400'
           }`}
         >
-          {showDone ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+          {showDone ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
         </button>
 
         {/* Export PDF */}
@@ -351,9 +351,10 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
           type="button"
           onClick={handleExportPdf}
           title="تصدير الملاحظات الظاهرة كملف PDF"
-          className="h-9 w-9 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 hover:border-blue-500 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+          aria-label="تصدير الملاحظات الظاهرة كملف PDF"
+          className="h-8 w-8 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 hover:border-blue-500 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
         >
-          <Download className="w-4 h-4" />
+          <Download className="w-3.5 h-3.5" />
         </button>
 
         {/* Compact Live Summary */}

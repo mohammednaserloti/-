@@ -11,7 +11,15 @@ export type AppSectionId =
   | 'inventory'
   | 'notes'
   | 'faults'
-  | 'math_calc';
+  | 'math_calc'
+  | 'market'
+  | 'electricians'
+  | 'company_inventory'
+  | 'market_manage'
+  | 'orders_inbox'
+  | 'cost_estimator'
+  | 'request_electrician'
+  | 'admin';
 
 export interface SavedProjectMeta {
   id: string;
@@ -49,6 +57,14 @@ export const SECTION_NAMES_AR: Record<AppSectionId, string> = {
   notes: 'الملاحظات',
   faults: 'الأعطال الكهربائية',
   math_calc: 'الحاسبة الرياضية',
+  market: 'السوق',
+  electricians: 'الكهربائيين',
+  company_inventory: 'جرد الشركة',
+  market_manage: 'إدارة منشورات السوق',
+  orders_inbox: 'الطلبات والرسائل الواردة',
+  cost_estimator: 'حاسبة تقدير التكلفة',
+  request_electrician: 'طلب كهربائي',
+  admin: 'لوحة المشرف',
 };
 
 export function normalizeCustomerKey(name?: string): string {

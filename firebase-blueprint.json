@@ -2,66 +2,154 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Account owner profile and personal workshop preferences stored privately per authenticated user.",
+      "description": "Account owner profile, selected role, and personal workshop preferences stored privately per authenticated user.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "description": "Firebase Auth UID of the account owner.",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Account owner display name.",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "email": {
-          "type": "string",
-          "format": "email",
-          "description": "Account owner email address.",
-          "minLength": 3,
-          "maxLength": 160
-        },
-        "phone": {
-          "type": "string",
-          "description": "Optional workshop phone number.",
-          "maxLength": 32
-        },
-        "workshopName": {
-          "type": "string",
-          "description": "Optional custom workshop or business title.",
-          "maxLength": 100
-        },
-        "defaultPaperSize": {
-          "type": "string",
-          "enum": ["A4", "A3"],
-          "description": "Default engineering sheet paper size."
-        },
-        "defaultPointPrice": {
-          "type": "number",
-          "description": "Default electrical point price."
-        },
-        "currencyLabel": {
-          "type": "string",
-          "description": "Display currency label.",
-          "maxLength": 24
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of the last update."
-        }
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "workshopName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["electrician", "company", "homeowner"] },
+        "governorate": { "type": "string", "maxLength": 40 },
+        "defaultPaperSize": { "type": "string", "enum": ["A4", "A3"] },
+        "defaultPointPrice": { "type": "number" },
+        "currencyLabel": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "email", "updatedAt"]
+    },
+    "ElectricianProfile": {
+      "title": "ElectricianProfile",
+      "description": "Public directory profile managed by the electrician themselves; verification and subscription flags managed by admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "publicContactConsent": { "type": "boolean" },
+        "governorate": { "type": "string", "maxLength": 40 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "pointPrice": { "type": "number" },
+        "isAvailable": { "type": "boolean" },
+        "isVerified": { "type": "boolean" },
+        "subscriptionActive": { "type": "boolean" },
+        "subscriptionExpiresAt": { "type": "number" },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "displayName", "governorate", "updatedAt"]
+    },
+    "MarketListing": {
+      "title": "MarketListing",
+      "description": "Public marketplace electrical material listing owned by a company account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "companyName": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "priceIqd": { "type": "number" },
+        "quantity": { "type": "number" },
+        "governorate": { "type": "string", "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "subscriptionActive": { "type": "boolean" },
+        "subscriptionExpiresAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "title", "priceIqd", "governorate", "active", "updatedAt"]
+    },
+    "ServiceRequest": {
+      "title": "ServiceRequest",
+      "description": "Service request sent by a homeowner to an electrician, company, or open pool.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["electrician", "company", "open"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["open", "seen", "done"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "fromUid", "targetType", "title", "status", "createdAt"]
+    },
+    "FaultSubmission": {
+      "title": "FaultSubmission",
+      "description": "Fault entry submitted by an electrician and moderated by admin before public display.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "submittedByUid": { "type": "string" },
+        "titleAr": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "submittedByUid", "titleAr", "status", "createdAt"]
+    },
+    "ContentReport": {
+      "title": "ContentReport",
+      "description": "User-submitted report against a market listing, fault, or electrician profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "reporterUid": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["market_listing", "fault", "electrician"] },
+        "targetId": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "reporterUid", "targetType", "targetId", "status", "createdAt"]
+    },
+    "CloudBackup": {
+      "title": "CloudBackup",
+      "description": "Serialized weekly or manual backup of a user's workshop local storage records stored privately under their user document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "itemCount": { "type": "number" },
+        "payloadJson": { "type": "string", "maxLength": 760000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "version", "createdAtMs", "itemCount", "payloadJson", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private owner-only user profile and workshop preferences."
+      "description": "Private owner-only user profile, role, and workshop preferences."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/CloudBackup" },
+      "description": "Private owner-only cloud backup snapshot for automatic weekly backup and restore."
+    },
+    "/electrician_profiles/{uid}": {
+      "schema": { "$ref": "#/entities/ElectricianProfile" },
+      "description": "Public directory of electricians; owners edit own profile (cannot self-verify)."
+    },
+    "/electrician_ratings/{ratingId}": {
+      "description": "Ratings left by authenticated homeowners."
+    },
+    "/market_listings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketListing" },
+      "description": "Public electrical materials marketplace; companies edit/delete only their own listings."
+    },
+    "/service_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ServiceRequest" },
+      "description": "Homeowner requests to electricians or companies."
+    },
+    "/fault_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/FaultSubmission" },
+      "description": "Electrician-submitted faults requiring admin approval before appearing publicly."
+    },
+    "/content_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ContentReport" },
+      "description": "Moderation reports visible only to admin."
     }
   }
 }

@@ -1,4 +1,8 @@
 import { AppSectionId } from './projectStore';
+import type { UserRole } from '../types/roles';
+import { APP_NAME } from '../config/branding';
+
+export type FontSizeScale = 'sm' | 'md' | 'lg';
 
 export interface WorkshopSettings {
   workshopName: string;
@@ -8,6 +12,16 @@ export interface WorkshopSettings {
   defaultPointPrice: number;
   currencyLabel: string;
   showQuickFab: boolean;
+  role?: UserRole | null;
+  governorate?: string;
+  avatarDataUrl?: string;
+  coverDataUrl?: string;
+  bio?: string;
+  publicContactConsent?: boolean;
+  isAvailable?: boolean;
+  fontSizeScale?: FontSizeScale;
+  weeklyAutoBackupEnabled?: boolean;
+  lastCloudBackupAt?: number;
 }
 
 const SETTINGS_STORAGE_KEY = 'electrician_workshop_settings_v1';
@@ -15,13 +29,23 @@ const FAVORITE_SECTIONS_KEY = 'electrician_favorite_sections_v1';
 const FAVORITE_PROJECTS_KEY = 'electrician_favorite_projects_v1';
 
 export const DEFAULT_WORKSHOP_SETTINGS: WorkshopSettings = {
-  workshopName: 'ورشة الكهربائي',
+  workshopName: APP_NAME,
   ownerDisplayName: 'كهربائي محترف',
   ownerPhone: '',
   defaultPaperSize: 'A4',
   defaultPointPrice: 5000,
   currencyLabel: 'د.ع',
   showQuickFab: true,
+  role: null,
+  governorate: 'بغداد',
+  avatarDataUrl: '',
+  coverDataUrl: '',
+  bio: '',
+  publicContactConsent: false,
+  isAvailable: true,
+  fontSizeScale: 'md',
+  weeklyAutoBackupEnabled: true,
+  lastCloudBackupAt: 0,
 };
 
 export function loadWorkshopSettings(): WorkshopSettings {
@@ -111,13 +135,13 @@ export function exportAllWorkshopBackup(): void {
   } catch {
     // ignore
   }
-  const blob = new Blob([JSON.stringify({ app: 'electrician-workshop-backup', createdAt: Date.now(), data: dump }, null, 2)], {
+  const blob = new Blob([JSON.stringify({ app: 'kahrabji-backup', createdAt: Date.now(), data: dump }, null, 2)], {
     type: 'application/json',
   });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `workshop_backup_${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `kahrabji_backup_${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
