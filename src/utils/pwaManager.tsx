@@ -22,8 +22,7 @@ type UpdatePhase =
   | 'downloading'
   | 'permission_needed'
   | 'installing'
-  | 'error'
-  | 'legacy_fallback';
+  | 'error';
 
 interface DownloadProgressEvent {
   phase: 'downloading' | 'permission_needed' | 'installing' | 'cancelled' | 'error';
@@ -64,7 +63,6 @@ interface PWAState {
   downloadedBytes: number;
   totalBytes: number;
   canInstallPendingApk: boolean;
-  legacyExternalFallbackUrl: string | null;
   isOnline: boolean;
   isInstalled: boolean;
   isNativeApk: boolean;
@@ -86,14 +84,25 @@ const nativeApk = (() => {
   }
 })();
 
-const hasNativeInAppUpdater = (() => {
+function isNativeUpdaterAvailable(): boolean {
   if (!nativeApk) return false;
   try {
-    return Capacitor.isPluginAvailable('InAppUpdater');
+    if (Capacitor.isPluginAvailable('InAppUpdater')) return true;
+    const capWin = (
+      window as Window & {
+        Capacitor?: {
+          PluginHeaders?: { name?: string }[];
+          Plugins?: Record<string, unknown>;
+        };
+      }
+    ).Capacitor;
+    if (capWin?.PluginHeaders?.some((h) => h.name === 'InAppUpdater')) return true;
+    if (capWin?.Plugins && 'InAppUpdater' in capWin.Plugins) return true;
+    return false;
   } catch {
     return false;
   }
-})();
+}
 
 const state: PWAState = {
   needRefresh: false,
@@ -106,7 +115,6 @@ const state: PWAState = {
   downloadedBytes: 0,
   totalBytes: 0,
   canInstallPendingApk: false,
-  legacyExternalFallbackUrl: null,
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   isInstalled:
     nativeApk ||
@@ -141,7 +149,6 @@ let swRegistration: ServiceWorkerRegistration | undefined;
 let updateSWFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
 let progressListenerBound = false;
 let awaitingInstallPermission = false;
-let legacyAbortController: AbortController | null = null;
 
 function notify() {
   listeners.forEach((fn) => fn());
@@ -158,7 +165,7 @@ function formatBytesMB(bytes: number): string {
 }
 
 function ensureNativeProgressListener(): void {
-  if (!hasNativeInAppUpdater || progressListenerBound) return;
+  if (!isNativeUpdaterAvailable() || progressListenerBound) return;
   progressListenerBound = true;
   void InAppUpdater.addListener('downloadProgress', (ev) => {
     if (ev.phase === 'downloading') {
@@ -173,7 +180,6 @@ function ensureNativeProgressListener(): void {
         downloadProgress: pct,
         downloadedBytes: ev.downloadedBytes || 0,
         totalBytes: ev.totalBytes || 0,
-        legacyExternalFallbackUrl: null,
         statusMessage: `جاري تنزيل التحديث داخل التطبيق... ${sizeText}`,
       });
     } else if (ev.phase === 'permission_needed') {
@@ -271,7 +277,6 @@ async function checkGitHubApkRelease(manual: boolean): Promise<void> {
         lastCheckedAt: nowStr,
         apkLatestVersion: tag,
         apkUpdateUrl: apkAsset.browser_download_url,
-        legacyExternalFallbackUrl: null,
         ...(isNewAsset
           ? {
               canInstallPendingApk: false,
@@ -313,7 +318,7 @@ export function initPWAManager(): void {
       if (
         document.visibilityState === 'visible' &&
         awaitingInstallPermission &&
-        hasNativeInAppUpdater
+        isNativeUpdaterAvailable()
       ) {
         void InAppUpdater.canInstallPackages()
           .then(({ allowed, hasPendingApk }) => {
@@ -480,72 +485,12 @@ export async function checkForInternalUpdate(): Promise<void> {
   }
 }
 
-async function tryLegacyInAppBlobDownload(url: string): Promise<boolean> {
-  const controller = new AbortController();
-  legacyAbortController = controller;
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok || !res.body) return false;
-
-    const total = Number(res.headers.get('content-length') || 0);
-    const reader = res.body.getReader();
-    const chunks: BlobPart[] = [];
-    let received = 0;
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        received += value.length;
-        const pct = total > 0 ? Math.min(99, Math.round((received * 100) / total)) : 0;
-        const sizeText =
-          total > 0
-            ? `${formatBytesMB(received)} / ${formatBytesMB(total)} (${pct}%)`
-            : formatBytesMB(received);
-        setState({
-          updating: true,
-          updatePhase: 'downloading',
-          downloadProgress: pct,
-          downloadedBytes: received,
-          totalBytes: total,
-          statusMessage: `جاري تنزيل التحديث داخل التطبيق... ${sizeText}`,
-        });
-      }
-    }
-
-    const blob = new Blob(chunks, { type: 'application/vnd.android.package-archive' });
-    const blobUrl = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = blobUrl;
-    link.download = 'warshat-alkahrabai.apk';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-
-    setState({
-      updating: false,
-      updatePhase: 'installing',
-      downloadProgress: 100,
-      statusMessage: 'تم تنزيل ملف التحديث — افتحه لتثبيت النسخة الداعمة للتحديث الداخلي',
-    });
-    return true;
-  } catch {
-    return false;
-  } finally {
-    if (legacyAbortController === controller) {
-      legacyAbortController = null;
-    }
-  }
-}
-
 export async function applyInternalUpdate(): Promise<void> {
   if (nativeApk && state.apkUpdateUrl) {
     ensureNativeProgressListener();
 
     // Native in-app APK updater (no external browser / link redirect)
-    if (hasNativeInAppUpdater) {
+    if (isNativeUpdaterAvailable()) {
       if (state.canInstallPendingApk) {
         setState({
           updating: true,
@@ -583,7 +528,6 @@ export async function applyInternalUpdate(): Promise<void> {
         downloadProgress: 0,
         downloadedBytes: 0,
         totalBytes: 0,
-        legacyExternalFallbackUrl: null,
         statusMessage: 'جاري تجهيز تنزيل التحديث داخل التطبيق...',
       });
 
@@ -619,37 +563,24 @@ export async function applyInternalUpdate(): Promise<void> {
             statusMessage: 'تم إلغاء تنزيل التحديث',
           });
         }
-      } catch {
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : '';
         setState({
           updating: false,
           updatePhase: 'error',
-          statusMessage: 'تعذر تنزيل التحديث داخل التطبيق — تأكد من الاتصال وحاول مجدداً',
+          statusMessage: reason
+            ? `تعذر تنزيل التحديث: ${reason}`
+            : 'تعذر تنزيل التحديث داخل التطبيق — تأكد من الاتصال وحاول مجدداً',
         });
       }
       return;
     }
 
-    // Older APK build without native plugin: try in-app blob download first; never auto-redirect externally
     setState({
-      updating: true,
-      updatePhase: 'downloading',
-      downloadProgress: 0,
-      downloadedBytes: 0,
-      totalBytes: 0,
-      legacyExternalFallbackUrl: null,
-      statusMessage: 'جاري محاولة تنزيل التحديث داخل التطبيق...',
+      updating: false,
+      updatePhase: 'error',
+      statusMessage: 'المثبّت الداخلي غير متاح في هذه النسخة — حدّث التطبيق بأحدث إصدار APK.',
     });
-
-    const blobOk = await tryLegacyInAppBlobDownload(state.apkUpdateUrl);
-    if (!blobOk) {
-      setState({
-        updating: false,
-        updatePhase: 'legacy_fallback',
-        legacyExternalFallbackUrl: state.apkUpdateUrl,
-        statusMessage:
-          'نسختك الحالية قديمة ولا تدعم المثبّت الداخلي بعد — حمّل هذا التحديث لمرة واحدة لتفعيله تلقائياً مستقبلاً',
-      });
-    }
     return;
   }
 
@@ -669,11 +600,7 @@ export async function applyInternalUpdate(): Promise<void> {
 }
 
 export async function cancelInternalUpdate(): Promise<void> {
-  if (legacyAbortController) {
-    legacyAbortController.abort();
-    legacyAbortController = null;
-  }
-  if (hasNativeInAppUpdater) {
+  if (isNativeUpdaterAvailable()) {
     try {
       await InAppUpdater.cancelDownload();
     } catch {
@@ -745,8 +672,6 @@ export const PWAUpdateBanner: React.FC = () => {
   const isDownloading = pwa.updatePhase === 'downloading';
   const showInstallBtn =
     pwa.canInstallPendingApk || pwa.updatePhase === 'permission_needed';
-  const showLegacyLink =
-    pwa.updatePhase === 'legacy_fallback' && Boolean(pwa.legacyExternalFallbackUrl);
 
   return (
     <div
@@ -782,28 +707,6 @@ export const PWAUpdateBanner: React.FC = () => {
           >
             <X className="w-4 h-4" />
           </button>
-        ) : showLegacyLink ? (
-          <>
-            <a
-              href={pwa.legacyExternalFallbackUrl!}
-              download="warshat-alkahrabai.apk"
-              rel="noopener noreferrer"
-              title="تنزيل التحديث"
-              aria-label="تنزيل التحديث"
-              className="w-9 h-9 rounded-xl bg-white text-blue-700 hover:bg-blue-50 flex items-center justify-center shrink-0 cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-            </a>
-            <button
-              type="button"
-              onClick={dismissUpdateNotice}
-              title="لاحقاً"
-              aria-label="لاحقاً"
-              className="w-8 h-8 rounded-lg hover:bg-white/15 text-blue-100 flex items-center justify-center cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </>
         ) : (
           <>
             <button
@@ -924,8 +827,6 @@ export const PWAStatusSettingsCard: React.FC = () => {
   const isDownloading = pwa.updatePhase === 'downloading';
   const showInstallPendingBtn =
     pwa.canInstallPendingApk || pwa.updatePhase === 'permission_needed';
-  const showLegacyLink =
-    pwa.updatePhase === 'legacy_fallback' && Boolean(pwa.legacyExternalFallbackUrl);
 
   const handleInstall = async () => {
     const res = await triggerAndroidInstall();
@@ -984,6 +885,30 @@ export const PWAStatusSettingsCard: React.FC = () => {
           </div>
         </div>
 
+        {pwa.isNativeApk && (
+          <div
+            className={`px-2.5 py-2 rounded-xl text-[11px] font-bold flex items-center gap-2 border ${
+              isNativeUpdaterAvailable()
+                ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+            }`}
+          >
+            {isNativeUpdaterAvailable() ? (
+              <>
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>المثبّت الداخلي للتحديثات مفعّل في هذه النسخة ✓</span>
+              </>
+            ) : (
+              <>
+                <Download className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  هذه النسخة المثبتة قديمة ولا تحتوي على المثبّت الداخلي — ثبّت أحدث APK من GitHub مرة واحدة فقط لتفعيله.
+                </span>
+              </>
+            )}
+          </div>
+        )}
+
         {pwa.statusMessage && (
           <div
             className={`p-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
@@ -1039,18 +964,6 @@ export const PWAStatusSettingsCard: React.FC = () => {
               <X className="w-4 h-4" />
               <span>إلغاء تنزيل التحديث</span>
             </button>
-          ) : showLegacyLink ? (
-            <a
-              href={pwa.legacyExternalFallbackUrl!}
-              download="warshat-alkahrabai.apk"
-              rel="noopener noreferrer"
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer shadow-xs ${
-                pwa.isInstalled ? 'sm:col-span-2' : ''
-              }`}
-            >
-              <Download className="w-4 h-4" />
-              <span>تنزيل التحديث لمرة واحدة لتفعيل المثبّت الداخلي</span>
-            </a>
           ) : pwa.needRefresh ? (
             <button
               type="button"
