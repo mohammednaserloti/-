@@ -41,6 +41,10 @@ import {
   Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import {
+  NativeGoogleAuthConfigError,
+  signInWithGoogleViaBrowser,
+} from '../firebase';
 import { EXERCISES } from '../data/exercises';
 import { PANEL_EXAMPLES } from '../data/panelPresets';
 import { PLC_EXERCISES } from '../data/plcExercises';
@@ -504,6 +508,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const [cloudBusy, setCloudBusy] = useState(false);
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
   const [settingsMsgIsError, setSettingsMsgIsError] = useState(false);
+  const [pendingSha1Config, setPendingSha1Config] = useState<{
+    sha1: string;
+    packageName: string;
+  } | null>(null);
   const [settingsSubPage, setSettingsSubPage] = useState<
     null | 'account_settings' | 'general_settings' | 'backup_restore' | 'about'
   >(null);
@@ -2130,16 +2138,69 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-3">
             {settingsMsg && (
               <div
-                className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-extrabold flex items-start gap-2 shadow-sm leading-relaxed ${
+                className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-sm leading-relaxed space-y-2 ${
                   settingsMsgIsError ? 'bg-rose-600' : 'bg-emerald-600'
                 }`}
               >
-                {settingsMsgIsError ? (
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                ) : (
-                  <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2">
+                  {settingsMsgIsError ? (
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="flex-1">{settingsMsg}</span>
+                  {pendingSha1Config && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsMsg(null);
+                        setSettingsMsgIsError(false);
+                        setPendingSha1Config(null);
+                      }}
+                      className="p-0.5 rounded bg-white/15 hover:bg-white/25 cursor-pointer shrink-0"
+                      aria-label="إغلاق"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                {pendingSha1Config && (
+                  <div className="rounded-lg bg-black/25 p-2 space-y-1.5 text-[11px] font-bold">
+                    <div dir="ltr" className="font-mono-tech break-all text-white/95 select-all">
+                      {pendingSha1Config.sha1 || pendingSha1Config.packageName}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pendingSha1Config.sha1 && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(pendingSha1Config.sha1);
+                            } catch {
+                              // ignore clipboard errors
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white text-rose-700 font-extrabold cursor-pointer"
+                        >
+                          نسخ SHA-1
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await signInWithGoogleViaBrowser();
+                          } catch {
+                            // keep banner visible
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white font-extrabold cursor-pointer"
+                      >
+                        الدخول عبر المتصفح (بديل)
+                      </button>
+                    </div>
+                  </div>
                 )}
-                <span className="flex-1">{settingsMsg}</span>
               </div>
             )}
 
@@ -2198,19 +2259,29 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             setAuthBusy(true);
                             setSettingsMsg(null);
                             setSettingsMsgIsError(false);
+                            setPendingSha1Config(null);
                             try {
                               await onSignInGoogle();
                             } catch (err) {
-                              const msg =
-                                err instanceof Error && err.message
-                                  ? err.message
-                                  : 'تعذر تسجيل الدخول بـ Google — يمكنك العمل محلياً';
-                              setSettingsMsgIsError(true);
-                              setSettingsMsg(msg);
-                              window.setTimeout(() => {
-                                setSettingsMsg(null);
-                                setSettingsMsgIsError(false);
-                              }, 8000);
+                              if (err instanceof NativeGoogleAuthConfigError) {
+                                setSettingsMsgIsError(true);
+                                setSettingsMsg(err.message);
+                                setPendingSha1Config({
+                                  sha1: err.sha1,
+                                  packageName: err.packageName,
+                                });
+                              } else {
+                                const msg =
+                                  err instanceof Error && err.message
+                                    ? err.message
+                                    : 'تعذر تسجيل الدخول بـ Google — يمكنك العمل محلياً';
+                                setSettingsMsgIsError(true);
+                                setSettingsMsg(msg);
+                                window.setTimeout(() => {
+                                  setSettingsMsg(null);
+                                  setSettingsMsgIsError(false);
+                                }, 8000);
+                              }
                             } finally {
                               setAuthBusy(false);
                             }

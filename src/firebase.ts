@@ -29,6 +29,13 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 interface NativeGoogleAuthPlugin {
+  signIn(options: { serverClientId: string }): Promise<{
+    idToken: string;
+    email?: string;
+    displayName?: string;
+    method?: string;
+  }>;
+  getAppSignatureInfo(): Promise<{ packageName: string; sha1: string }>;
   openAuthUrl(options: { url: string }): Promise<{ opened: boolean }>;
   getPendingCallback(): Promise<{ url: string | null }>;
   clearPendingCallback(): Promise<{ cleared: boolean }>;
@@ -39,6 +46,17 @@ interface NativeGoogleAuthPlugin {
 }
 
 const NativeGoogleAuth = registerPlugin<NativeGoogleAuthPlugin>('NativeGoogleAuth');
+
+export class NativeGoogleAuthConfigError extends Error {
+  public readonly sha1: string;
+  public readonly packageName: string;
+  constructor(message: string, sha1: string, packageName: string) {
+    super(message);
+    this.name = 'NativeGoogleAuthConfigError';
+    this.sha1 = sha1;
+    this.packageName = packageName;
+  }
+}
 
 const NATIVE_AUTH_NONCE_KEY = 'kahrabji_native_auth_nonce_v1';
 const NATIVE_AUTH_TS_KEY = 'kahrabji_native_auth_ts_v1';
@@ -314,24 +332,85 @@ export function subscribeToAuth(callback: (user: User | null) => void): () => vo
   return onAuthStateChanged(auth, callback);
 }
 
+export async function signInWithGoogleViaBrowser(): Promise<void> {
+  ensureNativeAuthCallbackListener();
+  const nonce = generateSecureNonce();
+  savePendingNativeNonce(nonce);
+  const bridgeUrl = buildApiUrl(`/?nativeAuth=1&nonce=${encodeURIComponent(nonce)}`);
+  await NativeGoogleAuth.openAuthUrl({ url: bridgeUrl });
+}
+
 export async function signInWithGoogle(): Promise<User | null> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('لا يوجد اتصال بالإنترنت حالياً — يمكنك استخدام الملف الشخصي المحلي بدون إنترنت');
   }
 
-  // Android Capacitor APK: Google strictly blocks OAuth inside embedded WebViews (403 disallowed_useragent).
-  // Route sign-in through the device's real system browser (Chrome preferred) and return via kahrabji://auth.
+  // Android Capacitor APK:
+  // 1) Primary: Native in-app Google email picker (Credential Manager + GoogleSignInClient fallback)
+  //    that pops up the phone's email list directly inside the app with zero browser redirect.
+  // 2) Secondary fallback: System browser handoff if on an older APK or device without Play Services.
   if (Capacitor.isNativePlatform()) {
     ensureNativeAuthCallbackListener();
-    const nonce = generateSecureNonce();
-    savePendingNativeNonce(nonce);
-    const bridgeUrl = buildApiUrl(`/?nativeAuth=1&nonce=${encodeURIComponent(nonce)}`);
+    const serverClientId = (firebaseConfig.oAuthClientId || '').trim();
+    if (!serverClientId) {
+      throw new Error('إعدادات Google OAuth غير مكتملة في التطبيق');
+    }
+
     try {
-      await NativeGoogleAuth.openAuthUrl({ url: bridgeUrl });
-      return null;
-    } catch {
+      const res = await NativeGoogleAuth.signIn({ serverClientId });
+      if (!res?.idToken) {
+        throw new Error('لم يصل رمز التحقق من Google — أعد المحاولة');
+      }
+      const credential = GoogleAuthProvider.credential(res.idToken);
+      const userCred = await signInWithCredential(auth, credential);
+      return userCred.user;
+    } catch (err: unknown) {
+      const pluginErr = err as {
+        code?: string;
+        message?: string;
+        data?: { sha1?: string; packageName?: string };
+      };
+      const code = pluginErr?.code ?? '';
+      const rawMsg = pluginErr?.message ?? '';
+
+      if (code === 'CANCELLED') {
+        throw new Error('تم إلغاء اختيار حساب Google');
+      }
+      if (code === 'NETWORK_ERROR') {
+        throw new Error('تعذر الاتصال بخدمة Google — تحقق من الإنترنت وحاول مرة أخرى');
+      }
+      if (code === 'SHA1_NOT_REGISTERED') {
+        const sha1 = (pluginErr?.data?.sha1 || '').trim();
+        const pkg = (pluginErr?.data?.packageName || 'com.mohammedalkhafaji.workshop').trim();
+        throw new NativeGoogleAuthConfigError(
+          sha1
+            ? `لتفعيل قائمة الإيميلات داخل التطبيق، أضف بصمة SHA-1 في Firebase Console لحزمة ${pkg}`
+            : `لتفعيل قائمة الإيميلات داخل التطبيق، أضف تطبيق Android وبصمة SHA-1 في Firebase Console لحزمة ${pkg}`,
+          sha1,
+          pkg
+        );
+      }
+      if (
+        code === 'UNIMPLEMENTED' ||
+        code === 'PLAY_SERVICES_ERROR' ||
+        rawMsg.includes('not implemented')
+      ) {
+        try {
+          await signInWithGoogleViaBrowser();
+          return null;
+        } catch {
+          throw new Error(
+            'ثبّت أحدث نسخة APK لتفعيل قائمة الإيميلات داخل التطبيق'
+          );
+        }
+      }
+      if (err instanceof Error && err.message && !err.message.startsWith('Google Sign-In failed')) {
+        throw err;
+      }
       throw new Error(
-        'هذه النسخة من تطبيق الأندرويد تحتاج تحديث APK لتفعيل تسجيل الدخول عبر المتصفح — ثبّت آخر إصدار ثم أعد المحاولة'
+        code
+          ? `تعذر فتح قائمة حسابات Google (${code})`
+          : 'تعذر فتح قائمة حسابات Google حالياً'
       );
     }
   }

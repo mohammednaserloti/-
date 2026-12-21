@@ -8,6 +8,10 @@ import {
   UserRole,
 } from '../types/roles';
 import {
+  NativeGoogleAuthConfigError,
+  signInWithGoogleViaBrowser,
+} from '../firebase';
+import {
   qiCardPaymentService,
   startElectricianFreeTrial,
   SUBSCRIPTION_PLANS,
@@ -32,6 +36,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 }) => {
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [sha1Info, setSha1Info] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const isActive = isSubscriptionValid(subscription);
@@ -142,9 +147,13 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
             onClick={async () => {
               setAuthBusy(true);
               setMsg(null);
+              setSha1Info(null);
               try {
                 await onSignInGoogle();
               } catch (err) {
+                if (err instanceof NativeGoogleAuthConfigError) {
+                  setSha1Info(err.sha1 || err.packageName);
+                }
                 setMsg({
                   type: 'err',
                   text:
@@ -171,13 +180,42 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 
         {msg && (
           <div
-            className={`p-2.5 rounded-xl text-xs font-bold ${
+            className={`p-2.5 rounded-xl text-xs font-bold space-y-2 ${
               msg.type === 'ok'
                 ? 'bg-emerald-600 text-white'
                 : 'bg-rose-600 text-white'
             }`}
           >
-            {msg.text}
+            <div>{msg.text}</div>
+            {sha1Info && (
+              <div className="space-y-1.5">
+                <div dir="ltr" className="font-mono-tech text-[11px] bg-black/25 rounded-lg p-1.5 break-all select-all">
+                  {sha1Info}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(sha1Info);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white text-rose-700 text-[11px] font-extrabold cursor-pointer"
+                  >
+                    نسخ SHA-1
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void signInWithGoogleViaBrowser()}
+                    className="px-2.5 py-1 rounded-lg bg-white/20 text-white text-[11px] font-extrabold cursor-pointer"
+                  >
+                    الدخول عبر المتصفح (بديل)
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

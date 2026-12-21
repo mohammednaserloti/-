@@ -161,7 +161,26 @@ jobs:
                   with open(paths_path, "w", encoding="utf-8") as f:
                       f.write(paths_src)
 
-          print(f"Configured InAppUpdaterPlugin & NativeGoogleAuthPlugin in package {pkg}")
+          # Add native Android Credential Manager + Google Sign-In dependencies for in-app email picker
+          app_gradle_path = "android/app/build.gradle"
+          with open(app_gradle_path, "r", encoding="utf-8") as f:
+              gradle_src = f.read()
+          auth_deps = [
+              '    implementation "androidx.credentials:credentials:1.3.0"',
+              '    implementation "androidx.credentials:credentials-play-services-auth:1.3.0"',
+              '    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"',
+              '    implementation "com.google.android.gms:play-services-auth:21.3.0"',
+          ]
+          missing_deps = [d for d in auth_deps if d.strip() not in gradle_src]
+          if missing_deps:
+              if "dependencies {" not in gradle_src:
+                  raise SystemExit("dependencies block not found in android/app/build.gradle")
+              deps_block = "\n".join(missing_deps)
+              gradle_src = gradle_src.replace("dependencies {", f"dependencies {{\n{deps_block}", 1)
+              with open(app_gradle_path, "w", encoding="utf-8") as f:
+                  f.write(gradle_src)
+
+          print(f"Configured InAppUpdaterPlugin, NativeGoogleAuthPlugin, and Auth deps in package {pkg}")
           PYEOF
 
           npx cap sync android
@@ -204,12 +223,22 @@ jobs:
             ./gradlew assembleRelease --no-daemon
             mkdir -p ../apk-output
             cp app/build/outputs/apk/release/app-release.apk ../apk-output/warshat-alkahrabai.apk
+            SIGNING_SHA1=$(keytool -list -v -keystore app/release.keystore -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" 2>/dev/null | grep -m1 "SHA1:" | sed 's/.*SHA1: //')
           else
             echo "Release secrets not configured — building Debug APK with cached persistent debug.keystore so updates keep the same signature."
             ./gradlew assembleDebug --no-daemon
             mkdir -p ../apk-output
             cp app/build/outputs/apk/debug/app-debug.apk ../apk-output/warshat-alkahrabai.apk
+            SIGNING_SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android 2>/dev/null | grep -m1 "SHA1:" | sed 's/.*SHA1: //')
           fi
+          echo "=== APK Signing Fingerprint (for Firebase Android App) ==="
+          echo "Package Name: com.mohammedalkhafaji.workshop"
+          echo "SHA-1: ${SIGNING_SHA1:-unavailable}"
+          {
+            echo "### بصمة توقيع APK لربط تسجيل الدخول في Firebase"
+            echo "- **Package Name:** \`com.mohammedalkhafaji.workshop\`"
+            echo "- **SHA-1:** \`${SIGNING_SHA1:-unavailable}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK to GitHub Actions Artifacts
         uses: actions/upload-artifact@v4
