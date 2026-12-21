@@ -184,25 +184,23 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
             echo "Building Release-signed APK with persistent GitHub Secret keystore..."
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
-            cat >> app/build.gradle << 'GRADLE_EOF'
-
-android {
-    signingConfigs {
-        release {
-            storeFile file("release.keystore")
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("ANDROID_KEY_ALIAS")
-            keyPassword(System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))
-        }
-    }
-    buildTypes {
-        release {
-            signingConfig signingConfigs.release
-            minifyEnabled false
-        }
-    }
-}
-GRADLE_EOF
+            printf '\n%s\n' \
+              'android {' \
+              '    signingConfigs {' \
+              '        release {' \
+              '            storeFile file("release.keystore")' \
+              '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")' \
+              '            keyAlias System.getenv("ANDROID_KEY_ALIAS")' \
+              '            keyPassword(System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))' \
+              '        }' \
+              '    }' \
+              '    buildTypes {' \
+              '        release {' \
+              '            signingConfig signingConfigs.release' \
+              '            minifyEnabled false' \
+              '        }' \
+              '    }' \
+              '}' >> app/build.gradle
             ./gradlew assembleRelease --no-daemon
             mkdir -p ../apk-output
             cp app/build/outputs/apk/release/app-release.apk ../apk-output/warshat-alkahrabai.apk
