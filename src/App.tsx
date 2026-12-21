@@ -892,6 +892,10 @@ export default function App() {
     showExportMenu: false,
     showCircuitPalette: false,
     hasCircuitConfirm: false,
+    showExitConfirm: false,
+    hasPendingNavigation: false,
+    showSubscriptionModal: false,
+    hasAuthError: false,
   });
   popStateSnapshotRef.current = {
     showStartScreen,
@@ -907,6 +911,10 @@ export default function App() {
     showExportMenu,
     showCircuitPalette,
     hasCircuitConfirm: circuitConfirmAction !== null,
+    showExitConfirm,
+    hasPendingNavigation: pendingNavigation !== null,
+    showSubscriptionModal,
+    hasAuthError: authError !== null,
   };
 
   const [pointsEntries, setPointsEntries] = useState<ProjectPointEntry[]>(() => {
@@ -2238,27 +2246,51 @@ export default function App() {
     }
   }, [showStartScreen, showCircuitsHub, showPlcHub, showSolarHub, bottomTab]);
 
-  // Support standard phone hardware/gesture Back button to exit sub-views & workspaces cleanly
+  // Support Android native hardware/gesture Back button AND browser Back button
   useEffect(() => {
-    const onPopState = () => {
-      if (ignoreNextPopRef.current) {
-        ignoreNextPopRef.current = false;
+    const pushGuard = (stateName: string, markWorkspace = false) => {
+      try {
+        window.history.pushState({ workshopSection: stateName }, '');
+        if (markWorkspace) {
+          inWorkspaceHistoryRef.current = true;
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    const handleStepBack = (fromNative: boolean) => {
+      const snap = popStateSnapshotRef.current;
+
+      // 0. Close root-level confirmation/error dialogs first
+      if (snap.showExitConfirm) {
+        setShowExitConfirm(false);
+        if (!fromNative) pushGuard('exit_closed');
         return;
       }
-      const snap = popStateSnapshotRef.current;
+      if (snap.hasPendingNavigation) {
+        setPendingNavigation(null);
+        if (!fromNative) pushGuard('pending_closed', true);
+        return;
+      }
+      if (snap.showSubscriptionModal) {
+        setShowSubscriptionModal(false);
+        if (!fromNative) pushGuard('subscription_closed');
+        return;
+      }
+      if (snap.hasAuthError) {
+        setAuthError(null);
+        if (!fromNative) pushGuard('auth_err_closed');
+        return;
+      }
 
       // 1. Always allow active nested views/modals inside any section to consume Back first
       if (runTopSubBackHandler()) {
-        try {
-          window.history.pushState({ workshopSection: 'sub_back' }, '');
-          inWorkspaceHistoryRef.current = true;
-        } catch {
-          // ignore
-        }
+        if (!fromNative) pushGuard('sub_back', true);
         return;
       }
 
-      // 2. If inside StartScreen secondary screens (Circuits Hub or non-home tab), go back to Home tab
+      // 2. If inside StartScreen secondary screens (Hubs or non-home tab), go back to Home tab
       if (snap.showStartScreen) {
         if (snap.showCircuitsHub || snap.showPlcHub || snap.showSolarHub) {
           setShowCircuitsHub(false);
@@ -2274,11 +2306,7 @@ export default function App() {
         }
         // Only at Home root: ask confirmation before exiting app
         setShowExitConfirm(true);
-        try {
-          window.history.pushState({ workshopSection: 'home_exit_guard' }, '');
-        } catch {
-          // ignore
-        }
+        if (!fromNative) pushGuard('home_exit_guard');
         return;
       }
 
@@ -2299,15 +2327,11 @@ export default function App() {
         setShowOpenPicker(false);
         setActiveFloatingTool(null);
         setShowExportMenu(false);
-        try {
-          window.history.pushState({ workshopSection: 'modal_closed' }, '');
-          inWorkspaceHistoryRef.current = true;
-        } catch {
-          // ignore
-        }
+        if (!fromNative) pushGuard('modal_closed', true);
         return;
       }
 
+      // 4. Step back to the previous section if navigated from another section
       inWorkspaceHistoryRef.current = false;
       const returnEntry = peekNavEntry();
       if (returnEntry && !returnEntry.showStartScreen && returnEntry.section) {
@@ -2318,6 +2342,8 @@ export default function App() {
           return;
         }
       }
+
+      // 5. Return to Home (with unsaved changes confirmation if modified)
       if (snap.hasUnsavedChanges) {
         setPendingNavigation({ type: 'home' });
       } else {
@@ -2325,8 +2351,26 @@ export default function App() {
       }
     };
 
+    const onPopState = () => {
+      if (ignoreNextPopRef.current) {
+        ignoreNextPopRef.current = false;
+        return;
+      }
+      handleStepBack(false);
+    };
+
+    const win = window as unknown as { __kahrabjiOnNativeBack?: () => void };
+    win.__kahrabjiOnNativeBack = () => {
+      handleStepBack(true);
+    };
+
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (win.__kahrabjiOnNativeBack) {
+        delete win.__kahrabjiOnNativeBack;
+      }
+    };
   }, [executeNavigation]);
 
   const handleExitSaveAndContinue = () => {
@@ -4481,8 +4525,19 @@ export default function App() {
                 onClick={() => {
                   setShowExitConfirm(false);
                   try {
-                    const cap = (window as unknown as { Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } } }).Capacitor;
-                    if (cap?.Plugins?.App?.exitApp) {
+                    const cap = (
+                      window as unknown as {
+                        Capacitor?: {
+                          Plugins?: {
+                            NativeBackButton?: { exitApp?: () => Promise<void> | void };
+                            App?: { exitApp?: () => void };
+                          };
+                        };
+                      }
+                    ).Capacitor;
+                    if (cap?.Plugins?.NativeBackButton?.exitApp) {
+                      void cap.Plugins.NativeBackButton.exitApp();
+                    } else if (cap?.Plugins?.App?.exitApp) {
                       cap.Plugins.App.exitApp();
                     } else {
                       window.history.back();

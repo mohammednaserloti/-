@@ -156,31 +156,49 @@ public class NativeGoogleAuthPlugin extends Plugin {
 
                         @Override
                         public void onError(GetCredentialException e) {
-                            Log.w(TAG, "Credential Manager error: " + e.getType() + " - " + e.getMessage());
-                            if (e instanceof GetCredentialCancellationException) {
-                                call.reject("User cancelled sign-in", "CANCELLED");
+                            String errType = e.getType() != null ? e.getType() : "";
+                            String rawMsg = e.getMessage() != null ? e.getMessage() : "";
+                            String lower = rawMsg.toLowerCase();
+                            Log.w(TAG, "Credential Manager error: " + errType + " - " + rawMsg);
+
+                            // Android Credential Manager sometimes wraps unregistered SHA-1 / reauth
+                            // failures inside GetCredentialCancellationException (e.g., [28436] /
+                            // "Cannot find a matching credential"). Only abort immediately when it
+                            // looks like an unmistakable user dismiss; otherwise try legacy client
+                            // and surface the exact diagnostic code + SHA-1.
+                            boolean looksLikeConfigError =
+                                    lower.contains("28436")
+                                    || lower.contains("28433")
+                                    || lower.contains("developer")
+                                    || lower.contains("reauth")
+                                    || lower.contains("10:")
+                                    || lower.contains("cannot find")
+                                    || lower.contains("no credential")
+                                    || lower.contains("not allowed")
+                                    || lower.contains("caller");
+
+                            if (e instanceof GetCredentialCancellationException && !looksLikeConfigError) {
+                                // Still attach SHA-1 so the app can display it if Play Services silently cancelled due to SHA-1.
+                                JSObject errData = new JSObject();
+                                errData.put("sha1", getSigningSha1());
+                                errData.put("packageName", getContext() != null ? getContext().getPackageName() : "");
+                                errData.put("rawError", errType + (rawMsg.isEmpty() ? "" : (": " + rawMsg)));
+                                call.reject("Sign-in cancelled", "CANCELLED", errData);
                                 return;
                             }
-                            String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
-                            // If Play Services reports developer/config mismatch, still verify via legacy client
-                            // so we get the exact status code (e.g., 10 = DEVELOPER_ERROR / missing SHA-1).
-                            if (msg.contains("developer error") || msg.contains("reauth failed") || msg.contains("10:")) {
-                                activity.runOnUiThread(() ->
-                                        startLegacyGoogleSignIn(call, activity, serverClientId));
-                                return;
-                            }
+
                             activity.runOnUiThread(() ->
-                                    startLegacyGoogleSignIn(call, activity, serverClientId));
+                                    startLegacyGoogleSignIn(call, activity, serverClientId, errType + (rawMsg.isEmpty() ? "" : (": " + rawMsg))));
                         }
                     }
             );
         } catch (Exception err) {
             Log.w(TAG, "Credential Manager unavailable, falling back to GoogleSignInClient", err);
-            startLegacyGoogleSignIn(call, activity, serverClientId);
+            startLegacyGoogleSignIn(call, activity, serverClientId, err.getMessage() != null ? err.getMessage() : "CredentialManager unavailable");
         }
     }
 
-    private void startLegacyGoogleSignIn(PluginCall call, Activity activity, String serverClientId) {
+    private void startLegacyGoogleSignIn(PluginCall call, Activity activity, String serverClientId, String prevError) {
         try {
             GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                     .requestIdToken(serverClientId)
@@ -188,17 +206,14 @@ public class NativeGoogleAuthPlugin extends Plugin {
                     .requestProfile()
                     .build();
             GoogleSignInClient client = GoogleSignIn.getClient(activity, gso);
-            // Force the account picker sheet to show all emails every time the user taps Sign In.
-            client.signOut().addOnCompleteListener(ignored -> {
-                try {
-                    Intent signInIntent = client.getSignInIntent();
-                    startActivityForResult(call, signInIntent, "handleLegacySignInResult");
-                } catch (Exception launchErr) {
-                    call.reject("Google Play Services sign-in unavailable: " + launchErr.getMessage(), "PLAY_SERVICES_ERROR");
-                }
-            });
+            Intent signInIntent = client.getSignInIntent();
+            startActivityForResult(call, signInIntent, "handleLegacySignInResult");
         } catch (Exception err) {
-            call.reject("Google Play Services unavailable: " + err.getMessage(), "PLAY_SERVICES_ERROR");
+            JSObject errData = new JSObject();
+            errData.put("sha1", getSigningSha1());
+            errData.put("packageName", getContext() != null ? getContext().getPackageName() : "");
+            errData.put("rawError", (prevError != null ? prevError + " | " : "") + (err.getMessage() != null ? err.getMessage() : ""));
+            call.reject("Google Play Services sign-in unavailable", "PLAY_SERVICES_ERROR", errData);
         }
     }
 
@@ -207,9 +222,15 @@ public class NativeGoogleAuthPlugin extends Plugin {
         if (call == null) {
             return;
         }
+        String sha1 = getSigningSha1();
+        String pkg = getContext() != null ? getContext().getPackageName() : "";
         Intent data = result != null ? result.getData() : null;
         if (result == null || (result.getResultCode() == Activity.RESULT_CANCELED && data == null)) {
-            call.reject("User cancelled sign-in", "CANCELLED");
+            JSObject errData = new JSObject();
+            errData.put("sha1", sha1);
+            errData.put("packageName", pkg);
+            errData.put("rawError", "RESULT_CANCELED (no intent data)");
+            call.reject("User cancelled sign-in", "CANCELLED", errData);
             return;
         }
 
@@ -217,7 +238,11 @@ public class NativeGoogleAuthPlugin extends Plugin {
         try {
             GoogleSignInAccount account = task.getResult(ApiException.class);
             if (account == null || account.getIdToken() == null || account.getIdToken().isEmpty()) {
-                call.reject("No ID token returned from Google", "NO_ID_TOKEN");
+                JSObject errData = new JSObject();
+                errData.put("sha1", sha1);
+                errData.put("packageName", pkg);
+                errData.put("rawError", "NO_ID_TOKEN");
+                call.reject("No ID token returned from Google", "NO_ID_TOKEN", errData);
                 return;
             }
             JSObject ret = new JSObject();
@@ -229,24 +254,20 @@ public class NativeGoogleAuthPlugin extends Plugin {
         } catch (ApiException e) {
             int code = e.getStatusCode();
             Log.e(TAG, "Legacy GoogleSignIn ApiException code=" + code, e);
+            JSObject errData = new JSObject();
+            errData.put("statusCode", code);
+            errData.put("sha1", sha1);
+            errData.put("packageName", pkg);
+            errData.put("rawError", "ApiException " + code + (e.getMessage() != null ? (": " + e.getMessage()) : ""));
             if (code == GoogleSignInStatusCodes.SIGN_IN_CANCELLED || code == 12501) {
-                call.reject("User cancelled sign-in", "CANCELLED");
-            } else if (code == 10) {
-                String sha1 = getSigningSha1();
-                String pkg = getContext() != null ? getContext().getPackageName() : "";
-                JSObject errData = new JSObject();
-                errData.put("sha1", sha1);
-                errData.put("packageName", pkg);
+                call.reject("User cancelled sign-in", "CANCELLED", errData);
+            } else if (code == 10 || code == 12500) {
                 call.reject("SHA-1 not registered in Firebase Console", "SHA1_NOT_REGISTERED", errData);
             } else if (code == GoogleSignInStatusCodes.SIGN_IN_CURRENTLY_IN_PROGRESS) {
-                call.reject("Sign-in already in progress", "IN_PROGRESS");
+                call.reject("Sign-in already in progress", "IN_PROGRESS", errData);
             } else if (code == 7) {
-                call.reject("Network error", "NETWORK_ERROR");
+                call.reject("Network error", "NETWORK_ERROR", errData);
             } else {
-                JSObject errData = new JSObject();
-                errData.put("statusCode", code);
-                errData.put("sha1", getSigningSha1());
-                errData.put("packageName", getContext() != null ? getContext().getPackageName() : "");
                 call.reject("Google Sign-In failed (code " + code + ")", "API_ERROR_" + code, errData);
             }
         }

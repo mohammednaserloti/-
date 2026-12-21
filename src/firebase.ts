@@ -340,6 +340,22 @@ export async function signInWithGoogleViaBrowser(): Promise<void> {
   await NativeGoogleAuth.openAuthUrl({ url: bridgeUrl });
 }
 
+export async function getNativeAppSignatureInfo(): Promise<{
+  packageName: string;
+  sha1: string;
+} | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const info = await NativeGoogleAuth.getAppSignatureInfo();
+    return {
+      packageName: (info?.packageName || 'com.mohammedalkhafaji.workshop').trim(),
+      sha1: (info?.sha1 || '').trim(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function signInWithGoogle(): Promise<User | null> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('لا يوجد اتصال بالإنترنت حالياً — يمكنك استخدام الملف الشخصي المحلي بدون إنترنت');
@@ -368,20 +384,36 @@ export async function signInWithGoogle(): Promise<User | null> {
       const pluginErr = err as {
         code?: string;
         message?: string;
-        data?: { sha1?: string; packageName?: string };
+        data?: { sha1?: string; packageName?: string; rawError?: string };
       };
       const code = pluginErr?.code ?? '';
       const rawMsg = pluginErr?.message ?? '';
+      const rawError = (pluginErr?.data?.rawError || '').trim();
 
-      if (code === 'CANCELLED') {
-        throw new Error('تم إلغاء اختيار حساب Google');
-      }
+      const fallbackSig =
+        !pluginErr?.data?.sha1 && code !== 'NETWORK_ERROR'
+          ? await getNativeAppSignatureInfo()
+          : null;
+      const sha1 = (pluginErr?.data?.sha1 || fallbackSig?.sha1 || '').trim();
+      const pkg = (
+        pluginErr?.data?.packageName ||
+        fallbackSig?.packageName ||
+        'com.mohammedalkhafaji.workshop'
+      ).trim();
+
       if (code === 'NETWORK_ERROR') {
         throw new Error('تعذر الاتصال بخدمة Google — تحقق من الإنترنت وحاول مرة أخرى');
       }
+      if (code === 'CANCELLED') {
+        throw new NativeGoogleAuthConfigError(
+          rawError
+            ? `لم يكتمل تسجيل الدخول (${rawError}) — إذا ما ظهرت قائمة الإيميلات، أضف SHA-1 في Firebase Console أو استخدم الدخول عبر المتصفح.`
+            : 'تم إلغاء اختيار حساب Google — إذا ما ظهرت قائمة الإيميلات، أضف SHA-1 في Firebase Console أو استخدم الدخول عبر المتصفح.',
+          sha1,
+          pkg
+        );
+      }
       if (code === 'SHA1_NOT_REGISTERED') {
-        const sha1 = (pluginErr?.data?.sha1 || '').trim();
-        const pkg = (pluginErr?.data?.packageName || 'com.mohammedalkhafaji.workshop').trim();
         throw new NativeGoogleAuthConfigError(
           sha1
             ? `لتفعيل قائمة الإيميلات داخل التطبيق، أضف بصمة SHA-1 في Firebase Console لحزمة ${pkg}`
@@ -399,10 +431,19 @@ export async function signInWithGoogle(): Promise<User | null> {
           await signInWithGoogleViaBrowser();
           return null;
         } catch {
-          throw new Error(
-            'ثبّت أحدث نسخة APK لتفعيل قائمة الإيميلات داخل التطبيق'
+          throw new NativeGoogleAuthConfigError(
+            'ثبّت أحدث نسخة APK لتفعيل قائمة الإيميلات داخل التطبيق أو جرّب الدخول عبر المتصفح',
+            sha1,
+            pkg
           );
         }
+      }
+      if (sha1) {
+        throw new NativeGoogleAuthConfigError(
+          `تعذر فتح قائمة حسابات Google (${code || 'ERROR'}${rawError ? `: ${rawError}` : ''})`,
+          sha1,
+          pkg
+        );
       }
       if (err instanceof Error && err.message && !err.message.startsWith('Google Sign-In failed')) {
         throw err;

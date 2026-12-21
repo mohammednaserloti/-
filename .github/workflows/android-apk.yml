@@ -104,7 +104,7 @@ jobs:
               raise SystemExit("Could not detect package name in MainActivity.java")
           pkg = pkg_match.group(1)
 
-          for plugin_file in ["InAppUpdaterPlugin.java", "NativeGoogleAuthPlugin.java"]:
+          for plugin_file in ["InAppUpdaterPlugin.java", "NativeGoogleAuthPlugin.java", "NativeBackButtonPlugin.java"]:
               with open(f"capacitor-plugins/android/{plugin_file}", "r", encoding="utf-8") as f:
                   plugin_src = f.read()
               plugin_src = re.sub(r"^\s*package\s+[\w.]+\s*;", f"package {pkg};", plugin_src, count=1, flags=re.MULTILINE)
@@ -117,6 +117,8 @@ jobs:
               register_snippet += "registerPlugin(InAppUpdaterPlugin.class);\n        "
           if "registerPlugin(NativeGoogleAuthPlugin.class)" not in main_src:
               register_snippet += "registerPlugin(NativeGoogleAuthPlugin.class);\n        "
+          if "registerPlugin(NativeBackButtonPlugin.class)" not in main_src:
+              register_snippet += "registerPlugin(NativeBackButtonPlugin.class);\n        "
           if register_snippet:
               if "super.onCreate(savedInstanceState);" not in main_src:
                   raise SystemExit("super.onCreate(savedInstanceState) not found in MainActivity.java")
@@ -225,13 +227,21 @@ jobs:
             ./gradlew assembleRelease --no-daemon
             mkdir -p ../apk-output
             cp app/build/outputs/apk/release/app-release.apk ../apk-output/warshat-alkahrabai.apk
-            SIGNING_SHA1="$(keytool -list -v -keystore app/release.keystore -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" 2>/dev/null | grep -m1 -E 'SHA1:|SHA-1:' | sed -E 's/.*SHA-?1:\s*//' || true)"
           else
             echo "Release secrets not configured — building Debug APK with cached persistent debug.keystore so updates keep the same signature."
             ./gradlew assembleDebug --no-daemon
             mkdir -p ../apk-output
             cp app/build/outputs/apk/debug/app-debug.apk ../apk-output/warshat-alkahrabai.apk
-            SIGNING_SHA1="$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android 2>/dev/null | grep -m1 -E 'SHA1:|SHA-1:' | sed -E 's/.*SHA-?1:\s*//' || true)"
+          fi
+          APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            RAW_HEX="$("$APKSIGNER" verify --print-certs ../apk-output/warshat-alkahrabai.apk 2>/dev/null | grep -i 'SHA-1 digest' | head -n1 | awk '{print $NF}' | tr 'a-f' 'A-F' || true)"
+            if [ -n "$RAW_HEX" ]; then
+              SIGNING_SHA1="$(python3 -c "h='$RAW_HEX'.replace(':',''); print(':'.join(h[i:i+2] for i in range(0, len(h), 2)))" || true)"
+            fi
+          fi
+          if [ -z "$SIGNING_SHA1" ]; then
+            SIGNING_SHA1="$(keytool -printcert -jarfile ../apk-output/warshat-alkahrabai.apk 2>/dev/null | grep -i 'SHA1:' | head -n1 | awk '{print $NF}' || true)"
           fi
           echo "=== APK Signing Fingerprint (for Firebase Android App) ==="
           echo "Package Name: com.mohammedalkhafaji.workshop"
