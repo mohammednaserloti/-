@@ -1781,10 +1781,10 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
           >
             <div className="space-y-1">
               <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                حفظ حساب النقاط قبل الخروج؟
+                تغييرات غير محفوظة
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                لديك تعديلات غير محفوظة في «{projectTitle}».
+                لديك تعديلات غير محفوظة في «{projectTitle}». ماذا تريد أن تفعل؟
               </p>
             </div>
             <div className="flex flex-col gap-2">
@@ -1819,9 +1819,9 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                     payload: { entries, title: projectTitle, pointPrice },
                   });
                 }}
-                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer"
               >
-                حفظ والخروج
+                حفظ
               </button>
               <button
                 type="button"
@@ -1829,16 +1829,16 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                   setShowExitConfirm(false);
                   setScreenMode('saved_list');
                 }}
-                className="w-full py-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 text-sm font-bold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-red-600/90 hover:bg-red-500 text-white text-sm font-extrabold cursor-pointer"
               >
-                خروج بدون حفظ
+                حذف
               </button>
               <button
                 type="button"
                 onClick={() => setShowExitConfirm(false)}
-                className="w-full py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] border border-blue-200/70 dark:border-[#303947] text-slate-800 dark:text-slate-200 text-sm font-extrabold cursor-pointer"
               >
-                إلغاء
+                بقاء
               </button>
             </div>
           </div>

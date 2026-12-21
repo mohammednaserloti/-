@@ -17,8 +17,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { CEILING_ELEMENTS } from '../data/ceilingCatalog';
-import { CeilingElement, CeilingElementType, CeilingRoom, CeilingWall, PipePath } from '../types/ceiling';
+import { CEILING_ELEMENTS, resolveCeilingElementDef } from '../data/ceilingCatalog';
+import { AnyCeilingElementType, CeilingElement, CeilingRoom, CeilingWall, PipePath } from '../types/ceiling';
 import { useSubBackHandler } from '../utils/subBackRegistry';
 
 interface Ceiling360ViewerProps {
@@ -464,7 +464,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
     // 8. Ceiling, Wall Finishing, and Closure Elements
     const sortedEls = [...elements]
       .map((el) => {
-        const def = CEILING_ELEMENTS[el.type];
+        const def = resolveCeilingElementDef(el);
         const isWallStage = def.stage === 'finishing' || def.stage === 'closure';
         const isCeilingDrop =
           el.type === 'power_drop' ||
@@ -586,8 +586,12 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
     });
   };
 
-  const computeTargetCoordsAtView = (type: CeilingElementType) => {
-    const def = CEILING_ELEMENTS[type];
+  const computeTargetCoordsAtView = (elOrType: CeilingElement | AnyCeilingElementType) => {
+    const def =
+      typeof elOrType === 'string'
+        ? resolveCeilingElementDef({ id: '', type: elOrType, xM: 0, yM: 0, label: '' })
+        : resolveCeilingElementDef(elOrType);
+    const type = typeof elOrType === 'string' ? elOrType : elOrType.type;
     const cx = room.xM + room.widthM / 2;
     const cz = room.yM + room.lengthM / 2;
     const x0 = room.xM;
@@ -643,9 +647,9 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
     return { xM: Number(px.toFixed(2)), yM: Number(pz.toFixed(2)) };
   };
 
-  const handlePlaceDeviceAtView = (type: CeilingElementType) => {
+  const handlePlaceDeviceAtView = (type: AnyCeilingElementType) => {
     if (!onAddElement) return;
-    const def = CEILING_ELEMENTS[type];
+    const def = resolveCeilingElementDef({ id: '', type, xM: 0, yM: 0, label: '' });
     const target = computeTargetCoordsAtView(type);
     const countSame = elements.filter((el) => el.type === type).length;
     const newId = `el_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -751,7 +755,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
             const py = e.clientY - rect.top;
 
             if (moveElTouchMode && selectedEl) {
-              const def = CEILING_ELEMENTS[selectedEl.type];
+              const def = resolveCeilingElementDef(selectedEl);
               const isWall = def.stage === 'finishing' || def.stage === 'closure';
               dragRef.current = {
                 mode: 'element',
@@ -775,7 +779,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
             if (hit) {
               const elObj = elements.find((x) => x.id === hit.id);
               if (elObj && selectedElId === hit.id && onUpdateElement) {
-                const def = CEILING_ELEMENTS[elObj.type];
+                const def = resolveCeilingElementDef(elObj);
                 const isWall = def.stage === 'finishing' || def.stage === 'closure';
                 dragRef.current = {
                   mode: 'element',
@@ -892,10 +896,10 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span
-                  style={{ backgroundColor: CEILING_ELEMENTS[selectedEl.type].color }}
+                  style={{ backgroundColor: resolveCeilingElementDef(selectedEl).color }}
                   className="w-6 h-6 rounded-lg text-white font-mono-tech text-[9px] font-extrabold flex items-center justify-center shrink-0"
                 >
-                  {CEILING_ELEMENTS[selectedEl.type].shortCode}
+                  {resolveCeilingElementDef(selectedEl).shortCode}
                 </span>
                 <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
                   {selectedEl.label}
@@ -949,7 +953,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const pos = computeTargetCoordsAtView(selectedEl.type);
+                      const pos = computeTargetCoordsAtView(selectedEl);
                       onUpdateElement(selectedEl.id, pos);
                     }}
                     title="نقل لنقطة النظر"
@@ -994,8 +998,8 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                   </button>
                 </div>
 
-                {(CEILING_ELEMENTS[selectedEl.type].stage === 'finishing' ||
-                  CEILING_ELEMENTS[selectedEl.type].stage === 'closure') && (
+                {(resolveCeilingElementDef(selectedEl).stage === 'finishing' ||
+                  resolveCeilingElementDef(selectedEl).stage === 'closure') && (
                   <div className="flex items-center justify-between gap-1.5 text-[11px] font-bold">
                     <span className="text-slate-600 dark:text-slate-300">الارتفاع:</span>
                     <div className="flex items-center gap-1 font-mono-tech">
@@ -1007,7 +1011,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                               Math.max(
                                 0.15,
                                 (selectedEl.mountHeightM ??
-                                  CEILING_ELEMENTS[selectedEl.type].defaultHeightM ??
+                                  resolveCeilingElementDef(selectedEl).defaultHeightM ??
                                   1.2) - 0.1
                               ).toFixed(2)
                             ),
@@ -1020,7 +1024,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                       <span className="text-slate-900 dark:text-white">
                         {(
                           selectedEl.mountHeightM ??
-                          CEILING_ELEMENTS[selectedEl.type].defaultHeightM ??
+                          resolveCeilingElementDef(selectedEl).defaultHeightM ??
                           1.2
                         ).toFixed(2)}
                         م
@@ -1033,7 +1037,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                               Math.min(
                                 ceilingHeightM - 0.05,
                                 (selectedEl.mountHeightM ??
-                                  CEILING_ELEMENTS[selectedEl.type].defaultHeightM ??
+                                  resolveCeilingElementDef(selectedEl).defaultHeightM ??
                                   1.2) + 0.1
                               ).toFixed(2)
                             ),

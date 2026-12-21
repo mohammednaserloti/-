@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, FolderOpen, Trash2, X } from 'lucide-react';
 import { DEFAULT_SOLAR_ASSUMPTIONS } from '../data/solarPresets';
 import {
@@ -109,6 +109,7 @@ export const SolarWorkspace: React.FC<SolarWorkspaceProps> = ({
     }
   }, [externalSeed]);
 
+  const didMountSolarSaveRef = useRef(false);
   useEffect(() => {
     const payload: SolarSavedPayload = {
       loads: initial.loads,

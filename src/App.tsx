@@ -321,6 +321,8 @@ export default function App() {
   const [showStartScreen, setShowStartScreen] = useState(true);
   const [bottomTab, setBottomTab] = useState<BottomNavTab>('home');
   const [showCircuitsHub, setShowCircuitsHub] = useState(false);
+  const [showPlcHub, setShowPlcHub] = useState(false);
+  const [showSolarHub, setShowSolarHub] = useState(false);
   const [activeSection, setActiveSection] = useState<AppSectionId>('circuits');
   const [activeCircuitBranch, setActiveCircuitBranch] = useState<'residential' | 'industrial' | null>(null);
   const [circuitsSaveTarget, setCircuitsSaveTarget] = useState<'current_sheet' | 'new_file'>('current_sheet');
@@ -865,6 +867,8 @@ export default function App() {
   const popStateSnapshotRef = useRef({
     showStartScreen: true,
     showCircuitsHub: false,
+    showPlcHub: false,
+    showSolarHub: false,
     bottomTab: 'home' as BottomNavTab,
     hasUnsavedChanges: false,
     showSaveModal: false,
@@ -878,6 +882,8 @@ export default function App() {
   popStateSnapshotRef.current = {
     showStartScreen,
     showCircuitsHub,
+    showPlcHub,
+    showSolarHub,
     bottomTab,
     hasUnsavedChanges,
     showSaveModal,
@@ -902,6 +908,7 @@ export default function App() {
     return [];
   });
 
+  const didMountPointsSaveRef = useRef(false);
   useEffect(() => {
     try {
       localStorage.setItem(POINTS_ENTRIES_STORAGE_KEY, JSON.stringify(pointsEntries));
@@ -969,6 +976,7 @@ export default function App() {
   const importFileInputRef = useRef<HTMLInputElement>(null);
   const releaseTimeoutsRef = useRef<Record<string, number>>({});
 
+  const didMountCircuitSaveRef = useRef(false);
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -1048,16 +1056,8 @@ export default function App() {
       if (sec === 'solar') solarLiveRef.current = snap as SolarSavedPayload;
       if (sec === 'ceiling') ceilingLiveRef.current = snap as CeilingSavedPayload;
       if (sec === 'calculator') calcLiveRef.current = snap as EngineeringCalcSavedPayload;
+      if (sec === 'ledger') ledgerLiveRef.current = snap as DebtLedgerSavedPayload;
       if (sec === 'panel') panelLiveRef.current = snap as PanelSavedPayload;
-      if (sec === 'ledger') {
-        ledgerLiveRef.current = snap as DebtLedgerSavedPayload;
-        return;
-      }
-
-      // Skip global section-exit confirmation for multi-file/branch sections
-      if (sec === 'calculator' || sec === 'ceiling') {
-        return;
-      }
 
       if (showStartScreen || activeSection !== sec) return;
       const fp = JSON.stringify(snap);
@@ -1837,7 +1837,10 @@ export default function App() {
     } else if (targetSection === 'plc') {
       setIsPlcRunning(false);
       if (mode === 'plc_course') {
-        const st1 = PLC_GUIDED_STAGES[0];
+        const st1 =
+          (action.plcStageId
+            ? PLC_GUIDED_STAGES.find((s) => s.id === action.plcStageId)
+            : null) ?? PLC_GUIDED_STAGES[0];
         setPlcCourseLaunch({ open: true, nonce: Date.now() });
         setPlcSeed({
           inputs: st1.inputs.map((i) => ({ ...i, active: false })),
@@ -1849,7 +1852,7 @@ export default function App() {
           })),
           exerciseId: st1.id,
         });
-        resolvedWorkName = 'دورة تعلّم الـ PLC';
+        resolvedWorkName = st1.titleAr || 'دورة تعلّم الـ PLC';
       } else {
         setPlcCourseLaunch({ open: false, nonce: Date.now() });
         if (mode === 'new') {
@@ -2206,10 +2209,10 @@ export default function App() {
     [activeSection, hasUnsavedChanges, executeNavigation]
   );
 
-  // Keep a browser history guard when inside StartScreen sub-views (Circuits Hub / secondary tabs)
+  // Keep a browser history guard when inside StartScreen sub-views (Hubs / secondary tabs)
   useEffect(() => {
     if (!showStartScreen) return;
-    if (showCircuitsHub || bottomTab !== 'home') {
+    if (showCircuitsHub || showPlcHub || showSolarHub || bottomTab !== 'home') {
       if (!inWorkspaceHistoryRef.current) {
         try {
           window.history.pushState({ workshopSection: 'start_subview' }, '');
@@ -2219,7 +2222,7 @@ export default function App() {
         }
       }
     }
-  }, [showStartScreen, showCircuitsHub, bottomTab]);
+  }, [showStartScreen, showCircuitsHub, showPlcHub, showSolarHub, bottomTab]);
 
   // Support standard phone hardware/gesture Back button to exit sub-views & workspaces cleanly
   useEffect(() => {
@@ -2243,8 +2246,10 @@ export default function App() {
 
       // 2. If inside StartScreen secondary screens (Circuits Hub or non-home tab), go back to Home tab
       if (snap.showStartScreen) {
-        if (snap.showCircuitsHub) {
+        if (snap.showCircuitsHub || snap.showPlcHub || snap.showSolarHub) {
           setShowCircuitsHub(false);
+          setShowPlcHub(false);
+          setShowSolarHub(false);
           inWorkspaceHistoryRef.current = false;
           return;
         }
@@ -2449,6 +2454,8 @@ export default function App() {
       const mappedTab: BottomNavTab = tab === 'account' ? 'settings' : tab;
       if (showStartScreen) {
         setShowCircuitsHub(false);
+        setShowPlcHub(false);
+        setShowSolarHub(false);
         setBottomTab(mappedTab);
       } else {
         requestNavigation({ type: 'home', tab: mappedTab });
@@ -2584,6 +2591,10 @@ export default function App() {
           onChangeTab={setBottomTab}
           showCircuitsHub={showCircuitsHub}
           onSetShowCircuitsHub={setShowCircuitsHub}
+          showPlcHub={showPlcHub}
+          onSetShowPlcHub={setShowPlcHub}
+          showSolarHub={showSolarHub}
+          onSetShowSolarHub={setShowSolarHub}
           recentProjects={recentProjects}
           theme={theme}
           onToggleTheme={toggleTheme}
@@ -3412,6 +3423,12 @@ export default function App() {
             setRecentProjects(updated);
           }}
           onStateSnapshot={(snap) => handleChildSnapshot('ceiling', snap)}
+          onSaveCurrentProject={() => performSaveCurrentSection()}
+          onResetUnsavedBaseline={() => {
+            baselineJsonRef.current = null;
+            baselineSnapshotRef.current = null;
+            setHasUnsavedChanges(false);
+          }}
           onTransferToPoints={(transferred) => {
             setPointsEntries((prev) => [...prev, ...transferred]);
             setHasUnsavedChanges(false);
@@ -4206,10 +4223,10 @@ export default function App() {
           >
             <div className="space-y-1">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                حفظ التغييرات قبل الخروج؟
+                تغييرات غير محفوظة
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                توجد تعديلات غير محفوظة في ({SECTION_NAMES_AR[activeSection]}).
+                لديك تعديلات غير محفوظة في ({SECTION_NAMES_AR[activeSection]}). ماذا تريد أن تفعل؟
               </p>
             </div>
 
@@ -4217,39 +4234,39 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleExitSaveAndContinue}
-                className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>حفظ والمتابعة</span>
+                <span>حفظ</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleExitDiscardChanges}
-                className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-600/90 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-red-600/90 hover:bg-red-500 text-white text-xs font-extrabold cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>حذف التغييرات</span>
+                <span>حذف</span>
               </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingNavigation(null);
-                    if (!inWorkspaceHistoryRef.current) {
-                      try {
-                        window.history.pushState({ workshopSection: activeSection }, '');
-                        inWorkspaceHistoryRef.current = true;
-                      } catch {
-                        // ignore
-                      }
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingNavigation(null);
+                  if (!inWorkspaceHistoryRef.current) {
+                    try {
+                      window.history.pushState({ workshopSection: activeSection }, '');
+                      inWorkspaceHistoryRef.current = true;
+                    } catch {
+                      // ignore
                     }
-                  }}
-                  className="w-full py-2 rounded-xl bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer"
-                >
-                  بقاء هنا
-                </button>
-              </div>
+                  }
+                }}
+                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-800 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
+              >
+                بقاء
+              </button>
+            </div>
             </div>
           </div>
         )}
@@ -4262,7 +4279,7 @@ export default function App() {
         isInWorkspace={isCanvasWorkspace}
         workspaceKey={`${activeSection}_${showStartScreen ? 'home' : 'ws'}_${activeCircuitBranch ?? ''}`}
         isAtStartScreen={showStartScreen}
-        isCircuitsHubOpen={showStartScreen && showCircuitsHub}
+        isCircuitsHubOpen={showStartScreen && (showCircuitsHub || showPlcHub || showSolarHub)}
         isMathCalcOpen={!showStartScreen && activeSection === 'math_calc'}
         activeSection={activeSection}
         onSelectTab={handleSelectBottomTab}
@@ -4292,10 +4309,15 @@ export default function App() {
           </button>
         </div>
       )}
-      {/* Icon-Only Quick Speed-Dial Floating Button — shown everywhere EXCEPT fullscreen canvases or when hidden in Settings */}
-      {!isCanvasWorkspace && workshopSettings.showQuickFab !== false && (
-        <QuickFabMenu onTriggerAction={handleQuickFabAction} />
-      )}
+      {/* Icon-Only Quick Speed-Dial Floating Button — shown ONLY on the main home screen */}
+      {showStartScreen &&
+        !showCircuitsHub &&
+        !showPlcHub &&
+        !showSolarHub &&
+        bottomTab === 'home' &&
+        workshopSettings.showQuickFab !== false && (
+          <QuickFabMenu onTriggerAction={handleQuickFabAction} />
+        )}
 
       {/* Quick Note Capture / Edit Modal */}
       {quickNoteModal.open && (

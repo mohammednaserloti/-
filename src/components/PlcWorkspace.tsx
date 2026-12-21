@@ -276,6 +276,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
   rungsRef.current = rungs;
   const releaseTimersRef = useRef<Record<string, number>>({});
 
+  const didMountPlcSaveRef = useRef(false);
   useEffect(() => {
     const payload: PlcSavedPayload = { inputs, rungs, exerciseId: activeExerciseId };
     onStateSnapshot?.(payload);

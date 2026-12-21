@@ -466,11 +466,11 @@ export const MathCalculatorModal: React.FC<MathCalculatorModalProps> = ({ open, 
     <div
       data-math-calc-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-[180] bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4 print:hidden"
+      className="fixed inset-x-0 top-0 bottom-[74px] z-[35] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4 print:hidden"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#364152] rounded-2xl p-3.5 shadow-2xl space-y-2.5 animate-popover-in"
+        className="w-full max-w-sm max-h-full overflow-y-auto bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#364152] rounded-2xl p-3.5 shadow-2xl space-y-2.5 animate-popover-in"
       >
         <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#303947]">
           <h2 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
@@ -493,7 +493,7 @@ export const MathCalculatorModal: React.FC<MathCalculatorModalProps> = ({ open, 
 
 export const MathCalculatorWorkspace: React.FC = () => {
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 p-3 sm:p-5">
+    <div className="flex-1 min-h-0 overflow-y-auto bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 p-3 sm:p-5 pb-24">
       <div className="max-w-lg mx-auto bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between pb-2.5 border-b border-blue-100 dark:border-[#303947]">
           <div className="flex items-center gap-2">

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -190,6 +190,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
     }
   }, [externalSeed]);
 
+  const didMountPanelSaveRef = useRef(false);
   useEffect(() => {
     const snap: PanelSavedPayload = {
       titleAr,

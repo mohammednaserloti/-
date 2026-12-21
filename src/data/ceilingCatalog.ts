@@ -1,4 +1,13 @@
-import { CeilingElementDef, CeilingElementType, CeilingRoom, PrePourCheckItem } from '../types/ceiling';
+import {
+  CeilingElement,
+  CeilingElementDef,
+  CeilingElementType,
+  CeilingRoom,
+  PipePath,
+  PipeTypeDef,
+  PipeTypeId,
+  PrePourCheckItem,
+} from '../types/ceiling';
 
 export const CEILING_ELEMENTS: Record<CeilingElementType, CeilingElementDef> = {
   // Stage 1: نشر السقف قبل الصب
@@ -248,3 +257,171 @@ export function findPowerSignalProximityCm(
   if (minDistM === Infinity) return null;
   return Math.round(minDistM * 100);
 }
+
+export const CUSTOM_ELEMENTS_STORAGE_KEY = 'electrician_ceiling_custom_elements_v1';
+
+export const CUSTOM_ELEMENT_COLOR_PRESETS = [
+  '#eab308',
+  '#ef4444',
+  '#06b6d4',
+  '#10b981',
+  '#f97316',
+  '#8b5cf6',
+  '#ec4899',
+  '#64748b',
+];
+
+export const PIPE_TYPE_DEFS: PipeTypeDef[] = [
+  {
+    id: 'main_feed',
+    nameAr: 'تغذية رئيسية',
+    shortAr: 'رئيسي',
+    color: '#facc15',
+    kind: 'power',
+  },
+  {
+    id: 'drop',
+    nameAr: 'نزالات / سقوط',
+    shortAr: 'نزال',
+    color: '#ef4444',
+    kind: 'power',
+  },
+  {
+    id: 'lighting',
+    nameAr: 'أنابيب إنارة وسقفيات',
+    shortAr: 'إنارة',
+    color: '#38bdf8',
+    kind: 'power',
+  },
+  {
+    id: 'sockets',
+    nameAr: 'أنابيب برايز / مآخذ',
+    shortAr: 'برايز',
+    color: '#10b981',
+    kind: 'power',
+  },
+  {
+    id: 'ac_heavy',
+    nameAr: 'سبلت / حمل ثقيل',
+    shortAr: 'سبلت',
+    color: '#f97316',
+    kind: 'power',
+  },
+  {
+    id: 'signal_data',
+    nameAr: 'إشارة (ستلايت / نت / كاميرات)',
+    shortAr: 'إشارة',
+    color: '#a855f7',
+    kind: 'signal',
+    dashed: true,
+  },
+  {
+    id: 'earth',
+    nameAr: 'تأريض',
+    shortAr: 'أرضي',
+    color: '#84cc16',
+    kind: 'power',
+  },
+  {
+    id: 'custom_line',
+    nameAr: 'خط مخصص',
+    shortAr: 'مخصص',
+    color: '#ec4899',
+    kind: 'power',
+  },
+];
+
+export const PIPE_TYPE_MAP: Record<PipeTypeId, PipeTypeDef> = PIPE_TYPE_DEFS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<PipeTypeId, PipeTypeDef>
+);
+
+export function getPipeAppearance(pipe: PipePath): {
+  pipeTypeId: PipeTypeId;
+  nameAr: string;
+  color: string;
+  isDashed: boolean;
+} {
+  if (pipe.pipeTypeId && PIPE_TYPE_MAP[pipe.pipeTypeId]) {
+    const def = PIPE_TYPE_MAP[pipe.pipeTypeId];
+    return {
+      pipeTypeId: def.id,
+      nameAr: pipe.labelAr?.trim() || def.nameAr,
+      color: pipe.color || def.color,
+      isDashed: Boolean(def.dashed || pipe.kind === 'signal'),
+    };
+  }
+  if (pipe.kind === 'signal') {
+    const def = PIPE_TYPE_MAP.signal_data;
+    return {
+      pipeTypeId: def.id,
+      nameAr: pipe.labelAr?.trim() || def.nameAr,
+      color: pipe.color || def.color,
+      isDashed: true,
+    };
+  }
+  const def = PIPE_TYPE_MAP.drop;
+  return {
+    pipeTypeId: def.id,
+    nameAr: pipe.labelAr?.trim() || 'مسار قدرة',
+    color: pipe.color || def.color,
+    isDashed: false,
+  };
+}
+
+export function loadCustomCeilingElements(): CeilingElementDef[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_ELEMENTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CeilingElementDef =>
+        Boolean(item && typeof item.type === 'string' && typeof item.nameAr === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomCeilingElements(items: CeilingElementDef[]): void {
+  try {
+    localStorage.setItem(CUSTOM_ELEMENTS_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resolveCeilingElementDef(
+  el: CeilingElement,
+  customDefs: CeilingElementDef[] = []
+): CeilingElementDef {
+  const builtIn = (CEILING_ELEMENTS as Record<string, CeilingElementDef>)[el.type];
+  if (builtIn) return builtIn;
+  const custom = customDefs.find((c) => c.type === el.type);
+  if (custom) return custom;
+  if (el.customMeta) {
+    return {
+      type: el.type,
+      nameAr: el.customMeta.nameAr,
+      shortCode: el.customMeta.shortCode,
+      color: el.customMeta.color,
+      layerCategory: el.customMeta.layerCategory,
+      stage: el.customMeta.stage,
+      isCustom: true,
+    };
+  }
+  return {
+    type: el.type,
+    nameAr: el.label || 'عنصر مخصص',
+    shortCode: (el.label || 'C').slice(0, 3),
+    color: '#64748b',
+    layerCategory: 'lighting',
+    stage: el.stage || 'ceiling',
+    isCustom: true,
+  };
+}
+

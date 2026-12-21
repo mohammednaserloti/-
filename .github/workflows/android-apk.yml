@@ -53,13 +53,13 @@ jobs:
           rm -rf android
           npx cap add android
 
-          ICON_SRC="public/assets/aistudio/kahrabji_logo_concepts_b3077df6.png"
+          ICON_SRC="public/assets/aistudio/1797796549756_7b55820f.jpg"
 
-          # Adaptive icon background matching Kahrabji dark slate logo
+          # Adaptive icon background matching the new Kahrabji emblem
           cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="ic_launcher_background">#15191E</color>
+              <color name="ic_launcher_background">#10141D</color>
           </resources>
           EOF
 

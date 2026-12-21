@@ -42,6 +42,7 @@ import type { User } from 'firebase/auth';
 import { EXERCISES } from '../data/exercises';
 import { PANEL_EXAMPLES } from '../data/panelPresets';
 import { PLC_EXERCISES } from '../data/plcExercises';
+import { PLC_GUIDED_STAGES } from '../data/plcGuidedStages';
 import { SOLAR_BUILDER_EXAMPLES } from '../data/solarPresets';
 import {
   AppSectionId,
@@ -98,6 +99,7 @@ export interface StartLaunchAction {
   section: AppSectionId;
   mode: 'new' | 'example' | 'saved' | 'plc_course' | 'resume';
   exampleId?: string;
+  plcStageId?: string;
   panelPresetId?: string;
   circuitCategory?: 'residential' | 'industrial';
   savedProject?: SavedProjectMeta;
@@ -108,6 +110,10 @@ interface StartScreenProps {
   onChangeTab: (tab: BottomNavTab) => void;
   showCircuitsHub: boolean;
   onSetShowCircuitsHub: (open: boolean) => void;
+  showPlcHub: boolean;
+  onSetShowPlcHub: (open: boolean) => void;
+  showSolarHub: boolean;
+  onSetShowSolarHub: (open: boolean) => void;
   recentProjects: SavedProjectMeta[];
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
@@ -148,7 +154,6 @@ const DEFAULT_ORDER: AppSectionId[] = [
   'clients',
   'notes',
   'faults',
-  'math_calc',
   'market',
   'company_inventory',
   'market_manage',
@@ -170,7 +175,6 @@ const ROLE_ALLOWED_SECTIONS: Record<UserRole, AppSectionId[]> = {
     'clients',
     'notes',
     'faults',
-    'math_calc',
     'market',
   ],
   company: [
@@ -216,7 +220,7 @@ const SECTION_CARDS: {
     iconHaloLight: 'bg-orange-50/90 shadow-[0_6px_18px_rgba(249,115,22,0.16)]',
     iconHaloDark: 'bg-orange-500/12 shadow-[0_6px_18px_rgba(249,115,22,0.12)]',
     iconBadgeClass: 'bg-gradient-to-br from-orange-400 to-orange-600 text-white shadow-[0_4px_12px_rgba(234,88,12,0.35)]',
-    accentBtnClass: 'bg-gradient-to-l from-teal-600 via-emerald-500 to-cyan-500 hover:brightness-105',
+    accentBtnClass: 'bg-gradient-to-l from-orange-600 via-orange-500 to-amber-500 hover:brightness-105',
     icon: <Zap className="w-5 h-5" />,
   },
   {
@@ -224,7 +228,6 @@ const SECTION_CARDS: {
     titleAr: 'التحكم PLC',
     subtitleAr: 'سلم لادر ودورة تعليمية',
     hasExamples: true,
-    directLaunch: true,
     iconHaloLight: 'bg-emerald-50/90 shadow-[0_6px_18px_rgba(16,185,129,0.16)]',
     iconHaloDark: 'bg-emerald-500/12 shadow-[0_6px_18px_rgba(16,185,129,0.12)]',
     iconBadgeClass: 'bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-[0_4px_12px_rgba(13,148,136,0.35)]',
@@ -236,7 +239,6 @@ const SECTION_CARDS: {
     titleAr: 'الطاقة الشمسية',
     subtitleAr: 'ألواح · إنفرتر · بطاريات',
     hasExamples: true,
-    directLaunch: true,
     iconHaloLight: 'bg-amber-50/90 shadow-[0_6px_18px_rgba(245,158,11,0.16)]',
     iconHaloDark: 'bg-amber-500/12 shadow-[0_6px_18px_rgba(245,158,11,0.12)]',
     iconBadgeClass: 'bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-[0_4px_12px_rgba(217,119,6,0.35)]',
@@ -430,6 +432,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onChangeTab,
   showCircuitsHub,
   onSetShowCircuitsHub,
+  showPlcHub,
+  onSetShowPlcHub,
+  showSolarHub,
+  onSetShowSolarHub,
   recentProjects,
   theme,
   onToggleTheme,
@@ -469,6 +475,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     Boolean(subscriberName || subscriberAvatar);
 
   const [activeBranch, setActiveBranch] = useState<CircuitBranchId>('residential');
+  const [activePlcBranch, setActivePlcBranch] = useState<'examples' | 'course'>('examples');
+  const isAnyHubOpen = showCircuitsHub || showPlcHub || showSolarHub;
 
   const [selectedSection, setSelectedSection] = useState<AppSectionId | null>(null);
   const [popoverPos, setPopoverPos] = useState<{
@@ -667,6 +675,16 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     [favoriteSections]
   );
 
+  const savedPlcProjects = useMemo(
+    () => recentProjects.filter((p) => p.section === 'plc'),
+    [recentProjects]
+  );
+
+  const savedSolarProjects = useMemo(
+    () => recentProjects.filter((p) => p.section === 'solar'),
+    [recentProjects]
+  );
+
   const swapSectionOrder = (fromId: AppSectionId, toId: AppSectionId) => {
     if (fromId === toId) return;
     setSectionOrder((prev) => {
@@ -810,11 +828,23 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     setTappedCardId(sec);
     window.setTimeout(() => setTappedCardId((cur) => (cur === sec ? null : cur)), 280);
 
-    // Circuits opens the 3-Branch Intermediate Hub Screen as requested
+    // Intermediate Hub Screens for Circuits, PLC, and Solar
     if (sec === 'circuits') {
       setSelectedSection(null);
       setPopoverPos(null);
       window.setTimeout(() => onSetShowCircuitsHub(true), 90);
+      return;
+    }
+    if (sec === 'plc') {
+      setSelectedSection(null);
+      setPopoverPos(null);
+      window.setTimeout(() => onSetShowPlcHub(true), 90);
+      return;
+    }
+    if (sec === 'solar') {
+      setSelectedSection(null);
+      setPopoverPos(null);
+      window.setTimeout(() => onSetShowSolarHub(true), 90);
       return;
     }
 
@@ -989,10 +1019,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         {/* Top Transparent Header (keeps top animated PCB lines & gradient visible behind it) */}
         <header className="shrink-0 flex items-center justify-between gap-2 pb-2 bg-transparent">
           <div className="flex items-center gap-2.5 min-w-0">
-            {showCircuitsHub && (
+            {isAnyHubOpen && (
               <button
                 type="button"
-                onClick={() => onSetShowCircuitsHub(false)}
+                onClick={() => {
+                  onSetShowCircuitsHub(false);
+                  onSetShowPlcHub(false);
+                  onSetShowSolarHub(false);
+                }}
                 className="w-8 h-8 rounded-lg bg-white/90 dark:bg-[#222831] border border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-slate-200 hover:border-blue-500 flex items-center justify-center shadow-xs cursor-pointer shrink-0"
                 title="العودة للأقسام"
                 aria-label="العودة للأقسام"
@@ -1001,7 +1035,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </button>
             )}
             <div className="flex items-center gap-2.5 text-right leading-tight min-w-0">
-              {!showCircuitsHub && activeTab === 'home' && (
+              {!isAnyHubOpen && activeTab === 'home' && (
                 showSubscriberHeader ? (
                   subscriberAvatar ? (
                     <img
@@ -1026,6 +1060,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 <h1 className="font-display text-lg sm:text-2xl font-extrabold text-blue-600 dark:text-white tracking-tight truncate">
                   {showCircuitsHub
                     ? 'الدوائر الكهربائية'
+                    : showPlcHub
+                    ? 'التحكم PLC'
+                    : showSolarHub
+                    ? 'الطاقة الشمسية'
                     : activeTab === 'recent'
                     ? 'المفتوحة مؤخراً'
                     : activeTab === 'favorites'
@@ -1042,7 +1080,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       : 'حسابي والإعدادات'
                     : APP_NAME}
                 </h1>
-                {!showCircuitsHub && activeTab === 'home' && (
+                {!isAnyHubOpen && activeTab === 'home' && (
                   <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 truncate mt-0.5">
                     {showSubscriberHeader && subscriberName ? subscriberName : APP_TAGLINE_AR}
                   </p>
@@ -1053,7 +1091,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
           {/* Shortcut Icons ONLY (Recent, Favorites, Search & Dark Mode) */}
           <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-            {!showCircuitsHub && (
+            {!isAnyHubOpen && (
               <>
                 <button
                   type="button"
@@ -1084,7 +1122,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </>
             )}
 
-            {!showCircuitsHub && (activeTab === 'home' || activeTab === 'recent') && (
+            {!isAnyHubOpen && (activeTab === 'home' || activeTab === 'recent') && (
               <button
                 type="button"
                 onClick={() => {
@@ -1116,7 +1154,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         </header>
 
         {/* Optional Search Bar */}
-        {!showCircuitsHub && showSearch && (activeTab === 'home' || activeTab === 'recent') && (
+        {!isAnyHubOpen && showSearch && (activeTab === 'home' || activeTab === 'recent') && (
           <div className="shrink-0 mb-3 flex items-center gap-2 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#2f3744] rounded-2xl px-3.5 py-2 shadow-xs">
             <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
             <input
@@ -1139,7 +1177,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         )}
 
         {/* Active Floating Move Banner */}
-        {!showCircuitsHub && activeTab === 'home' && floatingMoveId && (
+        {!isAnyHubOpen && activeTab === 'home' && floatingMoveId && (
           <div className="shrink-0 mb-2.5 px-3.5 py-2 rounded-2xl bg-blue-600 text-white text-xs font-bold flex items-center justify-between gap-2 shadow-md">
             <span className="flex items-center gap-1.5 truncate">
               <Move className="w-4 h-4 shrink-0" />
@@ -1197,7 +1235,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     className={`relative overflow-visible p-3 rounded-2xl border transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer ${
                       isSel
                         ? 'circuits-branch-active -translate-y-0.5'
-                        : 'bg-white dark:bg-[#222831] border-blue-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-cyan-400 shadow-xs'
+                        : 'bg-white dark:bg-[#222831] border-orange-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-orange-400 shadow-xs'
                     }`}
                   >
                     {isSel && (
@@ -1210,7 +1248,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       className={`w-10 h-10 rounded-xl flex items-center justify-center ${
                         isSel
                           ? 'bg-white/25 text-white'
-                          : 'bg-blue-50 dark:bg-[#1b222c] text-blue-600 dark:text-blue-400'
+                          : 'bg-orange-50 dark:bg-[#1b222c] text-orange-600 dark:text-orange-400'
                       }`}
                     >
                       {branch.icon}
@@ -1220,7 +1258,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     </div>
                     <div
                       className={`text-[10px] font-semibold ${
-                        isSel ? 'text-cyan-50' : 'text-slate-500 dark:text-slate-400'
+                        isSel ? 'text-orange-50' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {branch.sub}
@@ -1260,10 +1298,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </button>
 
             {/* Examples List for Selected Branch */}
-            <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+            <div className="bg-white dark:bg-[#222831] border border-orange-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <Sparkles className="w-4 h-4 text-orange-500 dark:text-orange-400" />
                   <span>الأمثلة الجاهزة</span>
                 </h2>
               </div>
@@ -1281,7 +1319,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           panelPresetId: preset.id,
                         })
                       }
-                      className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-blue-500 text-right transition-colors cursor-pointer"
+                      className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
                         <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
@@ -1291,7 +1329,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           {preset.subtitleAr}
                         </div>
                       </div>
-                      <ChevronLeft className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
                     </button>
                   ))}
                 </div>
@@ -1310,7 +1348,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             circuitCategory: activeBranch,
                           })
                         }
-                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-blue-500 text-right transition-colors cursor-pointer"
+                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
                           <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
@@ -1320,7 +1358,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             {ex.subtitleAr}
                           </div>
                         </div>
-                        <ChevronLeft className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
                       </button>
                     )
                   )}
@@ -1330,9 +1368,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
             {/* Saved Projects for Selected Branch */}
             {(activeBranch === 'panel' ? savedPanelProjects : savedCircuitProjects).length > 0 && (
-              <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2 shadow-xs">
+              <div className="bg-white dark:bg-[#222831] border border-orange-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2 shadow-xs">
                 <h3 className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  <FolderOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <FolderOpen className="w-4 h-4 text-orange-500 dark:text-orange-400" />
                   <span>الأعمال المحفوظة</span>
                 </h3>
                 <div className="space-y-1.5">
@@ -1350,6 +1388,249 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       />
                     )
                   )}
+                </div>
+              </div>
+            )}
+          </section>
+        ) : showPlcHub ? (
+          /* ================= VIEW A2: PLC HUB (Examples + Guided Course) ================= */
+          <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
+            {/* 2 Top Branch Selector Cards matching Circuits Hub layout in Emerald/Teal */}
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'examples' as const,
+                    title: 'الأمثلة الجاهزة',
+                    sub: `${PLC_EXERCISES.length} أمثلة`,
+                    icon: <Cpu className="w-5 h-5" />,
+                  },
+                  {
+                    id: 'course' as const,
+                    title: 'الدورة التعليمية',
+                    sub: `${PLC_GUIDED_STAGES.length} مراحل`,
+                    icon: <GraduationCap className="w-5 h-5" />,
+                  },
+                ] as const
+              ).map((branch) => {
+                const isSel = activePlcBranch === branch.id;
+                return (
+                  <button
+                    key={branch.id}
+                    type="button"
+                    onClick={() => setActivePlcBranch(branch.id)}
+                    className={`relative overflow-visible p-3 rounded-2xl border transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer ${
+                      isSel
+                        ? 'plc-branch-active -translate-y-0.5'
+                        : 'bg-white dark:bg-[#222831] border-emerald-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-emerald-400 shadow-xs'
+                    }`}
+                  >
+                    {isSel && (
+                      <>
+                        <span className="plc-spark-left" aria-hidden="true" />
+                        <span className="plc-spark-right" aria-hidden="true" />
+                      </>
+                    )}
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                        isSel
+                          ? 'bg-white/25 text-white'
+                          : 'bg-emerald-50 dark:bg-[#1b222c] text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {branch.icon}
+                    </div>
+                    <div className="font-display text-xs sm:text-sm font-extrabold leading-tight">
+                      {branch.title}
+                    </div>
+                    <div
+                      className={`text-[10px] font-semibold ${
+                        isSel ? 'text-emerald-50' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {branch.sub}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Primary Create New Button */}
+            <button
+              type="button"
+              onClick={() => onLaunch({ section: 'plc', mode: 'new' })}
+              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl plc-branch-active text-white font-display font-extrabold text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105"
+            >
+              <span className="flex items-center gap-2.5">
+                <FilePlus2 className="w-5 h-5" />
+                <span>إنشاء مشروع PLC جديد</span>
+              </span>
+              <ChevronLeft className="w-4 h-4 opacity-80" />
+            </button>
+
+            {/* Examples or Course Stages List */}
+            <div className="bg-white dark:bg-[#222831] border border-emerald-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                {activePlcBranch === 'examples' ? (
+                  <>
+                    <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>الأمثلة الجاهزة</span>
+                  </>
+                ) : (
+                  <>
+                    <GraduationCap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>مراحل الدورة التعليمية</span>
+                  </>
+                )}
+              </h2>
+
+              <div className="space-y-2">
+                {activePlcBranch === 'examples'
+                  ? PLC_EXERCISES.map((ex) => (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() =>
+                          onLaunch({
+                            section: 'plc',
+                            mode: 'example',
+                            exampleId: ex.id,
+                          })
+                        }
+                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-emerald-500 text-right transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                            {ex.titleAr}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {ex.subtitleAr}
+                          </div>
+                        </div>
+                        <ChevronLeft className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      </button>
+                    ))
+                  : PLC_GUIDED_STAGES.map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() =>
+                          onLaunch({
+                            section: 'plc',
+                            mode: 'plc_course',
+                            plcStageId: st.id,
+                          })
+                        }
+                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-emerald-500 text-right transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                            {st.titleAr}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {st.subtitleAr}
+                          </div>
+                        </div>
+                        <ChevronLeft className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      </button>
+                    ))}
+              </div>
+            </div>
+
+            {/* Saved PLC Projects */}
+            {savedPlcProjects.length > 0 && (
+              <div className="bg-white dark:bg-[#222831] border border-emerald-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2 shadow-xs">
+                <h3 className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <FolderOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>الأعمال المحفوظة</span>
+                </h3>
+                <div className="space-y-1.5">
+                  {savedPlcProjects.map((proj) => (
+                    <SwipeableSavedProjectCard
+                      key={proj.id}
+                      project={proj}
+                      compact
+                      isFavorite={favoriteProjectIds.includes(proj.id)}
+                      subtitle={`${proj.summaryAr} · ${formatTime(proj.updatedAt)}`}
+                      onOpen={launchProject}
+                      onToggleFavorite={onToggleFavoriteProject}
+                      onDelete={(p) => onDeleteProject(p.id)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        ) : showSolarHub ? (
+          /* ================= VIEW A3: SOLAR HUB (New File + Examples) ================= */
+          <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
+            {/* Primary Create New Solar Project Button in Amber/Orange */}
+            <button
+              type="button"
+              onClick={() => onLaunch({ section: 'solar', mode: 'new' })}
+              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl solar-branch-active text-white font-display font-extrabold text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105"
+            >
+              <span className="flex items-center gap-2.5">
+                <FilePlus2 className="w-5 h-5" />
+                <span>إنشاء منظومة شمسية جديدة</span>
+              </span>
+              <ChevronLeft className="w-4 h-4 opacity-80" />
+            </button>
+
+            {/* Solar Ready Examples List */}
+            <div className="bg-white dark:bg-[#222831] border border-amber-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400" />
+                <span>الأمثلة الجاهزة ({SOLAR_BUILDER_EXAMPLES.length})</span>
+              </h2>
+              <div className="space-y-2">
+                {SOLAR_BUILDER_EXAMPLES.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() =>
+                      onLaunch({
+                        section: 'solar',
+                        mode: 'example',
+                        exampleId: ex.id,
+                      })
+                    }
+                    className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-amber-500 text-right transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                        {ex.titleAr}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {ex.nodes.length} عناصر · {ex.wires.length} أسلاك
+                      </div>
+                    </div>
+                    <ChevronLeft className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Saved Solar Projects */}
+            {savedSolarProjects.length > 0 && (
+              <div className="bg-white dark:bg-[#222831] border border-amber-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2 shadow-xs">
+                <h3 className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <FolderOpen className="w-4 h-4 text-amber-500 dark:text-amber-400" />
+                  <span>الأعمال المحفوظة</span>
+                </h3>
+                <div className="space-y-1.5">
+                  {savedSolarProjects.map((proj) => (
+                    <SwipeableSavedProjectCard
+                      key={proj.id}
+                      project={proj}
+                      compact
+                      isFavorite={favoriteProjectIds.includes(proj.id)}
+                      subtitle={`${proj.summaryAr} · ${formatTime(proj.updatedAt)}`}
+                      onOpen={launchProject}
+                      onToggleFavorite={onToggleFavoriteProject}
+                      onDelete={(p) => onDeleteProject(p.id)}
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -1409,12 +1690,6 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </div>
             )}
 
-            {/* Role badge */}
-            <div className="flex items-center gap-2 mb-3">
-              <span className="px-3 py-1 rounded-full bg-blue-600/10 text-blue-700 dark:text-blue-300 text-[11px] font-extrabold shrink-0">
-                {USER_ROLE_LABELS_AR[userRole]}
-              </span>
-            </div>
             <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
               {orderedCards.map((card) => {
                 const isSelected = selectedSection === card.id;
@@ -1785,6 +2060,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         if (card.id === 'circuits') {
                           onChangeTab('home');
                           onSetShowCircuitsHub(true);
+                        } else if (card.id === 'plc') {
+                          onChangeTab('home');
+                          onSetShowPlcHub(true);
+                        } else if (card.id === 'solar') {
+                          onChangeTab('home');
+                          onSetShowSolarHub(true);
                         } else if (card.directLaunch) {
                           onLaunch({ section: card.id, mode: 'resume' });
                         } else {

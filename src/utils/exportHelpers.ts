@@ -251,21 +251,20 @@ export async function shareOrDownloadDataUrl(
   text?: string
 ): Promise<'shared' | 'downloaded' | 'ready'> {
   const file = await dataUrlToFile(dataUrl, fileName, 'image/png');
-  const res = await shareBlobNativeOrWeb(file, fileName, 'image/png', title, text);
   emitExportFeedback({
     phase: 'done',
     fileName,
-    message: res === 'shared' ? 'تم فتح المشاركة' : 'تم حفظ الصورة بالهاتف',
-    showQuickShare: res === 'downloaded',
+    message: 'اختر طريقة المشاركة',
+    showQuickShare: true,
     shareText: text || `${title} — ${DESIGNER_FOOTER_TEXT}`,
     onRedownload: () => {
       void saveBlobDirectly(file, fileName);
     },
     onReshare: () => {
-      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text);
+      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, false);
     },
   });
-  return res;
+  return 'ready';
 }
 
 export async function shareOrDownloadPdf(
@@ -273,27 +272,14 @@ export async function shareOrDownloadPdf(
   fileName: string,
   title: string,
   text?: string,
-  autoDownloadFallback = true
+  _autoDownloadFallback = true
 ): Promise<'shared' | 'downloaded' | 'ready'> {
   const safeFileName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
   const blob = pdf.output('blob');
-  const res = await shareBlobNativeOrWeb(
-    blob,
-    safeFileName,
-    'application/pdf',
-    title,
-    text,
-    autoDownloadFallback
-  );
   emitExportFeedback({
     phase: 'done',
     fileName: safeFileName,
-    message:
-      res === 'shared'
-        ? 'تم فتح المشاركة'
-        : res === 'ready'
-        ? 'جاهز للمشاركة — اضغط حفظ للتنزيل'
-        : 'تم حفظ PDF بالهاتف',
+    message: 'اختر طريقة المشاركة',
     showQuickShare: true,
     shareText: text || `${title} — ${DESIGNER_FOOTER_TEXT}`,
     onRedownload: () => {
@@ -303,7 +289,7 @@ export async function shareOrDownloadPdf(
       void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, false);
     },
   });
-  return res;
+  return 'ready';
 }
 
 export async function exportEngineeringSheetFile(

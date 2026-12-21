@@ -243,33 +243,33 @@ export function formatFaultShareText(fault: ElectricalFaultItem): string {
 }
 
 export async function shareTextViaWhatsAppOrSystem(title: string, text: string): Promise<'shared' | 'whatsapp' | 'copied'> {
-  if (typeof navigator !== 'undefined' && navigator.share) {
-    try {
-      await navigator.share({ title, text });
-      return 'shared';
-    } catch {
-      // User dismissed or not allowed; continue fallback
-    }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('workshop-export-feedback', {
+        detail: {
+          phase: 'done',
+          fileName: title,
+          message: 'اختر طريقة المشاركة',
+          showQuickShare: true,
+          shareText: text,
+          onReshare: () => {
+            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+              void navigator.share({ title, text }).catch(() => {
+                // user cancelled
+              });
+            }
+          },
+          onRedownload: () => {
+            if (typeof navigator !== 'undefined' && navigator.clipboard) {
+              void navigator.clipboard.writeText(text).catch(() => {});
+            }
+          },
+        },
+      })
+    );
+    return 'shared';
   }
-  const encoded = encodeURIComponent(text);
-  const waUrl = `https://wa.me/?text=${encoded}`;
-  try {
-    const a = document.createElement('a');
-    a.href = waUrl;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    return 'whatsapp';
-  } catch {
-    try {
-      await navigator.clipboard.writeText(text);
-      return 'copied';
-    } catch {
-      return 'whatsapp';
-    }
-  }
+  return 'whatsapp';
 }
 
 // ================= ARABIC CANVAS PDF EXPORTER =================

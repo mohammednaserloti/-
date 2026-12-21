@@ -318,33 +318,33 @@
 @keyframes electricBranchSpark {
   0%, 100% {
     box-shadow:
-      0 6px 18px rgba(6, 182, 212, 0.32),
-      -3px 0 10px rgba(16, 185, 129, 0.45),
-      3px 0 10px rgba(6, 182, 212, 0.45);
+      0 6px 18px rgba(249, 115, 22, 0.34),
+      -3px 0 10px rgba(234, 88, 12, 0.45),
+      3px 0 10px rgba(251, 146, 60, 0.45);
   }
   20% {
     box-shadow:
-      0 8px 22px rgba(16, 185, 129, 0.42),
-      -6px 0 14px rgba(103, 232, 249, 0.85),
-      4px 0 10px rgba(16, 185, 129, 0.45);
+      0 8px 22px rgba(234, 88, 12, 0.44),
+      -6px 0 14px rgba(253, 186, 116, 0.85),
+      4px 0 10px rgba(249, 115, 22, 0.45);
   }
   45% {
     box-shadow:
-      0 6px 18px rgba(6, 182, 212, 0.3),
-      -2px 0 7px rgba(6, 182, 212, 0.3),
-      6px 0 14px rgba(110, 231, 183, 0.85);
+      0 6px 18px rgba(249, 115, 22, 0.32),
+      -2px 0 7px rgba(249, 115, 22, 0.32),
+      6px 0 14px rgba(253, 186, 116, 0.85);
   }
   70% {
     box-shadow:
-      0 7px 20px rgba(16, 185, 129, 0.38),
-      -5px 0 12px rgba(16, 185, 129, 0.65),
-      5px 0 12px rgba(103, 232, 249, 0.7);
+      0 7px 20px rgba(234, 88, 12, 0.4),
+      -5px 0 12px rgba(249, 115, 22, 0.65),
+      5px 0 12px rgba(251, 146, 60, 0.7);
   }
 }
 
 .circuits-branch-active {
-  background: linear-gradient(135deg, #06b6d4 0%, #10b981 55%, #0d9488 100%);
-  border-color: #67e8f9;
+  background: linear-gradient(135deg, #fb923c 0%, #f97316 52%, #ea580c 100%);
+  border-color: #fdba74;
   color: #ffffff;
   animation: electricBranchSpark 2.1s ease-in-out infinite;
 }
@@ -375,7 +375,7 @@
   width: 3px;
   height: 56%;
   border-radius: 9999px;
-  background: linear-gradient(180deg, transparent, #a5f3fc, #6ee7b7, transparent);
+  background: linear-gradient(180deg, transparent, #fed7aa, #fb923c, transparent);
   pointer-events: none;
   animation: sideSparkFlicker 2.1s ease-in-out infinite;
 }
@@ -385,6 +385,62 @@
 }
 
 .circuits-spark-right {
+  right: -2px;
+  animation-delay: 0.9s;
+}
+
+.plc-branch-active {
+  background: linear-gradient(135deg, #10b981 0%, #0d9488 55%, #059669 100%);
+  border-color: #6ee7b7;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.45), -4px 0 12px rgba(20, 184, 166, 0.4), 4px 0 12px rgba(52, 211, 153, 0.45);
+}
+
+.plc-spark-left,
+.plc-spark-right {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 56%;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, transparent, #6ee7b7, #5eead4, transparent);
+  pointer-events: none;
+  animation: sideSparkFlicker 2.1s ease-in-out infinite;
+}
+
+.plc-spark-left {
+  left: -2px;
+}
+
+.plc-spark-right {
+  right: -2px;
+  animation-delay: 0.9s;
+}
+
+.solar-branch-active {
+  background: linear-gradient(135deg, #f59e0b 0%, #f97316 60%, #d97706 100%);
+  border-color: #fde68a;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.45), -4px 0 12px rgba(249, 115, 22, 0.4), 4px 0 12px rgba(251, 191, 36, 0.45);
+}
+
+.solar-spark-left,
+.solar-spark-right {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 56%;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, transparent, #fde68a, #fdba74, transparent);
+  pointer-events: none;
+  animation: sideSparkFlicker 2.1s ease-in-out infinite;
+}
+
+.solar-spark-left {
+  left: -2px;
+}
+
+.solar-spark-right {
   right: -2px;
   animation-delay: 0.9s;
 }
@@ -404,7 +460,11 @@
   .circuit-node-pulse,
   .circuits-branch-active,
   .circuits-spark-left,
-  .circuits-spark-right {
+  .circuits-spark-right,
+  .plc-spark-left,
+  .plc-spark-right,
+  .solar-spark-left,
+  .solar-spark-right {
     animation: none !important;
   }
 }

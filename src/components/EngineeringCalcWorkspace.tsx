@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
@@ -650,6 +650,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
     }
   }, [externalSeed]);
 
+  const didMountCalcSaveRef = useRef(false);
   useEffect(() => {
     const snap: EngineeringCalcSavedPayload = {
       systemMode,

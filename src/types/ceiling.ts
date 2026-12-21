@@ -23,14 +23,25 @@ export type CeilingElementType =
   | 'trim_faceplate'
   | 'trim_fixture';
 
+export type AnyCeilingElementType = CeilingElementType | (string & {});
+
 export interface CeilingElementDef {
-  type: CeilingElementType;
+  type: AnyCeilingElementType;
   nameAr: string;
   shortCode: string;
   color: string;
   layerCategory: 'power' | 'signal' | 'lighting' | 'wall' | 'closure';
   stage: CeilingWorkflowStage;
   defaultHeightM?: number; // Mounting height above floor in meters for wall elements
+  isCustom?: boolean;
+}
+
+export interface CustomCeilingElementMeta {
+  nameAr: string;
+  shortCode: string;
+  color: string;
+  layerCategory: 'power' | 'signal' | 'lighting' | 'wall' | 'closure';
+  stage: CeilingWorkflowStage;
 }
 
 export interface CeilingRoom {
@@ -55,20 +66,42 @@ export interface CeilingWall {
 
 export interface CeilingElement {
   id: string;
-  type: CeilingElementType;
+  type: AnyCeilingElementType;
   xM: number;
   yM: number;
   label: string;
   lengthM?: number; // For profile_led linear length
   mountHeightM?: number; // For wall-mounted elements (meters from floor)
   stage?: CeilingWorkflowStage;
+  customMeta?: CustomCeilingElementMeta;
 }
 
 export type PipeRouteMode = 'straight' | 'curved' | 'ortho';
 
+export type PipeTypeId =
+  | 'main_feed'
+  | 'drop'
+  | 'lighting'
+  | 'sockets'
+  | 'ac_heavy'
+  | 'signal_data'
+  | 'earth'
+  | 'custom_line';
+
+export interface PipeTypeDef {
+  id: PipeTypeId;
+  nameAr: string;
+  shortAr: string;
+  color: string;
+  kind: 'power' | 'signal';
+  dashed?: boolean;
+}
+
 export interface PipePath {
   id: string;
   kind: 'power' | 'signal';
+  pipeTypeId?: PipeTypeId;
+  color?: string;
   points: { xM: number; yM: number }[];
   labelAr: string;
   routeMode?: PipeRouteMode;

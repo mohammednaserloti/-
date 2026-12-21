@@ -36,7 +36,6 @@ import {
   Star,
   Trash2,
   Undo2,
-  Wrench,
   X,
   ZoomIn,
   ZoomOut,
@@ -44,9 +43,16 @@ import {
 import {
   CEILING_ELEMENTS,
   computePolylineMeters,
+  CUSTOM_ELEMENT_COLOR_PRESETS,
   DEFAULT_CEILING_ROOMS,
   DEFAULT_PRE_POUR_CHECKLIST,
   findPowerSignalProximityCm,
+  getPipeAppearance,
+  loadCustomCeilingElements,
+  PIPE_TYPE_DEFS,
+  PIPE_TYPE_MAP,
+  resolveCeilingElementDef,
+  saveCustomCeilingElements,
 } from '../data/ceilingCatalog';
 import { jsPDF } from 'jspdf';
 import { buildApiUrl } from '../utils/apiUrl';
@@ -55,13 +61,16 @@ import {
   shareOrDownloadPdf,
 } from '../utils/exportHelpers';
 import {
+  AnyCeilingElementType,
   CeilingElement,
+  CeilingElementDef,
   CeilingElementType,
   CeilingRoom,
   CeilingWall,
   CeilingWorkflowStage,
   PipePath,
   PipeRouteMode,
+  PipeTypeId,
   PrePourCheckItem,
 } from '../types/ceiling';
 import type { InventoryProjectList } from '../types/inventory';
@@ -79,6 +88,7 @@ import { Ceiling360Viewer } from './Ceiling360Viewer';
 
 const CEILING_STORAGE_KEY = 'electrician_ceiling_plan_v1';
 const PX_PER_METER = 56;
+const WALL_THICKNESS_M = 0.25; // Real-world 25 cm architectural wall thickness
 
 function snapM(val: number, enabled: boolean): number {
   if (!enabled) return Number(val.toFixed(2));
@@ -101,6 +111,25 @@ function getDefaultControlPoint(pipe: PipePath): { xM: number; yM: number } {
   };
 }
 
+function buildSmoothFreehandPath(pts: { xM: number; yM: number }[]): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].xM * PX_PER_METER} ${pts[0].yM * PX_PER_METER}`;
+  if (pts.length === 2) {
+    return `M ${pts[0].xM * PX_PER_METER} ${pts[0].yM * PX_PER_METER} L ${pts[1].xM * PX_PER_METER} ${pts[1].yM * PX_PER_METER}`;
+  }
+  let d = `M ${pts[0].xM * PX_PER_METER} ${pts[0].yM * PX_PER_METER}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const cx = pts[i].xM * PX_PER_METER;
+    const cy = pts[i].yM * PX_PER_METER;
+    const mx = ((pts[i].xM + pts[i + 1].xM) / 2) * PX_PER_METER;
+    const my = ((pts[i].yM + pts[i + 1].yM) / 2) * PX_PER_METER;
+    d += ` Q ${cx} ${cy} ${mx} ${my}`;
+  }
+  const last = pts[pts.length - 1];
+  d += ` L ${last.xM * PX_PER_METER} ${last.yM * PX_PER_METER}`;
+  return d;
+}
+
 function getPipeSvgPath(pipe: PipePath): string {
   const pts = pipe.points;
   if (pts.length === 0) return '';
@@ -109,13 +138,11 @@ function getPipeSvgPath(pipe: PipePath): string {
   const first = pts[0];
   const last = pts[pts.length - 1];
   if (mode === 'curved') {
+    if (pts.length > 2) {
+      return buildSmoothFreehandPath(pts);
+    }
     const cp = getDefaultControlPoint(pipe);
     return `M ${first.xM * PX_PER_METER} ${first.yM * PX_PER_METER} Q ${cp.xM * PX_PER_METER} ${cp.yM * PX_PER_METER} ${last.xM * PX_PER_METER} ${last.yM * PX_PER_METER}`;
-  }
-  if (mode === 'ortho') {
-    const midX = last.xM * PX_PER_METER;
-    const midY = first.yM * PX_PER_METER;
-    return `M ${first.xM * PX_PER_METER} ${first.yM * PX_PER_METER} L ${midX} ${midY} L ${last.xM * PX_PER_METER} ${last.yM * PX_PER_METER}`;
   }
   return pts
     .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.xM * PX_PER_METER} ${p.yM * PX_PER_METER}`)
@@ -128,7 +155,7 @@ function computePipeLengthMeters(pipe: PipePath): number {
   const mode = pipe.routeMode ?? 'straight';
   const first = pts[0];
   const last = pts[pts.length - 1];
-  if (mode === 'curved') {
+  if (mode === 'curved' && pts.length === 2) {
     const cp = getDefaultControlPoint(pipe);
     const steps = 24;
     let total = 0;
@@ -145,9 +172,6 @@ function computePipeLengthMeters(pipe: PipePath): number {
     }
     return Number(total.toFixed(1));
   }
-  if (mode === 'ortho') {
-    return Number((Math.abs(last.xM - first.xM) + Math.abs(last.yM - first.yM)).toFixed(1));
-  }
   return computePolylineMeters(pts);
 }
 
@@ -156,15 +180,12 @@ function getPipeLabelPoint(pipe: PipePath): { xM: number; yM: number } {
   if (pts.length === 0) return { xM: 0, yM: 0 };
   const first = pts[0];
   const last = pts[pts.length - 1];
-  if (pipe.routeMode === 'curved') {
+  if (pipe.routeMode === 'curved' && pts.length === 2) {
     const cp = getDefaultControlPoint(pipe);
     return {
       xM: 0.25 * first.xM + 0.5 * cp.xM + 0.25 * last.xM,
       yM: 0.25 * first.yM + 0.5 * cp.yM + 0.25 * last.yM,
     };
-  }
-  if (pipe.routeMode === 'ortho') {
-    return { xM: last.xM, yM: first.yM };
   }
   return pts[Math.floor(pts.length / 2)] ?? first;
 }
@@ -227,6 +248,8 @@ interface CeilingPlanWorkspaceProps {
   onStartNewProject?: () => void;
   externalSeed?: CeilingSavedPayload | null;
   onStateSnapshot?: (payload: CeilingSavedPayload) => void;
+  onSaveCurrentProject?: () => void;
+  onResetUnsavedBaseline?: () => void;
 }
 
 export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
@@ -240,6 +263,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   onStartNewProject,
   externalSeed,
   onStateSnapshot,
+  onSaveCurrentProject,
+  onResetUnsavedBaseline,
 }) => {
   const initial = useMemo<CeilingSavedPayload>(() => {
     if (externalSeed) return externalSeed;
@@ -299,6 +324,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   const [screenMode, setScreenMode] = useState<'saved_list' | 'editor'>(() =>
     externalSeed ? 'editor' : 'saved_list'
   );
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const editorBaselineJsonRef = useRef<string | null>(null);
+  const editorBaselinePayloadRef = useRef<CeilingSavedPayload | null>(null);
+  const didDragRef = useRef(false);
   const [undoStack, setUndoStack] = useState<
     { rooms: CeilingRoom[]; walls: CeilingWall[]; elements: CeilingElement[]; pipes: PipePath[] }[]
   >([]);
@@ -383,6 +412,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       setBgLayers(nextLayers);
       setSelectedBgId(nextLayers[0]?.id ?? null);
       setSelectedRoomId(externalSeed.rooms[0]?.id ?? null);
+      editorBaselineJsonRef.current = JSON.stringify(externalSeed);
+      editorBaselinePayloadRef.current = JSON.parse(JSON.stringify(externalSeed)) as CeilingSavedPayload;
       setScreenMode('editor');
     }
   }, [externalSeed]);
@@ -402,25 +433,44 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     }, 3000);
   };
 
+  const [customElements, setCustomElements] = useState<CeilingElementDef[]>(() =>
+    loadCustomCeilingElements()
+  );
+  const allElementDefs = useMemo<CeilingElementDef[]>(
+    () => [...Object.values(CEILING_ELEMENTS), ...customElements],
+    [customElements]
+  );
+
+  const [showCustomElForm, setShowCustomElForm] = useState(false);
+  const [customElName, setCustomElName] = useState('');
+  const [customElCode, setCustomElCode] = useState('');
+  const [customElColor, setCustomElColor] = useState<string>(CUSTOM_ELEMENT_COLOR_PRESETS[2]);
+  const [customElStage, setCustomElStage] = useState<CeilingWorkflowStage>('ceiling');
+
   const [visibleTypes, setVisibleTypes] = useState<Record<string, boolean>>(() => {
     const map: Record<string, boolean> = { pipe_power: true, pipe_signal: true };
     Object.keys(CEILING_ELEMENTS).forEach((k) => {
       map[k] = true;
+    });
+    loadCustomCeilingElements().forEach((c) => {
+      map[c.type] = true;
     });
     return map;
   });
 
   const [activeTool, setActiveTool] = useState<
     | { kind: 'select' }
-    | { kind: 'element'; type: CeilingElementType }
-    | { kind: 'pipe'; pipeKind: 'power' | 'signal' }
+    | { kind: 'element'; type: AnyCeilingElementType }
+    | { kind: 'pipe'; pipeKind: 'power' | 'signal'; pipeTypeId: PipeTypeId; color: string; labelAr: string }
   >({ kind: 'select' });
 
   const [pendingPipePoints, setPendingPipePoints] = useState<{ xM: number; yM: number }[]>([]);
+  const pendingPipePtsRef = useRef<{ xM: number; yM: number }[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(rooms[0]?.id ?? null);
+  const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [selectedPipeId, setSelectedPipeId] = useState<string | null>(null);
-  const [pipeRouteMode, setPipeRouteMode] = useState<PipeRouteMode>('straight');
+  const [pipeRouteMode, setPipeRouteMode] = useState<PipeRouteMode>('curved');
   const [showGrid, setShowGrid] = useState(true);
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [showAddDrawer, setShowAddDrawer] = useState(false);
@@ -485,26 +535,127 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     | { kind: 'room'; id: string; startXM: number; startYM: number; origXM: number; origYM: number }
     | { kind: 'resize_room'; id: string; origXM: number; origYM: number }
     | { kind: 'bg'; id: string; startXM: number; startYM: number; origXM: number; origYM: number }
-    | { kind: 'pipe_draw'; pipeKind: 'power' | 'signal' }
-    | { kind: 'pipe_move'; id: string; startXM: number; startYM: number; origPts: { xM: number; yM: number }[]; origCp?: { xM: number; yM: number } }
+    | {
+        kind: 'pipe_draw';
+        pipeKind: 'power' | 'signal';
+        pipeTypeId: PipeTypeId;
+        color: string;
+        labelAr: string;
+        startClientX: number;
+        startClientY: number;
+        startPos: { xM: number; yM: number };
+        dragged: boolean;
+      }
+    | { kind: 'pipe_move'; id: string; startXM: number; startYM: number; startClientX: number; startClientY: number; origPts: { xM: number; yM: number }[]; origCp?: { xM: number; yM: number } }
     | { kind: 'pipe_end'; id: string; end: 'start' | 'end' }
     | { kind: 'pipe_cp'; id: string }
+    | { kind: 'wall_move'; id: string; startXM: number; startYM: number; startClientX: number; startClientY: number; origXM: number; origYM: number }
     | { kind: 'pan'; startClientX: number; startClientY: number; origPanX: number; origPanY: number }
     | null
   >(null);
 
+  const captureSvgPointer = (pointerId: number) => {
+    try {
+      svgRef.current?.setPointerCapture(pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
+  };
+
+  const buildCurrentPayload = (): CeilingSavedPayload => {
+    const primaryBg = bgLayers[0] ?? null;
+    return {
+      rooms,
+      walls,
+      stage: activeStage,
+      elements,
+      pipes,
+      checklist,
+      bgImage: primaryBg ? primaryBg.url : null,
+      bgWidthM: primaryBg ? primaryBg.widthM : 12,
+      bgOpacity: primaryBg ? primaryBg.opacity : 0.55,
+      bgXM: primaryBg ? primaryBg.xM : 0,
+      bgYM: primaryBg ? primaryBg.yM : 0,
+      bgLayers,
+    };
+  };
+
+  const isEditorDirty = (): boolean => {
+    if (screenMode !== 'editor' || editorBaselineJsonRef.current === null) return false;
+    return JSON.stringify(buildCurrentPayload()) !== editorBaselineJsonRef.current;
+  };
+
+  const requestExitEditor = () => {
+    if (isEditorDirty()) {
+      setShowExitConfirm(true);
+      return;
+    }
+    onResetUnsavedBaseline?.();
+    setScreenMode('saved_list');
+  };
+
+  const handleConfirmExitSave = () => {
+    const payload = buildCurrentPayload();
+    if (onSaveCurrentProject) {
+      onSaveCurrentProject();
+    } else {
+      saveProjectToStore({
+        id: `proj_ceiling_${Date.now()}`,
+        section: 'ceiling',
+        nameAr: `مخطط سقف ${new Date().toLocaleDateString('ar-IQ')}`,
+        updatedAt: Date.now(),
+        summaryAr: `${rooms.length} غرف · ${elements.length} عناصر`,
+        payload,
+      });
+    }
+    editorBaselineJsonRef.current = JSON.stringify(payload);
+    editorBaselinePayloadRef.current = JSON.parse(JSON.stringify(payload)) as CeilingSavedPayload;
+    onResetUnsavedBaseline?.();
+    setShowExitConfirm(false);
+    setScreenMode('saved_list');
+  };
+
+  const handleConfirmExitDiscard = () => {
+    const base = editorBaselinePayloadRef.current;
+    if (base) {
+      setRooms(base.rooms ?? DEFAULT_CEILING_ROOMS);
+      setWalls(base.walls ?? []);
+      setActiveStage(base.stage ?? 'ceiling');
+      setElements(base.elements ?? []);
+      setPipes(base.pipes ?? []);
+      setChecklist(base.checklist ?? DEFAULT_PRE_POUR_CHECKLIST);
+      const nextLayers = resolveBgLayersFromPayload(base);
+      setBgLayers(nextLayers);
+      setSelectedBgId(nextLayers[0]?.id ?? null);
+      try {
+        localStorage.setItem(CEILING_STORAGE_KEY, JSON.stringify(base));
+      } catch {
+        // ignore
+      }
+    }
+    onResetUnsavedBaseline?.();
+    setShowExitConfirm(false);
+    setScreenMode('saved_list');
+  };
+
   useSubBackHandler(
-    Boolean(transferModalItems) ||
+    showExitConfirm ||
+      Boolean(transferModalItems) ||
       Boolean(addModalTab) ||
       showAddDrawer ||
       showLegend ||
       Boolean(selectedPipeId) ||
+      Boolean(selectedWallId) ||
       showBgPopover ||
       show360 ||
       (showToolsDrawer && typeof window !== 'undefined' && window.innerWidth < 1024) ||
       (showSummaryDrawer && typeof window !== 'undefined' && window.innerWidth < 1280) ||
       screenMode === 'editor',
     () => {
+      if (showExitConfirm) {
+        setShowExitConfirm(false);
+        return;
+      }
       if (transferModalItems) {
         setTransferModalItems(null);
         return;
@@ -525,6 +676,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         setSelectedPipeId(null);
         return;
       }
+      if (selectedWallId) {
+        setSelectedWallId(null);
+        return;
+      }
       if (showBgPopover) {
         setShowBgPopover(false);
         return;
@@ -542,7 +697,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         return;
       }
       if (screenMode === 'editor') {
-        setScreenMode('saved_list');
+        requestExitEditor();
       }
     }
   );
@@ -563,13 +718,19 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       bgYM: primaryBg ? primaryBg.yM : 0,
       bgLayers,
     };
-    onStateSnapshot?.(payload);
+    if (screenMode === 'editor') {
+      if (editorBaselineJsonRef.current === null) {
+        editorBaselineJsonRef.current = JSON.stringify(payload);
+        editorBaselinePayloadRef.current = JSON.parse(JSON.stringify(payload)) as CeilingSavedPayload;
+      }
+      onStateSnapshot?.(payload);
+    }
     try {
       localStorage.setItem(CEILING_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // ignore
     }
-  }, [rooms, walls, activeStage, elements, pipes, checklist, bgLayers, onStateSnapshot]);
+  }, [rooms, walls, activeStage, elements, pipes, checklist, bgLayers, screenMode, onStateSnapshot]);
 
   // Dynamic SVG bounds so arbitrarily large rooms & background layers always fit cleanly
   const svgWorld = useMemo(() => {
@@ -621,6 +782,29 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     });
   };
 
+  const findRoomAtPoint = (xM: number, yM: number): CeilingRoom | null => {
+    for (let i = rooms.length - 1; i >= 0; i--) {
+      const r = rooms[i];
+      if (xM >= r.xM && xM <= r.xM + r.widthM && yM >= r.yM && yM <= r.yM + r.lengthM) {
+        return r;
+      }
+    }
+    return null;
+  };
+
+  const focusRoom = (rm: CeilingRoom) => {
+    setSelectedRoomId(rm.id);
+    setPendingPipePoints([]);
+    setSelectedPipeId(null);
+    setSelectedWallId(null);
+    const cx = (rm.xM + rm.widthM / 2) * PX_PER_METER;
+    const cy = (rm.yM + rm.lengthM / 2) * PX_PER_METER;
+    setPan({
+      x: Math.round(viewportSize.w / 2 - cx * zoom),
+      y: Math.round(viewportSize.h / 2 - cy * zoom),
+    });
+  };
+
   useEffect(() => {
     if (!hasAutoFittedRef.current && viewportSize.w > 120 && viewportSize.h > 120) {
       hasAutoFittedRef.current = true;
@@ -652,6 +836,33 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     return {
       xM: Math.round((px / PX_PER_METER) * 4) / 4,
       yM: Math.round((py / PX_PER_METER) * 4) / 4,
+    };
+  };
+
+  const clientToMetersRaw = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return { xM: 0, yM: 0 };
+    const ctm = svg.getScreenCTM();
+    if (ctm) {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const transformed = pt.matrixTransform(ctm.inverse());
+      return {
+        xM: Number((transformed.x / PX_PER_METER).toFixed(2)),
+        yM: Number((transformed.y / PX_PER_METER).toFixed(2)),
+      };
+    }
+    const rect = svg.getBoundingClientRect();
+    const vbW = viewportSize.w / zoom;
+    const vbH = viewportSize.h / zoom;
+    const vbX = -pan.x / zoom;
+    const vbY = -pan.y / zoom;
+    const px = vbX + ((clientX - rect.left) / Math.max(1, rect.width)) * vbW;
+    const py = vbY + ((clientY - rect.top) / Math.max(1, rect.height)) * vbH;
+    return {
+      xM: Number((px / PX_PER_METER).toFixed(2)),
+      yM: Number((py / PX_PER_METER).toFixed(2)),
     };
   };
 
@@ -814,19 +1025,65 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
 
   const finishPipePath = () => {
     if (pendingPipePoints.length >= 2 && activeTool.kind === 'pipe') {
-      const kind = activeTool.pipeKind;
       pushUndo();
       const newPipe: PipePath = {
         id: `pipe_${Date.now()}`,
-        kind,
+        kind: activeTool.pipeKind,
+        pipeTypeId: activeTool.pipeTypeId,
+        color: activeTool.color,
         points: pendingPipePoints,
         routeMode: pipeRouteMode,
-        labelAr: kind === 'power' ? 'مسار قدرة' : 'مسار إشارة',
+        labelAr: activeTool.labelAr,
       };
       setPipes((prev) => [...prev, newPipe]);
       setSelectedPipeId(newPipe.id);
     }
     setPendingPipePoints([]);
+  };
+
+  const handleCreateCustomElement = () => {
+    const cleanName = customElName.trim();
+    if (!cleanName) {
+      showNotice('اكتب اسم العنصر أولاً');
+      return;
+    }
+    const rawCode = customElCode.trim().toUpperCase();
+    const shortCode = (rawCode || cleanName.replace(/\s+/g, '').slice(0, 3)).toUpperCase();
+    const newDef: CeilingElementDef = {
+      type: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      nameAr: cleanName,
+      shortCode: shortCode || 'C',
+      color: customElColor,
+      layerCategory:
+        customElStage === 'finishing'
+          ? 'wall'
+          : customElStage === 'closure'
+          ? 'closure'
+          : 'lighting',
+      stage: customElStage,
+      defaultHeightM: customElStage === 'finishing' ? 1.2 : undefined,
+      isCustom: true,
+    };
+    const nextList = [...customElements, newDef];
+    setCustomElements(nextList);
+    saveCustomCeilingElements(nextList);
+    setVisibleTypes((prev) => ({ ...prev, [newDef.type]: true }));
+    setCustomElName('');
+    setCustomElCode('');
+    setShowCustomElForm(false);
+    setActiveTool({ kind: 'element', type: newDef.type });
+    setShowAddDrawer(false);
+    showNotice(`تمت إضافة «${newDef.nameAr}» — المس المخطط لوضعه`);
+  };
+
+  const handleDeleteCustomElement = (typeId: string) => {
+    const nextList = customElements.filter((c) => c.type !== typeId);
+    setCustomElements(nextList);
+    saveCustomCeilingElements(nextList);
+    if (activeTool.kind === 'element' && activeTool.type === typeId) {
+      setActiveTool({ kind: 'select' });
+    }
+    showNotice('تم حذف العنصر المخصص من القائمة');
   };
 
   const handleCopySelected = () => {
@@ -873,7 +1130,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       const existing: InventoryProjectList[] = raw ? JSON.parse(raw) : [];
       const lines: InventoryProjectList['lines'] = [];
       const now = Date.now();
-      Object.values(CEILING_ELEMENTS).forEach((def) => {
+      allElementDefs.forEach((def) => {
         const count = inventory.counts[def.type] || 0;
         if (count > 0) {
           lines.push({
@@ -889,32 +1146,21 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           });
         }
       });
-      if (inventory.powerPipeMeters > 0) {
-        lines.push({
-          id: `ceil_pipe_pwr_${now}`,
-          name: 'أنبوب كهرباء (مسار قدرة)',
-          category: 'pipes',
-          unit: 'متر',
-          baseQty: inventory.powerPipeMeters,
-          wastePercentApplied: 0,
-          finalQty: inventory.powerPipeMeters,
-          disbursedQty: 0,
-          source: 'manual',
-        });
-      }
-      if (inventory.signalPipeMeters > 0) {
-        lines.push({
-          id: `ceil_pipe_sig_${now}`,
-          name: 'أنبوب إشارة / داتا',
-          category: 'pipes',
-          unit: 'متر',
-          baseQty: inventory.signalPipeMeters,
-          wastePercentApplied: 0,
-          finalQty: inventory.signalPipeMeters,
-          disbursedQty: 0,
-          source: 'manual',
-        });
-      }
+      inventory.pipeBreakdown.forEach((grp) => {
+        if (grp.meters > 0) {
+          lines.push({
+            id: `ceil_pipe_${grp.key}_${now}`,
+            name: `أنبوب: ${grp.nameAr}`,
+            category: 'pipes',
+            unit: 'متر',
+            baseQty: grp.meters,
+            wastePercentApplied: 0,
+            finalQty: grp.meters,
+            disbursedQty: 0,
+            source: 'manual',
+          });
+        }
+      });
       if (lines.length === 0) return;
       const newInv: InventoryProjectList = {
         id: `inv_from_ceil_${now}`,
@@ -959,11 +1205,24 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   };
 
   const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
     const pos = clientToMeters(e.clientX, e.clientY);
+    const hitRoom = findRoomAtPoint(pos.xM, pos.yM);
+    if (hitRoom) {
+      setSelectedRoomId(hitRoom.id);
+    }
 
     if (activeTool.kind === 'element') {
       pushUndo();
-      const def = CEILING_ELEMENTS[activeTool.type];
+      const def =
+        allElementDefs.find((d) => d.type === activeTool.type) ??
+        resolveCeilingElementDef(
+          { id: 'tmp', type: activeTool.type, xM: 0, yM: 0, label: 'C' },
+          customElements
+        );
       const countSame = elements.filter((el) => el.type === activeTool.type).length;
       const newId = `el_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
       setElements((prev) => [
@@ -977,23 +1236,36 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           lengthM: activeTool.type === 'profile_led' ? 3 : undefined,
           mountHeightM: def.defaultHeightM,
           stage: def.stage,
+          customMeta: def.isCustom
+            ? {
+                nameAr: def.nameAr,
+                shortCode: def.shortCode,
+                color: def.color,
+                layerCategory: def.layerCategory,
+                stage: def.stage,
+              }
+            : undefined,
         },
       ]);
       setSelectedElementId(newId);
     } else if (activeTool.kind === 'pipe') {
-      // Pipe drawing handled via smooth finger drag onPointerDown/Move/Up
+      // Pipe drawing happens strictly via drag/swipe onPointerDown/Move/Up (single tap never draws)
       setSelectedElementId(null);
+      setSelectedPipeId(null);
+      setSelectedWallId(null);
     } else {
       setSelectedElementId(null);
+      setSelectedPipeId(null);
+      setSelectedWallId(null);
     }
   };
 
   const handleSvgDrop = (e: React.DragEvent<SVGSVGElement>) => {
     e.preventDefault();
-    const type = e.dataTransfer.getData('application/x-ceiling-el') as CeilingElementType;
-    if (!type || !CEILING_ELEMENTS[type]) return;
+    const type = e.dataTransfer.getData('application/x-ceiling-el') as AnyCeilingElementType;
+    const def = allElementDefs.find((d) => d.type === type);
+    if (!type || !def) return;
     const pos = clientToMeters(e.clientX, e.clientY);
-    const def = CEILING_ELEMENTS[type];
     const countSame = elements.filter((el) => el.type === type).length;
     const newId = `el_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     setElements((prev) => [
@@ -1007,22 +1279,29 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         lengthM: type === 'profile_led' ? 3 : undefined,
         mountHeightM: def.defaultHeightM,
         stage: def.stage,
+        customMeta: def.isCustom
+          ? {
+              nameAr: def.nameAr,
+              shortCode: def.shortCode,
+              color: def.color,
+              layerCategory: def.layerCategory,
+              stage: def.stage,
+            }
+          : undefined,
       },
     ]);
     setSelectedElementId(newId);
   };
 
   const inventory = useMemo(() => {
-    const counts = Object.keys(CEILING_ELEMENTS).reduce((acc, k) => {
-      acc[k as CeilingElementType] = 0;
-      return acc;
-    }, {} as Record<CeilingElementType, number>);
+    const counts: Record<string, number> = {};
+    allElementDefs.forEach((d) => {
+      counts[d.type] = 0;
+    });
     let profileMeters = 0;
 
     for (const el of elements) {
-      if (counts[el.type] !== undefined) {
-        counts[el.type]++;
-      }
+      counts[el.type] = (counts[el.type] || 0) + 1;
       if (el.type === 'profile_led') {
         profileMeters += el.lengthM ?? 3;
       }
@@ -1037,6 +1316,27 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       signalPipes.reduce((sum, p) => sum + computePipeLengthMeters(p), 0).toFixed(1)
     );
 
+    const pipeGroupMap = new Map<
+      string,
+      { key: string; nameAr: string; color: string; meters: number }
+    >();
+    pipes.forEach((p) => {
+      const app = getPipeAppearance(p);
+      const key = `${app.pipeTypeId}_${app.color}_${app.nameAr}`;
+      const existing = pipeGroupMap.get(key);
+      const len = computePipeLengthMeters(p);
+      if (existing) {
+        existing.meters = Number((existing.meters + len).toFixed(1));
+      } else {
+        pipeGroupMap.set(key, {
+          key,
+          nameAr: app.nameAr,
+          color: app.color,
+          meters: Number(len.toFixed(1)),
+        });
+      }
+    });
+
     const minSeparationCm = findPowerSignalProximityCm(powerPipes, signalPipes);
 
     return {
@@ -1044,9 +1344,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       profileMeters: Number(profileMeters.toFixed(1)),
       powerPipeMeters,
       signalPipeMeters,
+      pipeBreakdown: Array.from(pipeGroupMap.values()),
       minSeparationCm,
     };
-  }, [elements, pipes]);
+  }, [elements, pipes, allElementDefs]);
 
   const handleTransferInventoryToCalculator = () => {
     const now = Date.now();
@@ -1330,8 +1631,19 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
 
       ctx.fillStyle = '#e2e8f0';
       ctx.font = 'bold 14px Cairo, Tahoma, Arial';
+      const usedElSummaryParts = allElementDefs
+        .filter((def) => (inventory.counts[def.type] || 0) > 0)
+        .map((def) =>
+          def.type === 'profile_led'
+            ? `${def.nameAr} (${inventory.counts[def.type]} / ${inventory.profileMeters}م)`
+            : `${def.nameAr} (${inventory.counts[def.type]})`
+        );
+      const usedPipeSummaryParts = inventory.pipeBreakdown.map(
+        (grp) => `${grp.nameAr} (${grp.meters}م)`
+      );
+      const summaryLine = [...usedElSummaryParts, ...usedPipeSummaryParts].join(' · ');
       ctx.fillText(
-        `الجرد: جكشن إنارة (${inventory.counts.lighting_junction}) · مروحة (${inventory.counts.fan_junction}) · سبلت (${inventory.counts.ac_pipe}) · ستلايت (${inventory.counts.satellite_pipe}) · كاميرات (${inventory.counts.camera_pipe}) · أنابيب قدرة (${inventory.powerPipeMeters}م) · أنابيب إشارة (${inventory.signalPipeMeters}م)`,
+        summaryLine ? `المستخدم: ${summaryLine.slice(0, 120)}` : 'لا توجد عناصر أو أنابيب موضوعة بعد',
         w - 30,
         758
       );
@@ -1359,6 +1671,210 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         drawW = drawH * imgAspect;
       }
       pdf.addImage(dataUrl, 'PNG', (pdfW - drawW) / 2, (pdfH - drawH) / 2, drawW, drawH);
+
+      // Append Used-Symbols-Only Table page(s) strictly inside the exported PDF
+      interface LegendRow {
+        kind: 'element' | 'pipe';
+        color: string;
+        shortCode?: string;
+        dashed?: boolean;
+        nameAr: string;
+        categoryAr: string;
+        qtyText: string;
+      }
+      const stageLabelMap: Record<CeilingWorkflowStage, string> = {
+        ceiling: 'السقف قبل الصب',
+        finishing: 'التشطيب الجداري',
+        closure: 'التقفيل النهائي',
+      };
+      const usedRows: LegendRow[] = [];
+
+      allElementDefs.forEach((def) => {
+        const count = inventory.counts[def.type] || 0;
+        if (count > 0) {
+          usedRows.push({
+            kind: 'element',
+            color: def.color,
+            shortCode: def.shortCode,
+            nameAr: def.nameAr,
+            categoryAr: stageLabelMap[def.stage] ?? 'عنصر كهربائي',
+            qtyText:
+              def.type === 'profile_led'
+                ? `${count} قطعة (${inventory.profileMeters} م)`
+                : `${count} قطعة`,
+          });
+        }
+      });
+
+      const pipeGroupCountMap = new Map<
+        string,
+        { nameAr: string; color: string; dashed: boolean; count: number; meters: number }
+      >();
+      pipes.forEach((p) => {
+        const app = getPipeAppearance(p);
+        const key = `${app.pipeTypeId}_${app.color}_${app.nameAr}_${app.isDashed ? 1 : 0}`;
+        const len = computePipeLengthMeters(p);
+        const cur = pipeGroupCountMap.get(key);
+        if (cur) {
+          cur.count += 1;
+          cur.meters = Number((cur.meters + len).toFixed(1));
+        } else {
+          pipeGroupCountMap.set(key, {
+            nameAr: app.nameAr,
+            color: app.color,
+            dashed: app.isDashed,
+            count: 1,
+            meters: Number(len.toFixed(1)),
+          });
+        }
+      });
+      pipeGroupCountMap.forEach((grp) => {
+        usedRows.push({
+          kind: 'pipe',
+          color: grp.color,
+          dashed: grp.dashed,
+          nameAr: grp.nameAr,
+          categoryAr: 'مسار أنبوب',
+          qtyText: `${grp.count} خط · ${grp.meters} م`,
+        });
+      });
+
+      if (usedRows.length > 0) {
+        const rowsPerPage = 10;
+        const totalLegendPages = Math.ceil(usedRows.length / rowsPerPage);
+        for (let pageIdx = 0; pageIdx < totalLegendPages; pageIdx++) {
+          const chunk = usedRows.slice(pageIdx * rowsPerPage, (pageIdx + 1) * rowsPerPage);
+          const lc = document.createElement('canvas');
+          lc.width = w;
+          lc.height = h;
+          const lctx = lc.getContext('2d');
+          if (!lctx) continue;
+
+          lctx.fillStyle = '#f8fafc';
+          lctx.fillRect(0, 0, w, h);
+
+          // Header
+          lctx.fillStyle = '#0f172a';
+          lctx.fillRect(0, 0, w, 74);
+          lctx.fillStyle = '#ffffff';
+          lctx.font = 'bold 24px Cairo, Tahoma, Arial';
+          lctx.textAlign = 'right';
+          lctx.fillText(
+            `جدول دليل الرموز المستخدمة في المخطط${totalLegendPages > 1 ? ` (${pageIdx + 1}/${totalLegendPages})` : ''}`,
+            w - 36,
+            46
+          );
+          lctx.fillStyle = '#94a3b8';
+          lctx.font = 'bold 14px Cairo, Tahoma, Arial';
+          lctx.textAlign = 'left';
+          lctx.fillText(`عدد البنود المستخدمة: ${usedRows.length}`, 36, 45);
+
+          // Table Dimensions
+          const tblX = 48;
+          const tblY = 108;
+          const tblW = w - 96;
+          const headerH = 52;
+          const rowH = 56;
+
+          // Column edges (right-to-left layout inside table)
+          const colSymbolX = tblX + tblW - 150;
+          const colNameX = tblX + tblW - 560;
+          const colCatX = tblX + tblW - 810;
+
+          // Table Header
+          lctx.fillStyle = '#1e293b';
+          lctx.fillRect(tblX, tblY, tblW, headerH);
+          lctx.fillStyle = '#f8fafc';
+          lctx.font = 'bold 17px Cairo, Tahoma, Arial';
+          lctx.textAlign = 'center';
+          lctx.fillText('الرمز', tblX + tblW - 75, tblY + 32);
+          lctx.textAlign = 'right';
+          lctx.fillText('الاسم / الوصف', tblX + tblW - 175, tblY + 32);
+          lctx.fillText('النوع / المرحلة', tblX + tblW - 585, tblY + 32);
+          lctx.fillText('الكمية / الطول', colCatX - 24, tblY + 32);
+
+          chunk.forEach((row, idx) => {
+            const ry = tblY + headerH + idx * rowH;
+            lctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f1f5f9';
+            lctx.fillRect(tblX, ry, tblW, rowH);
+            lctx.strokeStyle = '#cbd5e1';
+            lctx.lineWidth = 1;
+            lctx.strokeRect(tblX, ry, tblW, rowH);
+
+            // Vertical dividers
+            lctx.beginPath();
+            lctx.moveTo(colSymbolX, ry);
+            lctx.lineTo(colSymbolX, ry + rowH);
+            lctx.moveTo(colNameX, ry);
+            lctx.lineTo(colNameX, ry + rowH);
+            lctx.moveTo(colCatX, ry);
+            lctx.lineTo(colCatX, ry + rowH);
+            lctx.stroke();
+
+            // Symbol swatch
+            const symCx = tblX + tblW - 75;
+            const symCy = ry + rowH / 2;
+            if (row.kind === 'pipe') {
+              lctx.save();
+              lctx.strokeStyle = row.color;
+              lctx.lineWidth = 6;
+              lctx.lineCap = 'round';
+              if (row.dashed) lctx.setLineDash([12, 8]);
+              lctx.beginPath();
+              lctx.moveTo(symCx - 42, symCy);
+              lctx.lineTo(symCx + 42, symCy);
+              lctx.stroke();
+              lctx.restore();
+            } else {
+              lctx.fillStyle = row.color;
+              lctx.beginPath();
+              lctx.arc(symCx, symCy, 20, 0, Math.PI * 2);
+              lctx.fill();
+              lctx.strokeStyle = '#0f172a';
+              lctx.lineWidth = 1.5;
+              lctx.stroke();
+              lctx.fillStyle = '#ffffff';
+              lctx.font = 'bold 11px Cairo, Tahoma, Arial';
+              lctx.textAlign = 'center';
+              lctx.fillText(row.shortCode || '', symCx, symCy + 4);
+            }
+
+            // Name
+            lctx.fillStyle = '#0f172a';
+            lctx.font = 'bold 17px Cairo, Tahoma, Arial';
+            lctx.textAlign = 'right';
+            lctx.fillText(row.nameAr, tblX + tblW - 175, ry + 34);
+
+            // Category
+            lctx.fillStyle = '#475569';
+            lctx.font = 'bold 15px Cairo, Tahoma, Arial';
+            lctx.fillText(row.categoryAr, tblX + tblW - 585, ry + 34);
+
+            // Quantity
+            lctx.fillStyle = '#0369a1';
+            lctx.font = 'bold 16px Cairo, Tahoma, Arial';
+            lctx.fillText(row.qtyText, colCatX - 24, ry + 34);
+          });
+
+          // Table outer border
+          lctx.strokeStyle = '#334155';
+          lctx.lineWidth = 2;
+          lctx.strokeRect(tblX, tblY, tblW, headerH + chunk.length * rowH);
+
+          // Footer
+          lctx.fillStyle = '#0f172a';
+          lctx.fillRect(0, h - 48, w, 48);
+          lctx.fillStyle = '#ffffff';
+          lctx.font = 'bold 15px Cairo, Tahoma, Arial';
+          lctx.textAlign = 'center';
+          lctx.fillText(ATTRIBUTION_TEXT, w / 2, h - 19);
+
+          pdf.addPage('a4', 'landscape');
+          const legendDataUrl = lc.toDataURL('image/png');
+          pdf.addImage(legendDataUrl, 'PNG', (pdfW - drawW) / 2, (pdfH - drawH) / 2, drawW, drawH);
+        }
+      }
+
       const fileName = `ceiling_plan_${Date.now()}.pdf`;
       if (mode === 'share') {
         await shareOrDownloadPdf(
@@ -1369,7 +1885,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         );
       } else {
         downloadPdfBlob(pdf, fileName);
-        showNotice('تم تنزيل مخطط السقف بصيغة PDF بنجاح');
+        showNotice('تم تنزيل مخطط السقف مع جدول الرموز المستخدمة بصيغة PDF');
       }
     };
     img.src = url;
@@ -1395,6 +1911,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     setSelectedBgId(null);
     setSelectedElementId(null);
     setSelectedRoomId(DEFAULT_CEILING_ROOMS[0]?.id ?? null);
+    editorBaselineJsonRef.current = null;
+    editorBaselinePayloadRef.current = null;
+    onResetUnsavedBaseline?.();
     onStartNewProject?.();
     setScreenMode('editor');
   };
@@ -1412,9 +1931,15 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       setBgLayers(nextLayers);
       setSelectedBgId(nextLayers[0]?.id ?? null);
       setSelectedRoomId(p.rooms?.[0]?.id ?? null);
+      editorBaselineJsonRef.current = JSON.stringify(p);
+      editorBaselinePayloadRef.current = JSON.parse(JSON.stringify(p)) as CeilingSavedPayload;
+    } else {
+      editorBaselineJsonRef.current = null;
+      editorBaselinePayloadRef.current = null;
     }
     setUndoStack([]);
     setSelectedElementId(null);
+    onResetUnsavedBaseline?.();
     onSelectSavedProject?.(proj);
     setScreenMode('editor');
   };
@@ -1534,7 +2059,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             icon={<ArrowRight className="w-3.5 h-3.5" />}
             label="رجوع إلى قائمة المخططات"
             variant="neutral"
-            onClick={() => setScreenMode('saved_list')}
+            onClick={requestExitEditor}
           />
 
           <IconActionButton
@@ -1599,14 +2124,6 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             label="دليل الرموز"
             variant={showLegend ? 'primary' : 'neutral'}
             onClick={() => setShowLegend((s) => !s)}
-          />
-
-          <IconActionButton
-            size="sm"
-            icon={<Wrench className="w-3.5 h-3.5" />}
-            label={showToolsDrawer ? 'إخفاء الأدوات والغرف' : 'إظهار الأدوات والغرف'}
-            variant={showToolsDrawer ? 'primary' : 'neutral'}
-            onClick={() => setShowToolsDrawer((s) => !s)}
           />
 
           <label
@@ -1695,14 +2212,21 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           />
 
           {activeTool.kind === 'pipe' && (
-            <div className="flex items-center gap-1 bg-blue-600 text-white px-2 py-0.5 rounded-lg text-[11px] font-bold shrink-0">
-              <span>({pendingPipePoints.length})</span>
+            <div className="flex items-center gap-1.5 bg-slate-800 text-white px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 border border-slate-600">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: activeTool.color }}
+              />
+              <span className="whitespace-nowrap max-w-[90px] truncate">{activeTool.labelAr}</span>
               <IconActionButton
                 size="sm"
-                icon={<Check className="w-3.5 h-3.5" />}
-                label="إنهاء رسم الأنبوب"
-                variant="save"
-                onClick={finishPipePath}
+                icon={<X className="w-3 h-3" />}
+                label="إنهاء وضع رسم الخط"
+                variant="ghost"
+                onClick={() => {
+                  setPendingPipePoints([]);
+                  setActiveTool({ kind: 'select' });
+                }}
               />
             </div>
           )}
@@ -1993,38 +2517,38 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             </button>
 
             <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingPipePoints([]);
-                  setActiveTool({ kind: 'pipe', pipeKind: 'power' });
-                  if (window.innerWidth < 1024) setShowToolsDrawer(false);
-                }}
-                className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                  activeTool.kind === 'pipe' && activeTool.pipeKind === 'power'
-                    ? 'bg-red-600 text-white border-red-500'
-                    : 'bg-red-50 dark:bg-red-950/50 text-red-800 dark:text-red-200 border-red-300 dark:border-red-800'
-                }`}
-              >
-                <Route className="w-3.5 h-3.5" />
-                <span>أنبوب قدرة</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingPipePoints([]);
-                  setActiveTool({ kind: 'pipe', pipeKind: 'signal' });
-                  if (window.innerWidth < 1024) setShowToolsDrawer(false);
-                }}
-                className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                  activeTool.kind === 'pipe' && activeTool.pipeKind === 'signal'
-                    ? 'bg-purple-700 text-white border-purple-600'
-                    : 'bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 border-purple-300 dark:border-purple-800'
-                }`}
-              >
-                <Route className="w-3.5 h-3.5" />
-                <span>أنبوب إشارة</span>
-              </button>
+              {PIPE_TYPE_DEFS.map((pt) => {
+                const isSelectedPipe =
+                  activeTool.kind === 'pipe' && activeTool.pipeTypeId === pt.id;
+                return (
+                  <button
+                    key={pt.id}
+                    type="button"
+                    onClick={() => {
+                      setPendingPipePoints([]);
+                      setActiveTool({
+                        kind: 'pipe',
+                        pipeKind: pt.kind,
+                        pipeTypeId: pt.id,
+                        color: pt.color,
+                        labelAr: pt.nameAr,
+                      });
+                      if (window.innerWidth < 1024) setShowToolsDrawer(false);
+                    }}
+                    className={`flex items-center gap-1.5 py-2 px-2 rounded-xl text-[11px] font-bold border cursor-pointer min-w-0 ${
+                      isSelectedPipe
+                        ? 'bg-slate-900 text-white border-white/70 ring-1 ring-blue-400'
+                        : 'bg-white dark:bg-[#222831] text-slate-800 dark:text-slate-100 border-blue-200/80 dark:border-[#303947]'
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0 border border-black/20"
+                      style={{ backgroundColor: pt.color }}
+                    />
+                    <span className="truncate">{pt.shortAr}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -2042,12 +2566,12 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              {Object.values(CEILING_ELEMENTS)
+              {allElementDefs
                 .filter((def) => def.stage === activeStage)
                 .map((def) => {
                   const isSelected =
                     activeTool.kind === 'element' && activeTool.type === def.type;
-                  const isVisible = visibleTypes[def.type];
+                  const isVisible = visibleTypes[def.type] !== false;
 
                   return (
                     <div
@@ -2288,8 +2812,30 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             </div>
           )}
 
+          {rooms.length > 1 && (
+            <div className="absolute top-2.5 right-2.5 left-2.5 z-25 flex items-center gap-1 overflow-x-auto no-scrollbar pointer-events-auto print:hidden">
+              {rooms.map((rm) => {
+                const isActive = rm.id === selectedRoomId;
+                return (
+                  <button
+                    key={rm.id}
+                    type="button"
+                    onClick={() => focusRoom(rm)}
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold border backdrop-blur-sm cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-sky-500 text-white border-sky-300 shadow-md'
+                        : 'bg-slate-900/80 text-slate-200 border-slate-600/80 hover:bg-slate-800'
+                    }`}
+                  >
+                    {rm.nameAr}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {inventory.minSeparationCm !== null && inventory.minSeparationCm < 30 && (
-            <div className="absolute top-3 right-3 left-3 sm:left-auto sm:max-w-md z-20 p-2.5 rounded-xl bg-amber-100/95 dark:bg-amber-950/90 border border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-100 flex items-center gap-2 text-xs font-bold shadow-md">
+            <div className={`absolute ${rooms.length > 1 ? 'top-11' : 'top-3'} right-3 left-3 sm:left-auto sm:max-w-md z-20 p-2.5 rounded-xl bg-amber-100/95 dark:bg-amber-950/90 border border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-100 flex items-center gap-2 text-xs font-bold shadow-md`}>
               <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
               <span>
                 فصل مسارات الإشارة ({inventory.minSeparationCm} سم &lt; 30 سم)
@@ -2350,15 +2896,35 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleSvgDrop}
               onPointerDown={(e) => {
+                didDragRef.current = false;
                 if (activeTool.kind === 'pipe') {
                   e.currentTarget.setPointerCapture(e.pointerId);
                   setSelectedElementId(null);
-                  const pos = clientToMeters(e.clientX, e.clientY);
-                  setPendingPipePoints([pos]);
-                  dragRef.current = { kind: 'pipe_draw', pipeKind: activeTool.pipeKind };
+                  setSelectedPipeId(null);
+                  setSelectedWallId(null);
+                  const pos = clientToMetersRaw(e.clientX, e.clientY);
+                  const hitRoom = findRoomAtPoint(pos.xM, pos.yM);
+                  if (hitRoom) setSelectedRoomId(hitRoom.id);
+                  // Drag-only pipe drawing: do not start line until pointer actually drags >= 12px
+                  pendingPipePtsRef.current = [];
+                  setPendingPipePoints([]);
+                  dragRef.current = {
+                    kind: 'pipe_draw',
+                    pipeKind: activeTool.pipeKind,
+                    pipeTypeId: activeTool.pipeTypeId,
+                    color: activeTool.color,
+                    labelAr: activeTool.labelAr,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startPos: pos,
+                    dragged: false,
+                  };
                   return;
                 }
                 if (activeTool.kind === 'select') {
+                  // Tapping empty space dismisses pipe/wall settings immediately
+                  setSelectedPipeId(null);
+                  setSelectedWallId(null);
                   e.currentTarget.setPointerCapture(e.pointerId);
                   dragRef.current = {
                     kind: 'pan',
@@ -2373,21 +2939,92 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 const drag = dragRef.current;
                 if (!drag) return;
                 if (drag.kind === 'pipe_draw') {
-                  const pos = clientToMeters(e.clientX, e.clientY);
-                  setPendingPipePoints((prev) => {
+                  const screenDist = Math.hypot(
+                    e.clientX - drag.startClientX,
+                    e.clientY - drag.startClientY
+                  );
+                  if (!drag.dragged) {
+                    if (screenDist < 12) return;
+                    drag.dragged = true;
+                    didDragRef.current = true;
+                  }
+                  const pos = clientToMetersRaw(e.clientX, e.clientY);
+                  const prev = pendingPipePtsRef.current;
+                  let next = prev;
+                  if (prev.length === 0) {
+                    next = [drag.startPos, pos];
+                  } else if (pipeRouteMode === 'straight') {
+                    next = [drag.startPos, pos];
+                  } else {
                     const last = prev[prev.length - 1];
-                    if (!last || Math.hypot(pos.xM - last.xM, pos.yM - last.yM) >= 0.2) {
-                      return [...prev, pos];
+                    if (Math.hypot(pos.xM - last.xM, pos.yM - last.yM) >= 0.08) {
+                      next = [...prev, pos];
                     }
-                    return prev;
-                  });
+                  }
+                  if (next !== prev) {
+                    pendingPipePtsRef.current = next;
+                    setPendingPipePoints(next);
+                  }
                   return;
                 }
                 if (drag.kind === 'pan') {
+                  if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) > 5) {
+                    didDragRef.current = true;
+                  }
                   setPan({
                     x: drag.origPanX + (e.clientX - drag.startClientX),
                     y: drag.origPanY + (e.clientY - drag.startClientY),
                   });
+                  return;
+                }
+                if (drag.kind === 'pipe_move') {
+                  if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) > 4) {
+                    didDragRef.current = true;
+                  }
+                  const rawPos = clientToMetersRaw(e.clientX, e.clientY);
+                  const rawDx = rawPos.xM - drag.startXM;
+                  const rawDy = rawPos.yM - drag.startYM;
+                  const dx = snapToGrid ? Math.round(rawDx * 4) / 4 : Number(rawDx.toFixed(2));
+                  const dy = snapToGrid ? Math.round(rawDy * 4) / 4 : Number(rawDy.toFixed(2));
+                  setPipes((prev) =>
+                    prev.map((p) =>
+                      p.id === drag.id
+                        ? {
+                            ...p,
+                            points: drag.origPts.map((pt) => ({
+                              xM: Number((pt.xM + dx).toFixed(2)),
+                              yM: Number((pt.yM + dy).toFixed(2)),
+                            })),
+                            controlPoint: drag.origCp
+                              ? {
+                                  xM: Number((drag.origCp.xM + dx).toFixed(2)),
+                                  yM: Number((drag.origCp.yM + dy).toFixed(2)),
+                                }
+                              : p.controlPoint,
+                          }
+                        : p
+                    )
+                  );
+                  return;
+                }
+                if (drag.kind === 'wall_move') {
+                  if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) > 4) {
+                    didDragRef.current = true;
+                  }
+                  const rawPos = clientToMetersRaw(e.clientX, e.clientY);
+                  const rawDx = rawPos.xM - drag.startXM;
+                  const rawDy = rawPos.yM - drag.startYM;
+                  setWalls((prev) =>
+                    prev.map((w) =>
+                      w.id === drag.id
+                        ? {
+                            ...w,
+                            xM: snapM(drag.origXM + rawDx, snapToGrid),
+                            yM: snapM(drag.origYM + rawDy, snapToGrid),
+                          }
+                        : w
+                    )
+                  );
                   return;
                 }
                 const pos = clientToMeters(e.clientX, e.clientY);
@@ -2401,31 +3038,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   );
                   return;
                 }
-                if (drag.kind === 'pipe_move') {
-                  const dx = pos.xM - drag.startXM;
-                  const dy = pos.yM - drag.startYM;
-                  setPipes((prev) =>
-                    prev.map((p) =>
-                      p.id === drag.id
-                        ? {
-                            ...p,
-                            points: drag.origPts.map((pt) => ({
-                              xM: snapM(pt.xM + dx, snapToGrid),
-                              yM: snapM(pt.yM + dy, snapToGrid),
-                            })),
-                            controlPoint: drag.origCp
-                              ? {
-                                  xM: snapM(drag.origCp.xM + dx, snapToGrid),
-                                  yM: snapM(drag.origCp.yM + dy, snapToGrid),
-                                }
-                              : p.controlPoint,
-                          }
-                        : p
-                    )
-                  );
-                  return;
-                }
                 if (drag.kind === 'pipe_end') {
+                  didDragRef.current = true;
                   setPipes((prev) =>
                     prev.map((p) => {
                       if (p.id !== drag.id || p.points.length < 2) return p;
@@ -2441,6 +3055,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   return;
                 }
                 if (drag.kind === 'pipe_cp') {
+                  didDragRef.current = true;
                   setPipes((prev) =>
                     prev.map((p) =>
                       p.id === drag.id
@@ -2457,6 +3072,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   return;
                 }
                 if (drag.kind === 'resize_room') {
+                  didDragRef.current = true;
                   setRooms((prev) =>
                     prev.map((rm) =>
                       rm.id === drag.id
@@ -2475,6 +3091,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 if (drag.kind === 'element') {
                   if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
                     drag.moved = true;
+                    didDragRef.current = true;
                   }
                   setElements((prev) =>
                     prev.map((el) =>
@@ -2488,6 +3105,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     )
                   );
                 } else {
+                  if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+                    didDragRef.current = true;
+                  }
                   setRooms((prev) =>
                     prev.map((rm) =>
                       rm.id === drag.id
@@ -2507,26 +3127,43 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 }
                 const drag = dragRef.current;
                 if (drag?.kind === 'pipe_draw') {
-                  setPendingPipePoints((pts) => {
-                    if (pts.length >= 2) {
+                  const pts = pendingPipePtsRef.current;
+                  pendingPipePtsRef.current = [];
+                  setPendingPipePoints([]);
+                  if (drag.dragged && pts.length >= 2) {
+                    didDragRef.current = true;
+                    const first = pts[0];
+                    const last = pts[pts.length - 1];
+                    const totalLen = Math.hypot(last.xM - first.xM, last.yM - first.yM);
+                    const finalPts =
+                      pipeRouteMode === 'straight' ? [first, last] : pts;
+                    const polyLen = computePolylineMeters(finalPts);
+                    if (Math.max(totalLen, polyLen) >= 0.15) {
                       pushUndo();
-                      const first = pts[0];
-                      const last = pts[pts.length - 1];
-                      const finalPts =
-                        pipeRouteMode === 'straight' ? pts : [first, last];
                       const newPipe: PipePath = {
                         id: `pipe_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                         kind: drag.pipeKind,
+                        pipeTypeId: drag.pipeTypeId,
+                        color: drag.color,
                         points: finalPts,
                         routeMode: pipeRouteMode,
-                        labelAr: drag.pipeKind === 'power' ? 'مسار قدرة' : 'مسار إشارة',
+                        labelAr: drag.labelAr,
                       };
                       setPipes((prev) => [...prev, newPipe]);
                       setSelectedPipeId(newPipe.id);
+                      setSelectedElementId(null);
+                      setSelectedWallId(null);
+                      // Switch back to select/move mode so user can immediately edit/move this pipe
+                      // or tap any other element without getting stuck in pipe-draw mode
+                      setActiveTool({ kind: 'select' });
                     }
-                    return [];
-                  });
+                  }
                 }
+                dragRef.current = null;
+              }}
+              onPointerCancel={() => {
+                pendingPipePtsRef.current = [];
+                setPendingPipePoints([]);
                 dragRef.current = null;
               }}
               onWheel={(e) => {
@@ -2626,7 +3263,12 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     onPointerDown={(e) => {
                       if (activeTool.kind !== 'select') return;
                       e.stopPropagation();
+                      didDragRef.current = false;
+                      captureSvgPointer(e.pointerId);
                       setSelectedRoomId(rm.id);
+                      setSelectedPipeId(null);
+                      setSelectedWallId(null);
+                      setSelectedElementId(null);
                       const pos = clientToMeters(e.clientX, e.clientY);
                       dragRef.current = {
                         kind: 'room',
@@ -2684,8 +3326,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 );
               })}
 
-              {/* Custom Interior Partition Walls */}
+              {/* Custom Interior Partition Walls (Real 25cm architectural thickness) */}
               {walls.map((w) => {
+                const isWallSel = selectedWallId === w.id;
+                const wallPx = WALL_THICKNESS_M * PX_PER_METER;
                 const wx1 = w.xM * PX_PER_METER;
                 const wy1 = w.yM * PX_PER_METER;
                 const wx2 =
@@ -2697,25 +3341,79 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     ? (w.yM + w.lengthM) * PX_PER_METER
                     : wy1;
                 return (
-                  <g key={w.id}>
+                  <g
+                    key={w.id}
+                    className="cursor-move"
+                    onClick={(e) => {
+                      if (activeTool.kind === 'pipe' && selectedWallId !== w.id) return;
+                      e.stopPropagation();
+                      setSelectedPipeId(null);
+                      setSelectedElementId(null);
+                      setSelectedWallId(w.id);
+                    }}
+                    onPointerDown={(e) => {
+                      if (activeTool.kind === 'pipe' && selectedWallId !== w.id) return;
+                      e.stopPropagation();
+                      didDragRef.current = false;
+                      captureSvgPointer(e.pointerId);
+                      setSelectedPipeId(null);
+                      setSelectedElementId(null);
+                      setSelectedWallId(w.id);
+                      pushUndo();
+                      const pos = clientToMetersRaw(e.clientX, e.clientY);
+                      dragRef.current = {
+                        kind: 'wall_move',
+                        id: w.id,
+                        startXM: pos.xM,
+                        startYM: pos.yM,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        origXM: w.xM,
+                        origYM: w.yM,
+                      };
+                    }}
+                  >
+                    {/* Wide touch target */}
                     <line
                       x1={wx1}
                       y1={wy1}
                       x2={wx2}
                       y2={wy2}
-                      stroke="#f59e0b"
-                      strokeWidth="5"
-                      strokeLinecap="round"
+                      stroke="transparent"
+                      strokeWidth={Math.max(24, wallPx + 10)}
+                      strokeLinecap="butt"
+                    />
+                    {/* Real 25cm outer wall outline */}
+                    <line
+                      x1={wx1}
+                      y1={wy1}
+                      x2={wx2}
+                      y2={wy2}
+                      stroke={isWallSel ? '#38bdf8' : '#f59e0b'}
+                      strokeWidth={wallPx + (isWallSel ? 4 : 2)}
+                      strokeLinecap="butt"
+                    />
+                    {/* Real 25cm masonry core */}
+                    <line
+                      x1={wx1}
+                      y1={wy1}
+                      x2={wx2}
+                      y2={wy2}
+                      stroke={isWallSel ? '#0c4a6e' : '#334155'}
+                      strokeWidth={Math.max(4, wallPx - 2)}
+                      strokeLinecap="butt"
                     />
                     <text
                       x={(wx1 + wx2) / 2}
-                      y={(wy1 + wy2) / 2 - 7}
+                      y={(wy1 + wy2) / 2 - wallPx / 2 - 6}
                       textAnchor="middle"
                       direction="rtl"
                       unicodeBidi="plaintext"
-                      className="fill-amber-300 text-[10px] font-bold pointer-events-none"
+                      className={`${
+                        isWallSel ? 'fill-sky-300' : 'fill-amber-300'
+                      } text-[10px] font-bold pointer-events-none`}
                     >
-                      {w.nameAr} ({w.lengthM}م)
+                      {w.nameAr} ({w.lengthM}م · سمك 25سم)
                     </text>
                   </g>
                 );
@@ -2731,7 +3429,11 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 const isPipeSel = selectedPipeId === pipe.id;
                 const first = pipe.points[0];
                 const last = pipe.points[pipe.points.length - 1];
-                const cp = pipe.routeMode === 'curved' ? getDefaultControlPoint(pipe) : null;
+                const cp =
+                  pipe.routeMode === 'curved' && pipe.points.length === 2
+                    ? getDefaultControlPoint(pipe)
+                    : null;
+                const appearance = getPipeAppearance(pipe);
 
                 return (
                   <g key={pipe.id}>
@@ -2743,35 +3445,54 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       strokeWidth="26"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      className="cursor-pointer"
+                      className={isPipeSel ? 'cursor-move' : 'cursor-pointer'}
                       onClick={(e) => {
+                        if (activeTool.kind === 'pipe' && !isPipeSel) return;
                         e.stopPropagation();
                         setSelectedElementId(null);
-                        setSelectedPipeId((cur) => (cur === pipe.id ? null : pipe.id));
+                        setSelectedWallId(null);
+                        setSelectedPipeId(pipe.id);
                       }}
                       onPointerDown={(e) => {
-                        if (activeTool.kind === 'pipe') return;
+                        if (activeTool.kind === 'pipe' && !isPipeSel) return;
                         e.stopPropagation();
+                        didDragRef.current = false;
+                        captureSvgPointer(e.pointerId);
                         setSelectedElementId(null);
+                        setSelectedWallId(null);
                         setSelectedPipeId(pipe.id);
                         pushUndo();
-                        const pos = clientToMeters(e.clientX, e.clientY);
+                        const pos = clientToMetersRaw(e.clientX, e.clientY);
                         dragRef.current = {
                           kind: 'pipe_move',
                           id: pipe.id,
                           startXM: pos.xM,
                           startYM: pos.yM,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
                           origPts: pipe.points.map((pt) => ({ ...pt })),
                           origCp: pipe.controlPoint ? { ...pipe.controlPoint } : undefined,
                         };
                       }}
                     />
+                    {isPipeSel && (
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth={7.5}
+                        strokeOpacity={0.35}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="pointer-events-none"
+                      />
+                    )}
                     <path
                       d={d}
                       fill="none"
-                      stroke={isPipeSel ? '#facc15' : pipe.kind === 'power' ? '#ef4444' : '#a855f7'}
-                      strokeWidth={isPipeSel ? 4.8 : 3.4}
-                      strokeDasharray={pipe.kind === 'signal' ? '8 5' : undefined}
+                      stroke={appearance.color}
+                      strokeWidth={isPipeSel ? 5 : 3.6}
+                      strokeDasharray={appearance.isDashed ? '8 5' : undefined}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       className="pointer-events-none"
@@ -2779,19 +3500,14 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     {mid && (
                       <text
                         x={mid.xM * PX_PER_METER}
-                        y={mid.yM * PX_PER_METER - 8}
+                        y={mid.yM * PX_PER_METER - 9}
                         textAnchor="middle"
                         direction="rtl"
                         unicodeBidi="plaintext"
-                        className={`text-[10px] font-bold pointer-events-none ${
-                          isPipeSel
-                            ? 'fill-yellow-300'
-                            : pipe.kind === 'power'
-                            ? 'fill-red-400'
-                            : 'fill-purple-400'
-                        }`}
+                        fill={appearance.color}
+                        className="text-[10px] font-bold pointer-events-none"
                       >
-                        {lenM}م
+                        {appearance.nameAr} · {lenM}م
                       </text>
                     )}
 
@@ -2808,6 +3524,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                           className="cursor-grab"
                           onPointerDown={(e) => {
                             e.stopPropagation();
+                            captureSvgPointer(e.pointerId);
                             pushUndo();
                             dragRef.current = { kind: 'pipe_end', id: pipe.id, end: 'start' };
                           }}
@@ -2822,6 +3539,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                           className="cursor-grab"
                           onPointerDown={(e) => {
                             e.stopPropagation();
+                            captureSvgPointer(e.pointerId);
                             pushUndo();
                             dragRef.current = { kind: 'pipe_end', id: pipe.id, end: 'end' };
                           }}
@@ -2848,6 +3566,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                               className="cursor-grab"
                               onPointerDown={(e) => {
                                 e.stopPropagation();
+                                captureSvgPointer(e.pointerId);
                                 pushUndo();
                                 dragRef.current = { kind: 'pipe_cp', id: pipe.id };
                               }}
@@ -2860,22 +3579,26 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 );
               })}
 
-              {pendingPipePoints.length > 0 && activeTool.kind === 'pipe' && (
-                <polyline
-                  points={pendingPipePoints
-                    .map((p) => `${p.xM * PX_PER_METER},${p.yM * PX_PER_METER}`)
-                    .join(' ')}
+              {pendingPipePoints.length >= 2 && activeTool.kind === 'pipe' && (
+                <path
+                  d={
+                    pipeRouteMode === 'straight'
+                      ? `M ${pendingPipePoints[0].xM * PX_PER_METER} ${pendingPipePoints[0].yM * PX_PER_METER} L ${pendingPipePoints[pendingPipePoints.length - 1].xM * PX_PER_METER} ${pendingPipePoints[pendingPipePoints.length - 1].yM * PX_PER_METER}`
+                      : buildSmoothFreehandPath(pendingPipePoints)
+                  }
                   fill="none"
-                  stroke={activeTool.pipeKind === 'power' ? '#ef4444' : '#a855f7'}
-                  strokeWidth="3"
-                  strokeDasharray="4 4"
+                  stroke={activeTool.color}
+                  strokeWidth="3.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray={activeTool.pipeKind === 'signal' ? '6 4' : '5 4'}
                 />
               )}
 
               {/* Placed Ceiling / Wall Finishing / Closure Elements */}
               {elements.map((el) => {
-                if (!visibleTypes[el.type]) return null;
-                const def = CEILING_ELEMENTS[el.type];
+                if (visibleTypes[el.type] === false) return null;
+                const def = resolveCeilingElementDef(el, customElements);
                 const cx = el.xM * PX_PER_METER;
                 const cy = el.yM * PX_PER_METER;
                 const isSel = selectedElementId === el.id;
@@ -2886,16 +3609,22 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     key={el.id}
                     transform={`translate(${cx}, ${cy})`}
                     onClick={(e) => {
-                      if (activeTool.kind === 'pipe') return;
+                      if (activeTool.kind === 'pipe' && !isSel) return;
                       e.stopPropagation();
-                      setSelectedElementId((cur) => (cur === el.id ? null : el.id));
+                      setSelectedPipeId(null);
+                      setSelectedWallId(null);
+                      setSelectedElementId(el.id);
                     }}
                     onPointerDown={(e) => {
-                      if (activeTool.kind === 'pipe') {
-                        // Let pipe finger-drag start right on top of lamps/elements!
+                      if (activeTool.kind === 'pipe' && !isSel) {
+                        // Let pipe finger-drag start right on top of unselected elements
                         return;
                       }
                       e.stopPropagation();
+                      didDragRef.current = false;
+                      captureSvgPointer(e.pointerId);
+                      setSelectedPipeId(null);
+                      setSelectedWallId(null);
                       setSelectedElementId(el.id);
                       const pos = clientToMeters(e.clientX, e.clientY);
                       dragRef.current = {
@@ -2908,7 +3637,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                         moved: false,
                       };
                     }}
-                    className={activeTool.kind === 'pipe' ? 'cursor-crosshair' : 'cursor-move'}
+                    className={activeTool.kind === 'pipe' && !isSel ? 'cursor-crosshair' : 'cursor-move'}
                   >
                     {isSel && (
                       <circle r="20" fill="none" stroke="#38bdf8" strokeWidth="2.5" />
@@ -2960,7 +3689,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           {selectedElementId && (() => {
             const selEl = elements.find((x) => x.id === selectedElementId);
             if (!selEl) return null;
-            const selDef = CEILING_ELEMENTS[selEl.type];
+            const selDef = resolveCeilingElementDef(selEl, customElements);
             return (
               <div className="absolute bottom-4 right-3 z-25 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-xl backdrop-blur-sm space-y-2 max-w-[250px] print:hidden">
                 <div className="flex items-center justify-between gap-2">
@@ -2976,6 +3705,34 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    {elements.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idx = elements.findIndex((x) => x.id === selEl.id);
+                            const prevEl = elements[(idx - 1 + elements.length) % elements.length];
+                            if (prevEl) setSelectedElementId(prevEl.id);
+                          }}
+                          title="العنصر السابق"
+                          className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-200 hover:bg-blue-600 hover:text-white cursor-pointer"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idx = elements.findIndex((x) => x.id === selEl.id);
+                            const nextEl = elements[(idx + 1) % elements.length];
+                            if (nextEl) setSelectedElementId(nextEl.id);
+                          }}
+                          title="العنصر التالي"
+                          className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-200 hover:bg-blue-600 hover:text-white cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -3085,6 +3842,89 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               </div>
             );
           })()}
+
+          {/* Floating Selected Wall Bar (real 25cm thickness + Delete Wall) */}
+          {selectedWallId && !selectedElementId && !selectedPipeId && (() => {
+            const selWall = walls.find((w) => w.id === selectedWallId);
+            if (!selWall) return null;
+            return (
+              <div className="absolute bottom-4 right-3 z-25 bg-white/95 dark:bg-[#222831]/95 border border-amber-300 dark:border-amber-500/70 rounded-2xl p-2.5 shadow-xl backdrop-blur-sm flex items-center gap-2.5 max-w-[280px] print:hidden">
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                    {selWall.nameAr}
+                  </div>
+                  <div className="text-[10px] font-bold text-amber-600 dark:text-amber-300">
+                    الطول: {selWall.lengthM}م · السمك: 25 سم
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    pushUndo();
+                    handleDeleteWall(selWall.id);
+                    setSelectedWallId(null);
+                  }}
+                  title="حذف الجدار"
+                  aria-label="حذف الجدار"
+                  className="p-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedWallId(null)}
+                  title="إغلاق"
+                  aria-label="إغلاق"
+                  className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Floating Selected Room Bar (Delete Room icon + dimensions) */}
+          {selectedRoomId && !selectedElementId && !selectedPipeId && !selectedWallId && (() => {
+            const selRm = rooms.find((r) => r.id === selectedRoomId);
+            if (!selRm) return null;
+            return (
+              <div className="absolute bottom-4 right-3 z-20 bg-white/95 dark:bg-[#222831]/95 border border-sky-200 dark:border-sky-500/50 rounded-2xl p-2 shadow-lg backdrop-blur-sm flex items-center gap-2 max-w-[260px] print:hidden">
+                <div className="min-w-0 px-1">
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                    {selRm.nameAr}
+                  </div>
+                  <div className="text-[10px] font-bold text-sky-600 dark:text-sky-300 font-mono-tech">
+                    {selRm.widthM} × {selRm.lengthM} م
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    pushUndo();
+                    setRooms((prev) => {
+                      const next = prev.filter((r) => r.id !== selRm.id);
+                      setSelectedRoomId(next[0]?.id ?? null);
+                      return next;
+                    });
+                  }}
+                  title="حذف الغرفة"
+                  aria-label="حذف الغرفة"
+                  className="p-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRoomId(null)}
+                  title="إلغاء تحديد الغرفة"
+                  aria-label="إلغاء تحديد الغرفة"
+                  className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })()}
         </main>
 
         {/* Left Column (RTL): Auto Inventory, Selected Item, & Pre-Pour Checklist */}
@@ -3105,7 +3945,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               {(() => {
                 const el = elements.find((x) => x.id === selectedElementId);
                 if (!el) return null;
-                const def = CEILING_ELEMENTS[el.type];
+                const def = resolveCeilingElementDef(el, customElements);
                 return (
                   <>
                     <div className="flex items-center justify-between">
@@ -3192,22 +4032,40 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             </div>
 
             <div className="space-y-1.5 text-xs sm:text-sm bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-xl p-3 print:bg-slate-50 print:border-slate-300">
-              {Object.values(CEILING_ELEMENTS).map((def) => (
+              {allElementDefs.map((def) => (
                 <div key={def.type} className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 print:text-slate-700">
                     <span
                       style={{ backgroundColor: def.color }}
-                      className="w-2.5 h-2.5 rounded-full inline-block"
+                      className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
                     />
-                    {def.nameAr}
+                    <span className="truncate">{def.nameAr}</span>
                   </span>
                   <span className="font-mono-tech font-extrabold text-slate-900 dark:text-slate-100 print:text-slate-900">
                     {def.type === 'profile_led'
-                      ? `${inventory.counts[def.type]} (${inventory.profileMeters}م)`
-                      : inventory.counts[def.type]}
+                      ? `${inventory.counts[def.type] || 0} (${inventory.profileMeters}م)`
+                      : inventory.counts[def.type] || 0}
                   </span>
                 </div>
               ))}
+              {inventory.pipeBreakdown.length > 0 && (
+                <div className="pt-2 border-t border-blue-100 dark:border-[#303947] space-y-1">
+                  {inventory.pipeBreakdown.map((grp) => (
+                    <div key={grp.key} className="flex items-center justify-between font-bold">
+                      <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 min-w-0">
+                        <span
+                          className="w-3 h-1.5 rounded-full inline-block shrink-0"
+                          style={{ backgroundColor: grp.color }}
+                        />
+                        <span className="truncate">{grp.nameAr}</span>
+                      </span>
+                      <span className="font-mono-tech whitespace-nowrap" style={{ color: grp.color }}>
+                        {grp.meters} م
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="pt-2 border-t border-blue-100 dark:border-[#303947] flex justify-between font-bold text-red-600 dark:text-red-400">
                 <span className="whitespace-nowrap">أنابيب القدرة:</span>
                 <span className="font-mono-tech whitespace-nowrap">{inventory.powerPipeMeters} م</span>
@@ -3624,60 +4482,146 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       {selectedPipeId && (() => {
         const p = pipes.find((x) => x.id === selectedPipeId);
         if (!p) return null;
+        const app = getPipeAppearance(p);
         return (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] bg-white/95 dark:bg-[#222831]/95 border border-yellow-400/80 rounded-2xl px-3 py-2 shadow-2xl flex items-center gap-1.5 backdrop-blur-md print:hidden">
-            <span className="text-[11px] font-mono-tech font-extrabold text-amber-600 dark:text-yellow-300 px-1 whitespace-nowrap">
-              {computePipeLengthMeters(p)}م
-            </span>
-            {(['straight', 'curved', 'ortho'] as PipeRouteMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                aria-label={mode === 'straight' ? 'مستقيم' : mode === 'curved' ? 'منحني' : 'زاوية 90'}
-                title={mode === 'straight' ? 'مستقيم' : mode === 'curved' ? 'منحني' : 'زاوية 90°'}
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] w-[92vw] max-w-md bg-white/95 dark:bg-[#222831]/95 border border-yellow-400/80 rounded-2xl p-2.5 shadow-2xl space-y-2 backdrop-blur-md print:hidden">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/20"
+                style={{ backgroundColor: app.color }}
+              />
+              <input
+                type="text"
+                value={p.labelAr}
+                onChange={(e) =>
+                  setPipes((prev) =>
+                    prev.map((x) => (x.id === p.id ? { ...x, labelAr: e.target.value } : x))
+                  )
+                }
+                placeholder="اسم الخط"
+                className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-slate-100"
+              />
+              <span className="text-[11px] font-mono-tech font-extrabold text-amber-600 dark:text-yellow-300 px-1 whitespace-nowrap">
+                {computePipeLengthMeters(p)}م
+              </span>
+              <IconActionButton
+                size="sm"
+                icon={<Plus className="w-4 h-4" />}
+                label="رسم خط آخر بنفس النوع"
+                variant="save"
+                onClick={() => {
+                  pendingPipePtsRef.current = [];
+                  setPendingPipePoints([]);
+                  setSelectedPipeId(null);
+                  setActiveTool({
+                    kind: 'pipe',
+                    pipeKind: p.kind,
+                    pipeTypeId: app.pipeTypeId,
+                    color: app.color,
+                    labelAr: p.labelAr || app.nameAr,
+                  });
+                }}
+              />
+              <IconActionButton
+                size="sm"
+                icon={<Trash2 className="w-4 h-4" />}
+                label="حذف الأنبوب المحدد"
+                variant="delete"
                 onClick={() => {
                   pushUndo();
-                  setPipes((prev) =>
-                    prev.map((x) =>
-                      x.id === p.id
-                        ? {
-                            ...x,
-                            routeMode: mode,
-                            points:
-                              mode !== 'straight' && x.points.length > 2
-                                ? [x.points[0], x.points[x.points.length - 1]]
-                                : x.points,
-                            controlPoint: mode === 'curved' ? getDefaultControlPoint(x) : x.controlPoint,
-                          }
-                        : x
-                    )
-                  );
+                  setPipes((prev) => prev.filter((x) => x.id !== p.id));
+                  setSelectedPipeId(null);
                 }}
-                className={`min-w-[44px] min-h-[44px] px-2 rounded-xl text-[11px] font-extrabold border cursor-pointer whitespace-nowrap ${
-                  (p.routeMode ?? 'straight') === mode
-                    ? 'bg-blue-600 border-blue-500 text-white'
-                    : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                {mode === 'straight' ? '╱' : mode === 'curved' ? '⌒' : '∟'}
-              </button>
-            ))}
-            <IconActionButton
-              icon={<Trash2 className="w-4 h-4" />}
-              label="حذف الأنبوب المحدد"
-              variant="delete"
-              onClick={() => {
-                pushUndo();
-                setPipes((prev) => prev.filter((x) => x.id !== p.id));
-                setSelectedPipeId(null);
-              }}
-            />
-            <IconActionButton
-              icon={<X className="w-4 h-4" />}
-              label="إلغاء تحديد الأنبوب"
-              variant="ghost"
-              onClick={() => setSelectedPipeId(null)}
-            />
+              />
+              <IconActionButton
+                size="sm"
+                icon={<X className="w-4 h-4" />}
+                label="إلغاء تحديد الأنبوب"
+                variant="ghost"
+                onClick={() => setSelectedPipeId(null)}
+              />
+            </div>
+
+            {/* Quick Pipe Type / Color Picker */}
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              {PIPE_TYPE_DEFS.map((pt) => {
+                const active = app.pipeTypeId === pt.id;
+                return (
+                  <button
+                    key={pt.id}
+                    type="button"
+                    title={pt.nameAr}
+                    aria-label={pt.nameAr}
+                    onClick={() => {
+                      pushUndo();
+                      setPipes((prev) =>
+                        prev.map((x) =>
+                          x.id === p.id
+                            ? {
+                                ...x,
+                                kind: pt.kind,
+                                pipeTypeId: pt.id,
+                                color: pt.color,
+                                labelAr: pt.nameAr,
+                              }
+                            : x
+                        )
+                      );
+                    }}
+                    className={`shrink-0 px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-slate-900 text-white border-white/80'
+                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: pt.color }}
+                    />
+                    <span>{pt.shortAr}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5 justify-center">
+              {(['straight', 'curved'] as PipeRouteMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-label={mode === 'straight' ? 'مستقيم' : 'حر (منحنيات متعددة)'}
+                  title={mode === 'straight' ? 'مستقيم' : 'حر (منحنيات متعددة)'}
+                  onClick={() => {
+                    pushUndo();
+                    setPipes((prev) =>
+                      prev.map((x) =>
+                        x.id === p.id
+                          ? {
+                              ...x,
+                              routeMode: mode,
+                              points:
+                                mode === 'straight' && x.points.length > 2
+                                  ? [x.points[0], x.points[x.points.length - 1]]
+                                  : x.points,
+                              controlPoint:
+                                mode === 'curved' && x.points.length === 2
+                                  ? getDefaultControlPoint(x)
+                                  : x.controlPoint,
+                            }
+                          : x
+                      )
+                    );
+                  }}
+                  className={`flex-1 min-h-[34px] px-2 rounded-xl text-[11px] font-extrabold border cursor-pointer whitespace-nowrap ${
+                    (p.routeMode ?? 'straight') === mode
+                      ? 'bg-blue-600 border-blue-500 text-white'
+                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {mode === 'straight' ? '╱ مستقيم' : '〰 حر / منحنيات'}
+                </button>
+              ))}
+            </div>
           </div>
         );
       })()}
@@ -3731,75 +4675,175 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Conduits / Pipes */}
+            {/* Conduits / Color-Coded Pipes */}
             <div className="space-y-2">
-              <div className="text-xs font-extrabold text-red-600 dark:text-red-400">مسارات الأنابيب</div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['straight', 'curved', 'ortho'] as PipeRouteMode[]).map((m) => (
+              <div className="text-xs font-extrabold text-amber-600 dark:text-amber-400">
+                مسارات الأنابيب (حسب اللون والوظيفة)
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                اختر نوع الخط ثم اسحب بالإصبع على المخطط للرسم (اللمس لمرة واحدة لا يرسم).
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['straight', 'curved'] as PipeRouteMode[]).map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => setPipeRouteMode(m)}
-                    className={`min-h-[40px] rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[38px] rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                       pipeRouteMode === m
                         ? 'bg-blue-600 border-blue-500 text-white'
                         : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
                     }`}
                   >
-                    {m === 'straight' ? 'مستقيم' : m === 'curved' ? 'منحني' : 'زاوية 90°'}
+                    {m === 'straight' ? 'مستقيم' : 'حر (منحنيات متعددة)'}
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTool({ kind: 'pipe', pipeKind: 'power' });
-                    setShowAddDrawer(false);
-                  }}
-                  className="min-h-[44px] rounded-xl bg-red-600 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap px-2 flex items-center justify-center gap-1"
-                >
-                  <Spline className="w-4 h-4 shrink-0" />
-                  <span>أنبوب قدرة</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTool({ kind: 'pipe', pipeKind: 'signal' });
-                    setShowAddDrawer(false);
-                  }}
-                  className="min-h-[44px] rounded-xl bg-purple-600 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap px-2 flex items-center justify-center gap-1"
-                >
-                  <Route className="w-4 h-4 shrink-0" />
-                  <span>أنبوب إشارة</span>
-                </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                {PIPE_TYPE_DEFS.map((pt) => (
+                  <button
+                    key={pt.id}
+                    type="button"
+                    onClick={() => {
+                      setPendingPipePoints([]);
+                      setActiveTool({
+                        kind: 'pipe',
+                        pipeKind: pt.kind,
+                        pipeTypeId: pt.id,
+                        color: pt.color,
+                        labelAr: pt.nameAr,
+                      });
+                      setShowAddDrawer(false);
+                    }}
+                    className="min-h-[42px] px-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 flex items-center gap-2 text-right cursor-pointer min-w-0"
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/20"
+                      style={{ backgroundColor: pt.color }}
+                    />
+                    <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                      {pt.nameAr}
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Electrical Elements */}
+            {/* Electrical Elements (Built-in + Custom) */}
             <div className="space-y-2">
-              <div className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
-                العناصر (إنارة / مفاتيح / مآخذ...)
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
+                  العناصر (إنارة / مفاتيح / مخصصة...)
+                </div>
+                <IconActionButton
+                  size="sm"
+                  icon={<Plus className="w-3.5 h-3.5" />}
+                  label="إضافة عنصر مخصص غير موجود"
+                  variant={showCustomElForm ? 'primary' : 'save'}
+                  onClick={() => setShowCustomElForm((v) => !v)}
+                />
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {Object.values(CEILING_ELEMENTS).map((def) => (
-                  <button
-                    key={def.type}
-                    type="button"
-                    onClick={() => {
-                      setActiveTool({ kind: 'element', type: def.type });
-                      setShowAddDrawer(false);
-                    }}
-                    className="min-h-[44px] px-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 flex items-center gap-2 text-right cursor-pointer min-w-0"
-                  >
-                    <span
-                      style={{ backgroundColor: def.color }}
-                      className="w-3 h-3 rounded-full shrink-0"
+
+              {showCustomElForm && (
+                <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-[#191f28] border border-emerald-300/70 dark:border-emerald-700/60 space-y-2">
+                  <div className="text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300">
+                    إنشاء عنصر مخصص جديد
+                  </div>
+                  <input
+                    type="text"
+                    value={customElName}
+                    onChange={(e) => setCustomElName(e.target.value)}
+                    placeholder="اسم العنصر (مثلاً: كاشف دخان)"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-slate-100"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={customElCode}
+                      onChange={(e) => setCustomElCode(e.target.value)}
+                      placeholder="رمز مختصر (SMK)"
+                      className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-mono-tech font-bold text-slate-900 dark:text-slate-100"
                     />
-                    <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
-                      {def.nameAr}
-                    </span>
-                  </button>
+                    <select
+                      value={customElStage}
+                      onChange={(e) => setCustomElStage(e.target.value as CeilingWorkflowStage)}
+                      className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-[11px] font-bold text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="ceiling">سقف قبل الصب</option>
+                      <option value="finishing">تشطيب جداري</option>
+                      <option value="closure">تقفيل نهائي</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center justify-between gap-1">
+                    {CUSTOM_ELEMENT_COLOR_PRESETS.map((clr) => (
+                      <button
+                        key={clr}
+                        type="button"
+                        aria-label={`لون ${clr}`}
+                        onClick={() => setCustomElColor(clr)}
+                        style={{ backgroundColor: clr }}
+                        className={`w-6 h-6 rounded-full cursor-pointer border-2 transition-transform ${
+                          customElColor === clr
+                            ? 'border-slate-900 dark:border-white scale-110'
+                            : 'border-transparent'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5 pt-1">
+                    <IconActionButton
+                      size="sm"
+                      icon={<X className="w-3.5 h-3.5" />}
+                      label="إلغاء"
+                      variant="ghost"
+                      onClick={() => setShowCustomElForm(false)}
+                    />
+                    <IconActionButton
+                      size="sm"
+                      icon={<Check className="w-3.5 h-3.5" />}
+                      label="حفظ العنصر المخصص"
+                      variant="save"
+                      onClick={handleCreateCustomElement}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {allElementDefs.map((def) => (
+                  <div
+                    key={def.type}
+                    className="flex items-center gap-1 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 min-w-0 pr-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTool({ kind: 'element', type: def.type });
+                        setShowAddDrawer(false);
+                      }}
+                      className="flex-1 min-h-[42px] py-1.5 flex items-center gap-1.5 text-right cursor-pointer min-w-0"
+                    >
+                      <span
+                        style={{ backgroundColor: def.color }}
+                        className="w-3 h-3 rounded-full shrink-0"
+                      />
+                      <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                        {def.nameAr}
+                      </span>
+                    </button>
+                    {def.isCustom && (
+                      <button
+                        type="button"
+                        aria-label={`حذف ${def.nameAr}`}
+                        title={`حذف ${def.nameAr}`}
+                        onClick={() => handleDeleteCustomElement(def.type)}
+                        className="p-1.5 text-rose-500 hover:text-rose-700 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 ))}
               </div>
             </div>
@@ -3819,7 +4863,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           >
             <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#303947]">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                دليل الرموز والمصطلحات
+                دليل الرموز وألوان الأنابيب
               </h3>
               <IconActionButton
                 icon={<X className="w-5 h-5" />}
@@ -3828,31 +4872,89 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 onClick={() => setShowLegend(false)}
               />
             </div>
-            <div className="flex-1 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {Object.values(CEILING_ELEMENTS).map((def) => (
-                <div
-                  key={def.type}
-                  className="flex items-center gap-2.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]"
-                >
-                  <span
-                    style={{ backgroundColor: def.color }}
-                    className="w-6 h-6 rounded-full text-white text-[9px] font-mono-tech font-extrabold flex items-center justify-center shrink-0"
+            <div className="flex-1 overflow-y-auto space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {PIPE_TYPE_DEFS.map((pt) => (
+                  <div
+                    key={pt.id}
+                    className="flex items-center gap-2 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]"
                   >
-                    {def.shortCode}
-                  </span>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                    {def.nameAr}
-                  </span>
-                </div>
-              ))}
-              <div className="flex items-center gap-2.5 p-2 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50">
-                <span className="w-6 h-1 bg-red-500 rounded-full shrink-0" />
-                <span className="text-xs font-bold text-red-700 dark:text-red-300">مسار أنبوب قدرة</span>
+                    <span
+                      className="w-6 shrink-0"
+                      style={{
+                        borderTopWidth: '3px',
+                        borderTopStyle: pt.dashed ? 'dashed' : 'solid',
+                        borderTopColor: pt.color,
+                      }}
+                    />
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                      {pt.nameAr}
+                    </span>
+                  </div>
+                ))}
               </div>
-              <div className="flex items-center gap-2.5 p-2 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/50">
-                <span className="w-6 h-0.5 border-t-2 border-dashed border-purple-500 shrink-0" />
-                <span className="text-xs font-bold text-purple-700 dark:text-purple-300">مسار أنبوب إشارة</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {allElementDefs.map((def) => (
+                  <div
+                    key={def.type}
+                    className="flex items-center gap-2.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]"
+                  >
+                    <span
+                      style={{ backgroundColor: def.color }}
+                      className="w-6 h-6 rounded-full text-white text-[9px] font-mono-tech font-extrabold flex items-center justify-center shrink-0"
+                    >
+                      {def.shortCode}
+                    </span>
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                      {def.nameAr}
+                    </span>
+                  </div>
+                ))}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Unsaved Changes Exit Confirmation Modal (حفظ / حذف / بقاء) */}
+      {showExitConfirm && (
+        <div
+          onClick={() => setShowExitConfirm(false)}
+          className="fixed inset-0 z-[170] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 print:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl text-right"
+          >
+            <div className="space-y-1">
+              <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                تغييرات غير محفوظة
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                لديك تعديلات غير محفوظة في مخطط السقف. ماذا تريد أن تفعل؟
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={handleConfirmExitSave}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                حفظ
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmExitDiscard}
+                className="w-full py-2.5 rounded-xl bg-red-600/90 hover:bg-red-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                حذف
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-800 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
+              >
+                بقاء
+              </button>
             </div>
           </div>
         </div>

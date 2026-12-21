@@ -101,6 +101,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
     }
   }, [externalSeed]);
 
+  const didMountLedgerSaveRef = useRef(false);
   useEffect(() => {
     try {
       localStorage.setItem(LEDGER_STORAGE_KEY, JSON.stringify({ entries }));

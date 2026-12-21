@@ -291,6 +291,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
     }
   }, [reloadNonce]);
 
+  const didMountInvSaveRef = useRef(false);
   useEffect(() => {
     try {
       localStorage.setItem(INVENTORY_PROJECTS_KEY, JSON.stringify(projects));
