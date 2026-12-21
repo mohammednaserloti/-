@@ -35,7 +35,6 @@ import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.tasks.Task;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 
 import java.security.MessageDigest;
 import java.util.concurrent.Executor;
@@ -146,7 +145,7 @@ public class NativeGoogleAuthPlugin extends Plugin {
                                         ret.put("method", "credential_manager");
                                         call.resolve(ret);
                                         return;
-                                    } catch (GoogleIdTokenParsingException parseErr) {
+                                    } catch (Exception parseErr) {
                                         Log.e(TAG, "Failed to parse Google ID token", parseErr);
                                     }
                                 }
