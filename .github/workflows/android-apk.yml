@@ -104,20 +104,25 @@ jobs:
               raise SystemExit("Could not detect package name in MainActivity.java")
           pkg = pkg_match.group(1)
 
-          with open("capacitor-plugins/android/InAppUpdaterPlugin.java", "r", encoding="utf-8") as f:
-              plugin_src = f.read()
-          plugin_src = re.sub(r"^\s*package\s+[\w.]+\s*;", f"package {pkg};", plugin_src, count=1, flags=re.MULTILINE)
+          for plugin_file in ["InAppUpdaterPlugin.java", "NativeGoogleAuthPlugin.java"]:
+              with open(f"capacitor-plugins/android/{plugin_file}", "r", encoding="utf-8") as f:
+                  plugin_src = f.read()
+              plugin_src = re.sub(r"^\s*package\s+[\w.]+\s*;", f"package {pkg};", plugin_src, count=1, flags=re.MULTILINE)
+              plugin_dest = os.path.join(os.path.dirname(main_path), plugin_file)
+              with open(plugin_dest, "w", encoding="utf-8") as f:
+                  f.write(plugin_src)
 
-          plugin_dest = os.path.join(os.path.dirname(main_path), "InAppUpdaterPlugin.java")
-          with open(plugin_dest, "w", encoding="utf-8") as f:
-              f.write(plugin_src)
-
+          register_snippet = ""
           if "registerPlugin(InAppUpdaterPlugin.class)" not in main_src:
+              register_snippet += "registerPlugin(InAppUpdaterPlugin.class);\n        "
+          if "registerPlugin(NativeGoogleAuthPlugin.class)" not in main_src:
+              register_snippet += "registerPlugin(NativeGoogleAuthPlugin.class);\n        "
+          if register_snippet:
               if "super.onCreate(savedInstanceState);" not in main_src:
                   raise SystemExit("super.onCreate(savedInstanceState) not found in MainActivity.java")
               main_src = main_src.replace(
                   "super.onCreate(savedInstanceState);",
-                  "registerPlugin(InAppUpdaterPlugin.class);\n        super.onCreate(savedInstanceState);",
+                  f"{register_snippet}super.onCreate(savedInstanceState);",
                   1,
               )
               with open(main_path, "w", encoding="utf-8") as f:
@@ -131,8 +136,20 @@ jobs:
               if "</manifest>" not in manifest_src:
                   raise SystemExit("</manifest> not found in AndroidManifest.xml")
               manifest_src = manifest_src.replace("</manifest>", f"    {perm_line}\n</manifest>", 1)
-              with open(manifest_path, "w", encoding="utf-8") as f:
-                  f.write(manifest_src)
+
+          auth_filter = '''            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kahrabji" android:host="auth" />
+            </intent-filter>'''
+          if 'android:scheme="kahrabji"' not in manifest_src:
+              if "</activity>" not in manifest_src:
+                  raise SystemExit("</activity> not found in AndroidManifest.xml")
+              manifest_src = manifest_src.replace("</activity>", f"{auth_filter}\n        </activity>", 1)
+
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(manifest_src)
 
           paths_path = "android/app/src/main/res/xml/file_paths.xml"
           if os.path.exists(paths_path):
@@ -144,21 +161,57 @@ jobs:
                   with open(paths_path, "w", encoding="utf-8") as f:
                       f.write(paths_src)
 
-          print(f"Configured InAppUpdaterPlugin in package {pkg}")
+          print(f"Configured InAppUpdaterPlugin & NativeGoogleAuthPlugin in package {pkg}")
           PYEOF
 
           npx cap sync android
 
-      - name: Build Android Debug APK
+      - name: Restore persistent signing keystore cache (fallback when Release Secrets are not set)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: kahrabji-persistent-debug-keystore-v1
+
+      - name: Configure consistent APK signing and build APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "Building Release-signed APK with persistent GitHub Secret keystore..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            cat >> app/build.gradle << 'GRADLE_EOF'
 
-      - name: Prepare APK output
-        run: |
-          mkdir -p apk-output
-          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/warshat-alkahrabai.apk
+android {
+    signingConfigs {
+        release {
+            storeFile file("release.keystore")
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword(System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+}
+GRADLE_EOF
+            ./gradlew assembleRelease --no-daemon
+            mkdir -p ../apk-output
+            cp app/build/outputs/apk/release/app-release.apk ../apk-output/warshat-alkahrabai.apk
+          else
+            echo "Release secrets not configured — building Debug APK with cached persistent debug.keystore so updates keep the same signature."
+            ./gradlew assembleDebug --no-daemon
+            mkdir -p ../apk-output
+            cp app/build/outputs/apk/debug/app-debug.apk ../apk-output/warshat-alkahrabai.apk
+          fi
 
       - name: Upload APK to GitHub Actions Artifacts
         uses: actions/upload-artifact@v4

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { APP_NAME } from '../config/branding';
 import {
+  AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Download,
   RefreshCw,
   Smartphone,
@@ -22,21 +24,37 @@ type UpdatePhase =
   | 'downloading'
   | 'permission_needed'
   | 'installing'
+  | 'installed'
+  | 'signature_mismatch'
   | 'error';
 
 interface DownloadProgressEvent {
-  phase: 'downloading' | 'permission_needed' | 'installing' | 'cancelled' | 'error';
+  phase:
+    | 'downloading'
+    | 'permission_needed'
+    | 'installing'
+    | 'installed'
+    | 'signature_mismatch'
+    | 'cancelled'
+    | 'error';
   percent: number;
   downloadedBytes: number;
   totalBytes: number;
+  message?: string;
 }
 
 interface InAppUpdaterPlugin {
   downloadAndInstall(options: {
     url: string;
     fileName?: string;
-  }): Promise<{ status: 'installing' | 'permission_needed' | 'cancelled'; filePath?: string }>;
-  installPending(): Promise<{ status: 'installing' | 'permission_needed'; filePath?: string }>;
+  }): Promise<{
+    status: 'installing' | 'permission_needed' | 'signature_mismatch' | 'cancelled';
+    filePath?: string;
+  }>;
+  installPending(): Promise<{
+    status: 'installing' | 'permission_needed' | 'signature_mismatch';
+    filePath?: string;
+  }>;
   canInstallPackages(): Promise<{ allowed: boolean; hasPendingApk: boolean }>;
   cancelDownload(): Promise<{ cancelled: boolean }>;
   addListener(
@@ -73,6 +91,7 @@ interface PWAState {
   apkUpdateUrl: string | null;
   apkLatestVersion: string | null;
   installDismissed: boolean;
+  bannerHidden: boolean;
 }
 
 const DISMISS_INSTALL_KEY = 'electrician_pwa_install_dismissed_v1';
@@ -140,6 +159,7 @@ const state: PWAState = {
       return false;
     }
   })(),
+  bannerHidden: false,
 };
 
 const listeners = new Set<() => void>();
@@ -199,7 +219,30 @@ function ensureNativeProgressListener(): void {
         updatePhase: 'installing',
         downloadProgress: 100,
         canInstallPendingApk: true,
-        statusMessage: 'تم تنزيل التحديث — جاري فتح مثبّت الأندرويد داخل التطبيق',
+        bannerHidden: false,
+        statusMessage: 'تم تنزيل التحديث — أكمل التأكيد من نافذة التثبيت الظاهرة فوق التطبيق',
+      });
+    } else if (ev.phase === 'installed') {
+      awaitingInstallPermission = false;
+      setState({
+        updating: false,
+        needRefresh: false,
+        updatePhase: 'installed',
+        downloadProgress: 100,
+        canInstallPendingApk: false,
+        bannerHidden: false,
+        statusMessage: 'تم تثبيت التحديث بنجاح ✓',
+      });
+    } else if (ev.phase === 'signature_mismatch') {
+      awaitingInstallPermission = false;
+      setState({
+        updating: false,
+        updatePhase: 'signature_mismatch',
+        downloadProgress: 100,
+        canInstallPendingApk: true,
+        bannerHidden: false,
+        statusMessage:
+          'توقيع هذه النسخة يختلف عن النسخة المثبّتة — احذف التطبيق القديم مرة واحدة وثبّت هذه النسخة، وبعدها كل التحديثات راح تتثبت فوقها بدون حذف بياناتك.',
       });
     } else if (ev.phase === 'cancelled') {
       setState({
@@ -208,13 +251,17 @@ function ensureNativeProgressListener(): void {
         downloadProgress: 0,
         downloadedBytes: 0,
         totalBytes: 0,
+        bannerHidden: false,
         statusMessage: 'تم إلغاء تنزيل التحديث',
       });
     } else if (ev.phase === 'error') {
       setState({
         updating: false,
         updatePhase: 'error',
-        statusMessage: 'تعذر إكمال تنزيل التحديث داخل التطبيق — حاول مرة أخرى',
+        bannerHidden: false,
+        statusMessage: ev.message
+          ? `تعذر إكمال التحديث: ${ev.message}`
+          : 'تعذر إكمال تنزيل التحديث داخل التطبيق — حاول مرة أخرى',
       });
     }
   }).catch(() => {
@@ -284,6 +331,7 @@ async function checkGitHubApkRelease(manual: boolean): Promise<void> {
               downloadProgress: 0,
               downloadedBytes: 0,
               totalBytes: 0,
+              bannerHidden: false,
             }
           : {}),
         statusMessage: `يتوفر تحديث داخلي جديد (${tag}) — اضغط للتحديث الآن`,
@@ -504,8 +552,18 @@ export async function applyInternalUpdate(): Promise<void> {
             setState({
               updating: false,
               updatePhase: 'permission_needed',
+              bannerHidden: false,
               statusMessage:
                 'فعّل السماح بتثبيت التحديثات من داخل التطبيق ثم ارجع أو اضغط (تثبيت)',
+            });
+          } else if (res.status === 'signature_mismatch') {
+            awaitingInstallPermission = false;
+            setState({
+              updating: false,
+              updatePhase: 'signature_mismatch',
+              bannerHidden: false,
+              statusMessage:
+                'توقيع هذه النسخة يختلف عن النسخة المثبّتة — احذف التطبيق القديم مرة واحدة وثبّت هذه النسخة، وبعدها كل التحديثات راح تتثبت فوقها بدون حذف بياناتك.',
             });
           } else {
             awaitingInstallPermission = false;
@@ -543,8 +601,20 @@ export async function applyInternalUpdate(): Promise<void> {
             updatePhase: 'permission_needed',
             downloadProgress: 100,
             canInstallPendingApk: true,
+            bannerHidden: false,
             statusMessage:
               'فعّل السماح بتثبيت التحديثات من داخل التطبيق ثم ارجع أو اضغط (تثبيت)',
+          });
+        } else if (res.status === 'signature_mismatch') {
+          awaitingInstallPermission = false;
+          setState({
+            updating: false,
+            updatePhase: 'signature_mismatch',
+            downloadProgress: 100,
+            canInstallPendingApk: true,
+            bannerHidden: false,
+            statusMessage:
+              'توقيع هذه النسخة يختلف عن النسخة المثبّتة — احذف التطبيق القديم مرة واحدة وثبّت هذه النسخة، وبعدها كل التحديثات راح تتثبت فوقها بدون حذف بياناتك.',
           });
         } else if (res.status === 'installing') {
           awaitingInstallPermission = false;
@@ -553,7 +623,7 @@ export async function applyInternalUpdate(): Promise<void> {
             updatePhase: 'installing',
             downloadProgress: 100,
             canInstallPendingApk: true,
-            statusMessage: 'تم تنزيل التحديث — جاري فتح مثبّت الأندرويد داخل التطبيق',
+            statusMessage: 'تم تنزيل التحديث — أكمل التأكيد من نافذة التثبيت الظاهرة فوق التطبيق',
           });
         } else {
           setState({
@@ -646,7 +716,15 @@ export function dismissInstallBanner(): void {
 }
 
 export function dismissUpdateNotice(): void {
-  setState({ needRefresh: false });
+  setState({ needRefresh: false, bannerHidden: false });
+}
+
+export function hideUpdateBanner(): void {
+  setState({ bannerHidden: true });
+}
+
+export function showUpdateBanner(): void {
+  setState({ bannerHidden: false });
 }
 
 export function usePWAState(): PWAState {
@@ -670,17 +748,61 @@ export const PWAUpdateBanner: React.FC = () => {
   if (!pwa.needRefresh) return null;
 
   const isDownloading = pwa.updatePhase === 'downloading';
+  const isMismatch = pwa.updatePhase === 'signature_mismatch';
   const showInstallBtn =
     pwa.canInstallPendingApk || pwa.updatePhase === 'permission_needed';
+
+  // Minimized pill keeps background download visible & lets user restore banner anytime
+  if (pwa.bannerHidden) {
+    return (
+      <button
+        type="button"
+        dir="rtl"
+        onClick={showUpdateBanner}
+        title="إظهار شريط التحديث"
+        aria-label="إظهار شريط التحديث"
+        className={`fixed bottom-20 left-3 z-50 flex items-center gap-1.5 px-3 py-2 rounded-full text-white text-[11px] font-extrabold shadow-xl border cursor-pointer print:hidden transition-transform active:scale-95 ${
+          isMismatch
+            ? 'bg-amber-600 border-amber-300/60'
+            : isDownloading
+            ? 'bg-blue-700 border-blue-400/60'
+            : 'bg-emerald-600 border-emerald-300/60'
+        }`}
+      >
+        {isDownloading ? (
+          <>
+            <Download className="w-3.5 h-3.5 text-amber-300 animate-pulse shrink-0" />
+            <span className="font-mono-tech">{pwa.downloadProgress}%</span>
+          </>
+        ) : isMismatch ? (
+          <>
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>تحديث</span>
+          </>
+        ) : (
+          <>
+            <Sparkles className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+            <span>تحديث</span>
+          </>
+        )}
+      </button>
+    );
+  }
 
   return (
     <div
       dir="rtl"
-      className="fixed bottom-20 left-3 right-3 sm:left-auto sm:right-4 sm:w-96 z-50 rounded-2xl bg-gradient-to-l from-blue-700 to-blue-600 text-white border border-blue-400/50 shadow-2xl p-3 space-y-2 animate-popover-in print:hidden"
+      className={`fixed bottom-20 left-3 right-3 sm:left-auto sm:right-4 sm:w-96 z-50 rounded-2xl text-white border shadow-2xl p-3 space-y-2 animate-popover-in print:hidden ${
+        isMismatch
+          ? 'bg-gradient-to-l from-amber-700 to-amber-600 border-amber-300/60'
+          : 'bg-gradient-to-l from-blue-700 to-blue-600 border-blue-400/50'
+      }`}
     >
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-          {isDownloading ? (
+          {isMismatch ? (
+            <AlertTriangle className="w-4 h-4 text-amber-200" />
+          ) : isDownloading ? (
             <Download className="w-4 h-4 text-amber-300 animate-pulse" />
           ) : (
             <Sparkles className="w-4 h-4 text-amber-300" />
@@ -688,34 +810,49 @@ export const PWAUpdateBanner: React.FC = () => {
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-xs font-extrabold leading-tight truncate">
-            {pwa.apkLatestVersion
+            {isMismatch
+              ? 'يلزم تثبيت لمرة واحدة فقط'
+              : pwa.apkLatestVersion
               ? `تحديث داخلي جديد (${pwa.apkLatestVersion})`
               : 'تحديث داخلي جديد متاح'}
           </div>
-          <div className="text-[11px] text-blue-100 mt-0.5 line-clamp-2 leading-snug">
+          <div className="text-[11px] text-white/90 mt-0.5 line-clamp-3 leading-snug">
             {pwa.statusMessage || 'حدّث التطبيق مباشرة داخل البرنامج دون فقدان بياناتك'}
           </div>
         </div>
 
         {isDownloading ? (
-          <button
-            type="button"
-            onClick={() => void cancelInternalUpdate()}
-            title="إلغاء التنزيل"
-            aria-label="إلغاء التنزيل"
-            className="w-9 h-9 rounded-xl bg-white/15 hover:bg-rose-500/80 text-white flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={hideUpdateBanner}
+              title="إخفاء الشريط مع بقاء التنزيل"
+              aria-label="إخفاء الشريط مع بقاء التنزيل"
+              className="w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void cancelInternalUpdate()}
+              title="إلغاء التنزيل"
+              aria-label="إلغاء التنزيل"
+              className="w-8 h-8 rounded-lg bg-white/15 hover:bg-rose-500/80 text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         ) : (
-          <>
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               disabled={pwa.updating}
               onClick={() => void applyInternalUpdate()}
               title={showInstallBtn ? 'تثبيت التحديث الآن' : 'تحديث الآن'}
               aria-label={showInstallBtn ? 'تثبيت التحديث الآن' : 'تحديث الآن'}
-              className="w-9 h-9 rounded-xl bg-white text-blue-700 hover:bg-blue-50 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60"
+              className={`w-9 h-9 rounded-xl bg-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60 ${
+                isMismatch ? 'text-amber-700 hover:bg-amber-50' : 'text-blue-700 hover:bg-blue-50'
+              }`}
             >
               {showInstallBtn ? (
                 <Download className="w-4 h-4" />
@@ -725,14 +862,23 @@ export const PWAUpdateBanner: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={hideUpdateBanner}
+              title="إخفاء الشريط"
+              aria-label="إخفاء الشريط"
+              className="w-8 h-8 rounded-lg hover:bg-white/15 text-white/90 flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={dismissUpdateNotice}
               title="لاحقاً"
               aria-label="لاحقاً"
-              className="w-8 h-8 rounded-lg hover:bg-white/15 text-blue-100 flex items-center justify-center cursor-pointer shrink-0"
+              className="w-8 h-8 rounded-lg hover:bg-white/15 text-white/80 flex items-center justify-center cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
-          </>
+          </div>
         )}
       </div>
 

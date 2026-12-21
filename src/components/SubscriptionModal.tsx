@@ -31,6 +31,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   onClose,
 }) => {
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const isActive = isSubscriptionValid(subscription);
@@ -137,10 +138,34 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         {!authUser && (
           <button
             type="button"
-            onClick={() => void onSignInGoogle()}
-            className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
+            disabled={authBusy}
+            onClick={async () => {
+              setAuthBusy(true);
+              setMsg(null);
+              try {
+                await onSignInGoogle();
+              } catch (err) {
+                setMsg({
+                  type: 'err',
+                  text:
+                    err instanceof Error && err.message
+                      ? err.message
+                      : 'تعذر تسجيل الدخول بحساب Google حالياً',
+                });
+              } finally {
+                setAuthBusy(false);
+              }
+            }}
+            className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer flex items-center justify-center gap-2"
           >
-            سجّل دخول بحساب Google أولاً لإدارة اشتراكك
+            {authBusy ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>جارٍ تسجيل الدخول...</span>
+              </>
+            ) : (
+              <span>سجّل دخول بحساب Google أولاً لإدارة اشتراكك</span>
+            )}
           </button>
         )}
 

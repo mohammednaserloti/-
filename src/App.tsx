@@ -80,6 +80,7 @@ import {
   signInWithGoogle,
   signOutAccount,
   subscribeToAuth,
+  subscribeToAuthError,
 } from './firebase';
 import {
   ComponentType,
@@ -379,6 +380,7 @@ export default function App() {
   // Firebase Auth & Workshop Settings
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [workshopSettings, setWorkshopSettings] = useState<WorkshopSettings>(() =>
     loadWorkshopSettings()
   );
@@ -405,10 +407,18 @@ export default function App() {
   );
 
   useEffect(() => {
+    const readyTimer = window.setTimeout(() => {
+      setAuthReady(true);
+    }, 3000);
+    const unsubErr = subscribeToAuthError((message) => {
+      setAuthError(message);
+    });
     const unsub = subscribeToAuth(async (user) => {
+      window.clearTimeout(readyTimer);
       setAuthUser(user);
       setAuthReady(true);
       if (user) {
+        setAuthError(null);
         try {
           const cloud = await loadUserProfileFromCloud(user.uid);
           if (cloud) {
@@ -453,7 +463,11 @@ export default function App() {
         setSubscriptionRecord(null);
       }
     });
-    return () => unsub();
+    return () => {
+      window.clearTimeout(readyTimer);
+      unsubErr();
+      unsub();
+    };
   }, []);
 
   const handleUpdateWorkshopSettings = useCallback((next: WorkshopSettings) => {
@@ -4426,6 +4440,24 @@ export default function App() {
           onSignInGoogle={handleSignInGoogle}
           onClose={() => setShowSubscriptionModal(false)}
         />
+      )}
+
+      {authError && (
+        <div
+          dir="rtl"
+          className="fixed top-4 left-3 right-3 z-[230] max-w-md mx-auto rounded-2xl bg-rose-600 text-white shadow-2xl border border-rose-400/50 px-3.5 py-3 flex items-start gap-2.5 text-xs font-bold leading-relaxed"
+        >
+          <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
+          <span className="flex-1">{authError}</span>
+          <button
+            type="button"
+            aria-label="إغلاق"
+            onClick={() => setAuthError(null)}
+            className="p-1 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
 
       {/* Home-only Exit Confirmation Modal (icon-only Check / X) */}

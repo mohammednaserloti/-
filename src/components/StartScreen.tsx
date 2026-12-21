@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Bookmark,
   Calculator,
@@ -15,6 +16,7 @@ import {
   Grid,
   Home,
   LayoutGrid,
+  Loader2,
   LogIn,
   LogOut,
   Moon,
@@ -501,6 +503,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const [authBusy, setAuthBusy] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
+  const [settingsMsgIsError, setSettingsMsgIsError] = useState(false);
   const [settingsSubPage, setSettingsSubPage] = useState<
     null | 'account_settings' | 'general_settings' | 'backup_restore' | 'about'
   >(null);
@@ -2126,9 +2129,17 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           /* ================= VIEW E: DRILL-DOWN SETTINGS / ACCOUNT TAB ================= */
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-3">
             {settingsMsg && (
-              <div className="px-3.5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold flex items-center gap-2 shadow-sm">
-                <Check className="w-4 h-4 shrink-0" />
-                <span>{settingsMsg}</span>
+              <div
+                className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-extrabold flex items-start gap-2 shadow-sm leading-relaxed ${
+                  settingsMsgIsError ? 'bg-rose-600' : 'bg-emerald-600'
+                }`}
+              >
+                {settingsMsgIsError ? (
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span className="flex-1">{settingsMsg}</span>
               </div>
             )}
 
@@ -2172,13 +2183,21 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
                       {!authUser && (
                         <IconActionButton
-                          icon={<LogIn className="w-5 h-5" />}
+                          icon={
+                            authBusy ? (
+                              <Loader2 className="w-5 h-5 animate-spin" />
+                            ) : (
+                              <LogIn className="w-5 h-5" />
+                            )
+                          }
                           label="تسجيل الدخول بحساب Google"
                           variant="primary"
                           size="lg"
-                          disabled={authBusy || !authReady}
+                          disabled={authBusy}
                           onClick={async () => {
                             setAuthBusy(true);
+                            setSettingsMsg(null);
+                            setSettingsMsgIsError(false);
                             try {
                               await onSignInGoogle();
                             } catch (err) {
@@ -2186,8 +2205,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                                 err instanceof Error && err.message
                                   ? err.message
                                   : 'تعذر تسجيل الدخول بـ Google — يمكنك العمل محلياً';
+                              setSettingsMsgIsError(true);
                               setSettingsMsg(msg);
-                              window.setTimeout(() => setSettingsMsg(null), 4200);
+                              window.setTimeout(() => {
+                                setSettingsMsg(null);
+                                setSettingsMsgIsError(false);
+                              }, 8000);
                             } finally {
                               setAuthBusy(false);
                             }
@@ -2691,12 +2714,17 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           try {
                             const res = await saveCloudBackupNow(authUser.uid);
                             setDraftSettings((s) => ({ ...s, lastCloudBackupAt: res.savedAt }));
+                            setSettingsMsgIsError(false);
                             setSettingsMsg(`تم حفظ نسخة سحابية (${res.itemCount} سجل)`);
                           } catch (err) {
+                            setSettingsMsgIsError(true);
                             setSettingsMsg(err instanceof Error ? err.message : 'تعذر النسخ السحابي');
                           } finally {
                             setCloudBusy(false);
-                            window.setTimeout(() => setSettingsMsg(null), 3500);
+                            window.setTimeout(() => {
+                              setSettingsMsg(null);
+                              setSettingsMsgIsError(false);
+                            }, 5000);
                           }
                         }}
                       />
@@ -2716,13 +2744,18 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           setCloudBusy(true);
                           try {
                             const res = await restoreCloudBackup(authUser.uid);
+                            setSettingsMsgIsError(false);
                             setSettingsMsg(`تم استعادة ${res.restoredKeys} سجل من حسابك`);
                             onBackupRestored?.();
                           } catch (err) {
+                            setSettingsMsgIsError(true);
                             setSettingsMsg(err instanceof Error ? err.message : 'تعذر الاستعادة');
                           } finally {
                             setCloudBusy(false);
-                            window.setTimeout(() => setSettingsMsg(null), 3500);
+                            window.setTimeout(() => {
+                              setSettingsMsg(null);
+                              setSettingsMsgIsError(false);
+                            }, 5000);
                           }
                         }}
                       />

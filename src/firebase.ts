@@ -1,9 +1,11 @@
 import { initializeApp } from 'firebase/app';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -18,12 +20,212 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { buildApiUrl } from './utils/apiUrl';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+interface NativeGoogleAuthPlugin {
+  openAuthUrl(options: { url: string }): Promise<{ opened: boolean }>;
+  getPendingCallback(): Promise<{ url: string | null }>;
+  clearPendingCallback(): Promise<{ cleared: boolean }>;
+  addListener(
+    eventName: 'authCallback',
+    listenerFunc: (event: { url: string }) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+const NativeGoogleAuth = registerPlugin<NativeGoogleAuthPlugin>('NativeGoogleAuth');
+
+const NATIVE_AUTH_NONCE_KEY = 'kahrabji_native_auth_nonce_v1';
+const NATIVE_AUTH_TS_KEY = 'kahrabji_native_auth_ts_v1';
+const NATIVE_AUTH_TTL_MS = 10 * 60 * 1000;
+
+type AuthErrorListener = (message: string) => void;
+const authErrorListeners = new Set<AuthErrorListener>();
+let lastRedirectResultChecked = false;
+let nativeCallbackListenerStarted = false;
+
+function emitAuthError(message: string): void {
+  authErrorListeners.forEach((listener) => {
+    try {
+      listener(message);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function subscribeToAuthError(listener: AuthErrorListener): () => void {
+  authErrorListeners.add(listener);
+  return () => {
+    authErrorListeners.delete(listener);
+  };
+}
+
+export function formatFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? '';
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'تم إلغاء نافذة تسجيل الدخول قبل إكمالها';
+    case 'auth/popup-blocked':
+      return 'المتصفح حجب نافذة تسجيل الدخول — اسمح بالنوافذ المنبثقة أو أعد المحاولة';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      return `النطاق الحالي (${host || 'غير معروف'}) غير مصرح به في إعدادات Firebase Auth`;
+    }
+    case 'auth/network-request-failed':
+      return 'تعذر الاتصال بخدمة Google — تحقق من الإنترنت وحاول مرة أخرى';
+    case 'auth/operation-not-allowed':
+      return 'تسجيل الدخول بحساب Google غير مفعّل في مشروع Firebase';
+    case 'auth/invalid-credential':
+    case 'auth/credential-already-in-use':
+      return 'رمز تسجيل الدخول غير صالح أو منتهي الصلاحية — أعد المحاولة';
+    case 'auth/web-storage-unsupported':
+      return 'المتصفح يمنع حفظ الجلسة — عطّل التصفح الخفي أو فعّل ملفات تعريف الارتباط';
+    case 'auth/too-many-requests':
+      return 'محاولات كثيرة متتالية — انتظر دقيقة وحاول مرة أخرى';
+    case 'auth/internal-error':
+      return 'حدث خطأ داخلي أثناء الاتصال بـ Google — أعد المحاولة أو افتح التطبيق بالمتصفح الرسمي';
+    default: {
+      if (err instanceof Error && err.message && !err.message.startsWith('Firebase:')) {
+        return err.message;
+      }
+      return code
+        ? `تعذر تسجيل الدخول بـ Google (${code})`
+        : 'تعذر تسجيل الدخول بـ Google حالياً — يمكنك العمل بالملف الشخصي المحلي';
+    }
+  }
+}
+
+function generateSecureNonce(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function savePendingNativeNonce(nonce: string): void {
+  const now = String(Date.now());
+  try {
+    localStorage.setItem(NATIVE_AUTH_NONCE_KEY, nonce);
+    localStorage.setItem(NATIVE_AUTH_TS_KEY, now);
+  } catch {
+    // ignore storage failures
+  }
+  try {
+    sessionStorage.setItem(NATIVE_AUTH_NONCE_KEY, nonce);
+    sessionStorage.setItem(NATIVE_AUTH_TS_KEY, now);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function consumePendingNativeNonce(): { nonce: string; validTime: boolean } {
+  let nonce = '';
+  let ts = 0;
+  try {
+    nonce = localStorage.getItem(NATIVE_AUTH_NONCE_KEY) || '';
+    ts = Number(localStorage.getItem(NATIVE_AUTH_TS_KEY) || 0);
+  } catch {
+    // ignore
+  }
+  if (!nonce) {
+    try {
+      nonce = sessionStorage.getItem(NATIVE_AUTH_NONCE_KEY) || '';
+      ts = Number(sessionStorage.getItem(NATIVE_AUTH_TS_KEY) || 0);
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    localStorage.removeItem(NATIVE_AUTH_NONCE_KEY);
+    localStorage.removeItem(NATIVE_AUTH_TS_KEY);
+    sessionStorage.removeItem(NATIVE_AUTH_NONCE_KEY);
+    sessionStorage.removeItem(NATIVE_AUTH_TS_KEY);
+  } catch {
+    // ignore
+  }
+  const validTime = ts > 0 && Date.now() - ts <= NATIVE_AUTH_TTL_MS;
+  return { nonce, validTime };
+}
+
+async function processNativeAuthCallbackUrl(rawUrl: string): Promise<void> {
+  if (!rawUrl || !rawUrl.toLowerCase().startsWith('kahrabji://auth')) return;
+  try {
+    await NativeGoogleAuth.clearPendingCallback();
+  } catch {
+    // ignore
+  }
+
+  let idToken = '';
+  let returnedNonce = '';
+  try {
+    const hashIdx = rawUrl.indexOf('#');
+    const queryIdx = rawUrl.indexOf('?');
+    const paramStr =
+      hashIdx >= 0
+        ? rawUrl.slice(hashIdx + 1)
+        : queryIdx >= 0
+        ? rawUrl.slice(queryIdx + 1)
+        : '';
+    const params = new URLSearchParams(paramStr);
+    idToken = (params.get('id_token') || '').trim();
+    returnedNonce = (params.get('nonce') || '').trim();
+  } catch {
+    emitAuthError('رابط العودة من تسجيل الدخول غير صالح — أعد المحاولة');
+    return;
+  }
+
+  const pending = consumePendingNativeNonce();
+  if (!pending.nonce || !pending.validTime || returnedNonce !== pending.nonce) {
+    emitAuthError('انتهت جلسة تسجيل الدخول أو لم يتطابق رمز التحقق — أعد المحاولة من التطبيق');
+    return;
+  }
+  if (!idToken) {
+    emitAuthError('لم يصل رمز التحقق من Google — أعد المحاولة');
+    return;
+  }
+
+  try {
+    const credential = GoogleAuthProvider.credential(idToken);
+    await signInWithCredential(auth, credential);
+  } catch (err) {
+    emitAuthError(formatFirebaseAuthError(err));
+  }
+}
+
+function ensureNativeAuthCallbackListener(): void {
+  if (nativeCallbackListenerStarted || !Capacitor.isNativePlatform()) return;
+  nativeCallbackListenerStarted = true;
+
+  void NativeGoogleAuth.addListener('authCallback', (event) => {
+    if (event?.url) {
+      void processNativeAuthCallbackUrl(event.url);
+    }
+  }).catch(() => {
+    nativeCallbackListenerStarted = false;
+  });
+
+  void NativeGoogleAuth.getPendingCallback()
+    .then((res) => {
+      if (res?.url) {
+        void processNativeAuthCallbackUrl(res.url);
+      }
+    })
+    .catch(() => undefined);
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -102,7 +304,13 @@ export interface CloudUserProfile {
 }
 
 export function subscribeToAuth(callback: (user: User | null) => void): () => void {
-  void getRedirectResult(auth).catch(() => undefined);
+  ensureNativeAuthCallbackListener();
+  if (!lastRedirectResultChecked && !Capacitor.isNativePlatform()) {
+    lastRedirectResultChecked = true;
+    void getRedirectResult(auth).catch((err) => {
+      emitAuthError(formatFirebaseAuthError(err));
+    });
+  }
   return onAuthStateChanged(auth, callback);
 }
 
@@ -110,6 +318,24 @@ export async function signInWithGoogle(): Promise<User | null> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('لا يوجد اتصال بالإنترنت حالياً — يمكنك استخدام الملف الشخصي المحلي بدون إنترنت');
   }
+
+  // Android Capacitor APK: Google strictly blocks OAuth inside embedded WebViews (403 disallowed_useragent).
+  // Route sign-in through the device's real system browser (Chrome preferred) and return via kahrabji://auth.
+  if (Capacitor.isNativePlatform()) {
+    ensureNativeAuthCallbackListener();
+    const nonce = generateSecureNonce();
+    savePendingNativeNonce(nonce);
+    const bridgeUrl = buildApiUrl(`/?nativeAuth=1&nonce=${encodeURIComponent(nonce)}`);
+    try {
+      await NativeGoogleAuth.openAuthUrl({ url: bridgeUrl });
+      return null;
+    } catch {
+      throw new Error(
+        'هذه النسخة من تطبيق الأندرويد تحتاج تحديث APK لتفعيل تسجيل الدخول عبر المتصفح — ثبّت آخر إصدار ثم أعد المحاولة'
+      );
+    }
+  }
+
   try {
     const result = await signInWithPopup(auth, googleProvider);
     return result.user;
@@ -119,19 +345,14 @@ export async function signInWithGoogle(): Promise<User | null> {
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
+      try {
+        await signInWithRedirect(auth, googleProvider);
+        return null;
+      } catch (redirectErr) {
+        throw new Error(formatFirebaseAuthError(redirectErr));
+      }
     }
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      throw new Error('تم إلغاء نافذة تسجيل الدخول');
-    }
-    if (code === 'auth/unauthorized-domain') {
-      throw new Error('هذا النطاق غير مصرح به في Google — استخدم الملف الشخصي المحلي أو المتصفح الرسمي');
-    }
-    if (code === 'auth/network-request-failed') {
-      throw new Error('تعذر الاتصال بالإنترنت — يمكنك العمل بالملف الشخصي المحلي');
-    }
-    throw new Error('تعذر تسجيل الدخول بـ Google حالياً — يمكنك استخدام الملف الشخصي المحلي');
+    throw new Error(formatFirebaseAuthError(err));
   }
 }
 
