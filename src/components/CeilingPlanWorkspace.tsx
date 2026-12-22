@@ -933,20 +933,33 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       return;
     }
     setIsAiConverting(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
     try {
       const res = await fetch(buildApiUrl('/api/ceiling-analyze'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageDataUrl: activeBgLayer.url }),
+        signal: controller.signal,
       });
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
       if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || 'unavailable');
+        if (isJson) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || `تعذّر تحليل الصورة (رمز ${res.status})`);
+        }
+        if (res.status === 404) {
+          throw new Error('مسار تحليل المخطط غير متوفر على الخادم الحالي (404)');
+        }
+        throw new Error(`الخادم لم يُرجع استجابة صالحة (رمز ${res.status})`);
       }
-      const data = (await res.json()) as {
-        rooms?: CeilingRoom[];
-        elements?: CeilingElement[];
-      };
+      const data = isJson
+        ? ((await res.json()) as {
+            rooms?: CeilingRoom[];
+            elements?: CeilingElement[];
+          })
+        : {};
       if (Array.isArray(data.rooms) && data.rooms.length > 0) {
         pushUndo();
         setRooms(data.rooms);
@@ -957,12 +970,15 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       }
     } catch (err) {
       setBgMoveMode(false);
-      const msg =
-        err instanceof Error && err.message && err.message !== 'unavailable'
-          ? err.message
-          : 'الذكاء الاصطناعي غير متوفر حالياً';
+      let msg = 'الذكاء الاصطناعي غير متوفر حالياً';
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        msg = 'انتهت مهلة انتظار التحليل (45 ثانية)';
+      } else if (err instanceof Error && err.message && err.message !== 'unavailable') {
+        msg = err.message;
+      }
       showNotice(`${msg} — تم الإبقاء على الصورة للرسم اليدوي فوقها`);
     } finally {
+      window.clearTimeout(timeoutId);
       setIsAiConverting(false);
     }
   };
@@ -1174,10 +1190,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         'electrician_inventory_projects_v1',
         JSON.stringify([newInv, ...(Array.isArray(existing) ? existing : [])])
       );
-      setLightToast(`تم نقل ${lines.length} مادة (مع مجموع الأنابيب) إلى الجرد`);
+      setLightToast(`تم نقل ${lines.length} مادة (مع مجموع الأنابيب) إلى جرد المواد`);
       window.setTimeout(() => setLightToast(null), 3000);
     } catch {
-      setLightToast('تعذر النقل إلى الجرد');
+      setLightToast('تعذر النقل إلى جرد المواد');
       window.setTimeout(() => setLightToast(null), 2500);
     }
   };
@@ -4086,7 +4102,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 </span>
                 <IconActionButton
                   icon={<PackagePlus className="w-5 h-5" />}
-                  label="نقل جرد السقف والأنابيب إلى قسم الجرد"
+                  label="نقل جرد السقف والأنابيب إلى قسم جرد المواد"
                   variant="save"
                   disabled={elements.length === 0 && pipes.length === 0}
                   onClick={handleTransferCeilingToInventory}

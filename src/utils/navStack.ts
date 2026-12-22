@@ -8,6 +8,7 @@ export interface NavEntry {
   activeWorkName?: string;
   showCircuitsHub?: boolean;
   scrollTop?: number;
+  clientKey?: string | null;
 }
 
 const navStack: NavEntry[] = [];

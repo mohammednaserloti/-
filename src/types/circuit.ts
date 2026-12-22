@@ -215,6 +215,7 @@ export interface SimulationResult {
 export interface ExerciseDefinition {
   id: string;
   category?: 'residential' | 'industrial';
+  batch?: 'A' | 'B' | 'C';
   titleAr: string;
   subtitleAr: string;
   difficultyAr: string;

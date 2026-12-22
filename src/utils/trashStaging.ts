@@ -7,7 +7,8 @@ export type TrashItemType =
   | 'project'
   | 'ceiling'
   | 'circuit'
-  | 'quote';
+  | 'quote'
+  | 'client_photo';
 
 export type TrashRetentionDays = 7 | 30 | 90;
 
@@ -30,6 +31,7 @@ export const TRASH_ITEM_TYPE_LABELS: Record<TrashItemType, string> = {
   ceiling: 'مخطط سقف',
   circuit: 'دائرة كهربائية',
   quote: 'عرض سعر',
+  client_photo: 'صورة زبون',
 };
 
 export const TRASH_UPDATED_EVENT = 'workshop-trash-updated';

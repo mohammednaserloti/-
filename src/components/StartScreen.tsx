@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Bookmark,
+  BookOpen,
   Calculator,
   Check,
   ChevronLeft,
@@ -32,6 +33,7 @@ import {
   StickyNote,
   Sun,
   Trash2,
+  Trophy,
   Upload,
   User as UserIcon,
   Users,
@@ -46,6 +48,7 @@ import {
   signInWithGoogleViaBrowser,
 } from '../firebase';
 import { EXERCISES } from '../data/exercises';
+import { LearnElectricityView, LearnViewMode } from './LearnElectricityView';
 import { PANEL_EXAMPLES } from '../data/panelPresets';
 import { PLC_EXERCISES } from '../data/plcExercises';
 import { PLC_GUIDED_STAGES } from '../data/plcGuidedStages';
@@ -103,7 +106,7 @@ export type CircuitBranchId = 'residential' | 'industrial' | 'panel';
 
 export interface StartLaunchAction {
   section: AppSectionId;
-  mode: 'new' | 'example' | 'saved' | 'plc_course' | 'resume';
+  mode: 'new' | 'example' | 'saved' | 'plc_course' | 'solar_calc' | 'resume';
   exampleId?: string;
   plcStageId?: string;
   panelPresetId?: string;
@@ -130,7 +133,9 @@ interface StartScreenProps {
   onToggleFavoriteSection: (id: AppSectionId, e?: React.MouseEvent) => void;
   onToggleFavoriteProject: (id: string, e?: React.MouseEvent) => void;
   authUser: User | null;
+  emailVerified?: boolean;
   authReady: boolean;
+  onOpenAccountModal?: () => void;
   onSignInGoogle: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onSaveOwnerCloudProfile: (settings: WorkshopSettings) => Promise<void>;
@@ -220,7 +225,7 @@ const SECTION_CARDS: {
 }[] = [
   {
     id: 'circuits',
-    titleAr: 'الدوائر الكهربائية',
+    titleAr: 'تعلم الكهرباء',
     subtitleAr: 'منزلية · مخططات · لوحة توزيع',
     hasExamples: true,
     iconHaloLight: 'bg-orange-50/90 shadow-[0_6px_18px_rgba(249,115,22,0.16)]',
@@ -277,7 +282,7 @@ const SECTION_CARDS: {
   },
   {
     id: 'calculator',
-    titleAr: 'أدوات الكهربائي',
+    titleAr: 'مساعد الكهربائي',
     subtitleAr: 'الكيبل · أوم · الجداول',
     hasExamples: false,
     directLaunch: true,
@@ -313,7 +318,7 @@ const SECTION_CARDS: {
   },
   {
     id: 'inventory',
-    titleAr: 'الجرد',
+    titleAr: 'جرد المواد',
     subtitleAr: 'المخزن · المطلوب · المشاريع',
     hasExamples: false,
     directLaunch: true,
@@ -452,7 +457,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onToggleFavoriteSection,
   onToggleFavoriteProject,
   authUser,
+  emailVerified = false,
   authReady,
+  onOpenAccountModal,
   onSignInGoogle,
   onSignOut,
   onSaveOwnerCloudProfile,
@@ -481,8 +488,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     Boolean(subscriberName || subscriberAvatar);
 
   const [activeBranch, setActiveBranch] = useState<CircuitBranchId>('residential');
+  const [industrialBatch, setIndustrialBatch] = useState<'all' | 'A' | 'B' | 'C'>('all');
   const [activePlcBranch, setActivePlcBranch] = useState<'examples' | 'course'>('examples');
+  const [learnMode, setLearnMode] = useState<LearnViewMode | null>(null);
   const isAnyHubOpen = showCircuitsHub || showPlcHub || showSolarHub;
+
+  useEffect(() => {
+    if (!showCircuitsHub) setLearnMode(null);
+  }, [showCircuitsHub]);
 
   const [selectedSection, setSelectedSection] = useState<AppSectionId | null>(null);
   const [popoverPos, setPopoverPos] = useState<{
@@ -952,6 +965,21 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     () => EXERCISES.filter((ex) => ex.category !== 'residential'),
     []
   );
+  const industrialBatchCounts = useMemo(
+    () => ({
+      A: industrialExamples.filter((ex) => ex.batch === 'A').length,
+      B: industrialExamples.filter((ex) => ex.batch === 'B').length,
+      C: industrialExamples.filter((ex) => ex.batch === 'C').length,
+    }),
+    [industrialExamples]
+  );
+  const filteredIndustrialExamples = useMemo(
+    () =>
+      industrialBatch === 'all'
+        ? industrialExamples
+        : industrialExamples.filter((ex) => ex.batch === industrialBatch),
+    [industrialExamples, industrialBatch]
+  );
   const savedCircuitProjects = useMemo(
     () => recentProjects.filter((p) => p.section === 'circuits'),
     [recentProjects]
@@ -1070,7 +1098,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <div className="min-w-0">
                 <h1 className="font-display text-lg sm:text-2xl font-extrabold text-blue-600 dark:text-white tracking-tight truncate">
                   {showCircuitsHub
-                    ? 'الدوائر الكهربائية'
+                    ? learnMode === 'challenge'
+                      ? 'تحدي الأسطة'
+                      : 'تعلم الكهرباء'
                     : showPlcHub
                     ? 'التحكم PLC'
                     : showSolarHub
@@ -1161,6 +1191,44 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             >
               {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
+
+            {onOpenAccountModal && (
+              <button
+                type="button"
+                onClick={onOpenAccountModal}
+                title={
+                  !authUser
+                    ? 'تسجيل الدخول والحفظ السحابي'
+                    : emailVerified
+                    ? 'الحساب مفعّل والحفظ السحابي جاهز'
+                    : 'البريد غير مفعّل — اضغط للتفعيل'
+                }
+                aria-label={
+                  !authUser
+                    ? 'تسجيل الدخول والحفظ السحابي'
+                    : emailVerified
+                    ? 'الحساب مفعّل'
+                    : 'تفعيل البريد الإلكتروني'
+                }
+                className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
+                  !authUser
+                    ? 'bg-white/90 dark:bg-[#222831] border-sky-300/90 dark:border-sky-500/50 text-sky-600 dark:text-sky-400 hover:border-sky-500'
+                    : emailVerified
+                    ? 'bg-emerald-50/95 dark:bg-emerald-950/50 border-emerald-400/90 dark:border-emerald-500/60 text-emerald-600 dark:text-emerald-400 hover:border-emerald-500'
+                    : 'bg-amber-50/95 dark:bg-amber-950/50 border-amber-400/90 dark:border-amber-500/60 text-amber-600 dark:text-amber-400 hover:border-amber-500'
+                }`}
+              >
+                {!authUser ? (
+                  <UserIcon className="w-3.5 h-3.5" />
+                ) : !emailVerified ? (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                ) : isSubscribed ? (
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                ) : (
+                  <UserIcon className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </div>
         </header>
 
@@ -1210,10 +1278,36 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           </div>
         )}
 
-        {/* ================= VIEW A: CIRCUITS 3-BRANCH INTERMEDIATE HUB ================= */}
+        {/* ================= VIEW A: تعلم الكهرباء HUB ================= */}
         {showCircuitsHub ? (
+          learnMode ? (
+            <LearnElectricityView
+              initialMode={learnMode}
+              onExit={() => setLearnMode(null)}
+            />
+          ) : (
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
-            {/* 3 Branch Selector Cards (Matching Image 2 sleek stacked/grid cards) */}
+            {/* Lessons & Usta Challenge Side-by-Side Row */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setLearnMode('lessons')}
+                className="flex flex-col items-center justify-center gap-1.5 px-3 py-3.5 rounded-2xl circuits-branch-active text-white font-display font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105 text-center"
+              >
+                <BookOpen className="w-5 h-5" />
+                <span>الدروس (تبدأ بالسلامة)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLearnMode('challenge')}
+                className="flex flex-col items-center justify-center gap-1.5 px-3 py-3.5 rounded-2xl circuits-branch-active text-white font-display font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105 text-center"
+              >
+                <Trophy className="w-5 h-5" />
+                <span>تحدي الأسطة</span>
+              </button>
+            </div>
+
+            {/* 3 Branch Selector Cards */}
             <div className="grid grid-cols-3 gap-2.5">
               {(
                 [
@@ -1345,34 +1439,95 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {(activeBranch === 'residential' ? residentialExamples : industrialExamples).map(
-                    (ex) => (
-                      <button
-                        key={ex.id}
-                        type="button"
-                        onClick={() =>
-                          onLaunch({
-                            section: 'circuits',
-                            mode: 'example',
-                            exampleId: ex.id,
-                            circuitCategory: activeBranch,
-                          })
-                        }
-                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                            {ex.titleAr}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                            {ex.subtitleAr}
-                          </div>
-                        </div>
-                        <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
-                      </button>
-                    )
+                <div className="space-y-2.5">
+                  {activeBranch === 'industrial' && (
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: 'all' as const, label: 'الكل', count: industrialExamples.length },
+                          { id: 'A' as const, label: 'دفعة أ', count: industrialBatchCounts.A },
+                          { id: 'B' as const, label: 'دفعة ب', count: industrialBatchCounts.B },
+                          { id: 'C' as const, label: 'دفعة ج', count: industrialBatchCounts.C },
+                        ] as const
+                      ).map((tab) => {
+                        const active = industrialBatch === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setIndustrialBatch(tab.id)}
+                            className={`px-2 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                              active
+                                ? 'bg-orange-500 border-orange-500 text-white shadow-xs'
+                                : 'bg-slate-50 dark:bg-[#1a1f27] border-slate-200 dark:border-[#2d3541] text-slate-700 dark:text-slate-200 hover:border-orange-400'
+                            }`}
+                          >
+                            <span>{tab.label}</span>
+                            <span className={`text-[10px] ${active ? 'text-orange-100' : 'text-slate-400'}`}>
+                              ({tab.count})
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
+
+                  {activeBranch === 'industrial' && industrialBatch !== 'all' && (
+                    <div className="text-[11px] font-semibold text-orange-700 dark:text-orange-300 bg-orange-50/80 dark:bg-orange-950/30 border border-orange-200/70 dark:border-orange-900/50 rounded-xl px-2.5 py-1.5">
+                      {industrialBatch === 'A'
+                        ? 'دفعة أ: أساسيات التحكم، لمبات الإشارة، التأخير الزمني، وحماية الفازات.'
+                        : industrialBatch === 'B'
+                        ? 'دفعة ب: عكس الدوران، نهاية الشوط، التشغيل المتسلسل، ومضخة الخزان.'
+                        : 'دفعة ج: التحويل التلقائي (ATS) بين وطنية ومولدة، وإقلاع ستار-دلتا.'}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {(activeBranch === 'residential'
+                      ? residentialExamples
+                      : filteredIndustrialExamples
+                    ).map((ex) => {
+                      const batchLabel =
+                        ex.batch === 'A' ? 'أ' : ex.batch === 'B' ? 'ب' : ex.batch === 'C' ? 'ج' : null;
+                      return (
+                        <button
+                          key={ex.id}
+                          type="button"
+                          onClick={() =>
+                            onLaunch({
+                              section: 'circuits',
+                              mode: 'example',
+                              exampleId: ex.id,
+                              circuitCategory: activeBranch,
+                            })
+                          }
+                          className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              {activeBranch === 'industrial' && batchLabel && (
+                                <span className="shrink-0 w-5 h-5 rounded-md bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 text-[10px] font-extrabold flex items-center justify-center border border-orange-200/80 dark:border-orange-800/60">
+                                  {batchLabel}
+                                </span>
+                              )}
+                              <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                                {ex.titleAr}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 mt-0.5">
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {ex.subtitleAr}
+                              </div>
+                              <span className="shrink-0 text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-slate-200/70 dark:bg-[#252d3a] px-1.5 py-0.5 rounded-md">
+                                {ex.difficultyAr}
+                              </span>
+                            </div>
+                          </div>
+                          <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -1403,6 +1558,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </div>
             )}
           </section>
+          )
         ) : showPlcHub ? (
           /* ================= VIEW A2: PLC HUB (Examples + Guided Course) ================= */
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
@@ -1575,18 +1731,26 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         ) : showSolarHub ? (
           /* ================= VIEW A3: SOLAR HUB (New File + Examples) ================= */
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
-            {/* Primary Create New Solar Project Button in Amber/Orange */}
-            <button
-              type="button"
-              onClick={() => onLaunch({ section: 'solar', mode: 'new' })}
-              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl solar-branch-active text-white font-display font-extrabold text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105"
-            >
-              <span className="flex items-center gap-2.5">
+            {/* Two Primary Same-Color Side-by-Side Options */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => onLaunch({ section: 'solar', mode: 'new' })}
+                className="flex flex-col items-center justify-center gap-1.5 px-3 py-3.5 rounded-2xl solar-branch-active text-white font-display font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105 text-center"
+              >
                 <FilePlus2 className="w-5 h-5" />
                 <span>إنشاء منظومة شمسية جديدة</span>
-              </span>
-              <ChevronLeft className="w-4 h-4 opacity-80" />
-            </button>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onLaunch({ section: 'solar', mode: 'solar_calc' })}
+                className="flex flex-col items-center justify-center gap-1.5 px-3 py-3.5 rounded-2xl solar-branch-active text-white font-display font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105 text-center"
+              >
+                <Calculator className="w-5 h-5" />
+                <span>حاسبة الألواح الشمسية</span>
+              </button>
+            </div>
 
             {/* Solar Ready Examples List */}
             <div className="bg-white dark:bg-[#222831] border border-amber-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
@@ -2242,7 +2406,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         </div>
                       )}
 
-                      {!authUser && (
+                      {!authUser ? (
                         <IconActionButton
                           icon={
                             authBusy ? (
@@ -2251,11 +2415,15 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                               <LogIn className="w-5 h-5" />
                             )
                           }
-                          label="تسجيل الدخول بحساب Google"
+                          label="تسجيل الدخول أو إنشاء حساب"
                           variant="primary"
                           size="lg"
                           disabled={authBusy}
                           onClick={async () => {
+                            if (onOpenAccountModal) {
+                              onOpenAccountModal();
+                              return;
+                            }
                             setAuthBusy(true);
                             setSettingsMsg(null);
                             setSettingsMsgIsError(false);
@@ -2287,7 +2455,27 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             }
                           }}
                         />
-                      )}
+                      ) : onOpenAccountModal ? (
+                        <IconActionButton
+                          icon={
+                            !emailVerified ? (
+                              <AlertTriangle className="w-5 h-5" />
+                            ) : isSubscribed ? (
+                              <ShieldCheck className="w-5 h-5" />
+                            ) : (
+                              <UserIcon className="w-5 h-5" />
+                            )
+                          }
+                          label={
+                            emailVerified
+                              ? 'إدارة الحساب والنسخ السحابي'
+                              : 'تفعيل البريد الإلكتروني'
+                          }
+                          variant={emailVerified ? 'save' : 'primary'}
+                          size="lg"
+                          onClick={onOpenAccountModal}
+                        />
+                      ) : null}
                     </div>
 
                     <div className="mt-2.5 min-w-0">
@@ -2295,12 +2483,18 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         <span className="truncate">
                           {authUser?.displayName || draftSettings.ownerDisplayName || APP_NAME}
                         </span>
-                        {authUser && <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />}
+                        {authUser &&
+                          (!emailVerified ? (
+                            <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                          ) : isSubscribed ? (
+                            <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+                          ) : null)}
                       </div>
                       <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate mt-0.5">
                         {authUser ? (
                           <span className="font-mono-tech" dir="ltr">
                             {authUser.email}
+                            {!emailVerified ? ' — بانتظار التفعيل' : ''}
                           </span>
                         ) : (
                           'غير مسجّل دخول — البيانات محفوظة محلياً على هذا الجهاز'
@@ -2778,9 +2972,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         icon={<CloudUpload className="w-5 h-5" />}
                         label="رفع نسخة احتياطية لحسابي"
                         variant="primary"
-                        disabled={!authUser || cloudBusy}
+                        disabled={!authUser || !emailVerified || cloudBusy}
                         onClick={async () => {
-                          if (!authUser) return;
+                          if (!authUser || !emailVerified) return;
                           setCloudBusy(true);
                           try {
                             const res = await saveCloudBackupNow(authUser.uid);
@@ -2809,9 +3003,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         icon={<CloudDownload className="w-5 h-5" />}
                         label="استعادة النسخة السحابية"
                         variant="save"
-                        disabled={!authUser || cloudBusy}
+                        disabled={!authUser || !emailVerified || cloudBusy}
                         onClick={async () => {
-                          if (!authUser) return;
+                          if (!authUser || !emailVerified) return;
                           setCloudBusy(true);
                           try {
                             const res = await restoreCloudBackup(authUser.uid);

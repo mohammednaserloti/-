@@ -800,7 +800,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
       itemName: deleteTarget.projectName,
       itemType: 'inventory_item',
       sourceSection: 'inventory',
-      locationLabel: deleteTarget.customerName || 'الجرد',
+      locationLabel: deleteTarget.customerName || 'جرد المواد',
       payload: deleteTarget,
     });
     setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));

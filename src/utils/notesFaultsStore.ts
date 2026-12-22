@@ -19,6 +19,7 @@ import {
   NOTE_TYPE_LABELS,
 } from '../types/notes';
 import type { InventoryItem } from '../types/inventory';
+import { downloadPdfBlob, openExternalShareText } from './exportHelpers';
 
 const NOTES_STORAGE_KEY = 'electrician_notes_v1';
 const NOTE_DRAFT_KEY = 'electrician_note_draft_v1';
@@ -38,11 +39,16 @@ export function loadNotes(): FieldNote[] {
   }
 }
 
+export const NOTES_UPDATED_EVENT = 'kahrabji-notes-updated';
+
 export function saveNotes(list: FieldNote[]): void {
   try {
     localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(list));
   } catch {
     // ignore storage quota errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(NOTES_UPDATED_EVENT));
   }
 }
 
@@ -180,6 +186,7 @@ export function formatNoteShareText(note: FieldNote): string {
   const lines: string[] = [];
   lines.push(`*${note.title || NOTE_TYPE_LABELS[note.type]}*`);
   lines.push(`النوع: ${NOTE_TYPE_LABELS[note.type]} | الأهمية: ${NOTE_COLOR_META[note.color].label}`);
+  if (note.clientName) lines.push(`الزبون: ${note.clientName}`);
   if (note.projectName) lines.push(`المشروع: ${note.projectName}`);
   if (note.location) lines.push(`الموقع: ${note.location}`);
   lines.push(`التاريخ: ${new Date(note.createdAt).toLocaleString('ar-IQ')}`);
@@ -263,6 +270,12 @@ export async function shareTextViaWhatsAppOrSystem(title: string, text: string):
             if (typeof navigator !== 'undefined' && navigator.clipboard) {
               void navigator.clipboard.writeText(text).catch(() => {});
             }
+          },
+          onShareWhatsApp: () => {
+            void openExternalShareText('whatsapp', text);
+          },
+          onShareTelegram: () => {
+            void openExternalShareText('telegram', text);
           },
         },
       })
@@ -403,6 +416,7 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
     const metaParts = [
       NOTE_TYPE_LABELS[note.type],
       NOTE_COLOR_META[note.color].label,
+      note.clientName ? `الزبون: ${note.clientName}` : '',
       note.projectName ? `المشروع: ${note.projectName}` : '',
       note.location ? `الموقع: ${note.location}` : '',
       new Date(note.createdAt).toLocaleDateString('ar-IQ'),
@@ -443,5 +457,5 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
     if (idx > 0) pdf.addPage('a4', 'portrait');
     pdf.addImage(p.toDataURL('image/png'), 'PNG', 0, 0, 210, 297, undefined, 'FAST');
   });
-  pdf.save(`notes-${today}.pdf`);
+  downloadPdfBlob(pdf, `notes-${today}.pdf`);
 }

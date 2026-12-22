@@ -33,6 +33,7 @@ export interface FieldNote {
   tags: string[];
   projectId?: string;
   projectName?: string;
+  clientName?: string;
   location?: string;
   pinned: boolean;
   done: boolean;
@@ -55,6 +56,7 @@ export interface NoteDraft {
   tagsText: string;
   projectId?: string;
   projectName?: string;
+  clientName?: string;
   location: string;
   reminderAt?: string;
   updatedAt: number;

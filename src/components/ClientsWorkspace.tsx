@@ -3,9 +3,12 @@ import {
   AlertTriangle,
   Cable,
   Calculator,
+  Camera,
   ChevronDown,
   ChevronUp,
+  Download,
   Edit3,
+  Image as ImageIcon,
   LayoutGrid,
   Link2,
   MapPin,
@@ -15,20 +18,45 @@ import {
   Phone,
   Plus,
   Search,
+  Share2,
+  StickyNote,
   Trash2,
   UserCheck,
   Users,
   Wallet,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import { getPdfOwnerHeaderLine, shareReportRowsPdf } from '../utils/exportHelpers';
+import {
+  getPdfOwnerHeaderLine,
+  shareBlobNativeOrWeb,
+  shareReportRowsPdf,
+} from '../utils/exportHelpers';
 import { IconActionButton } from './IconActionButton';
 import { computeEntryPoints, DEFAULT_POINTS_CATALOG } from '../data/pointsCatalog';
 import type { ElectricalFaultItem, FaultCategoryId, FaultSeverity } from '../types/faults';
 import { FAULT_CATEGORIES } from '../types/faults';
 import type { InventoryProjectLine, InventoryProjectList, InventoryUnit } from '../types/inventory';
+import { NOTE_COLOR_META, type FieldNote, type NoteColorId } from '../types/notes';
 import { ProjectPointEntry } from '../types/points';
-import { loadCustomFaults, saveCustomFaults } from '../utils/notesFaultsStore';
+import {
+  NOTES_UPDATED_EVENT,
+  loadCustomFaults,
+  loadNotes,
+  saveCustomFaults,
+  saveNotes,
+} from '../utils/notesFaultsStore';
+import {
+  CLIENT_PHOTOS_UPDATED_EVENT,
+  ClientPhotoRecord,
+  formatPhotoSize,
+  listClientPhotos,
+  retagClientPhotos,
+  saveClientPhoto,
+  softDeleteClientPhoto,
+} from '../utils/clientPhotosDb';
+import { stageItemForTrash } from '../utils/trashStaging';
 import {
   AppSectionId,
   ClientProfileMeta,
@@ -51,6 +79,7 @@ import { AppSelect } from './AppSelect';
 import { CeilingSavedPayload } from './CeilingPlanWorkspace';
 import { DebtBillingMode, DebtDirection, DebtEntry } from './DebtLedgerWorkspace';
 import { EngineeringCalcSavedPayload } from './EngineeringCalcWorkspace';
+import { MultiShotCameraModal } from './MultiShotCameraModal';
 import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 
 interface ClientsWorkspaceProps {
@@ -63,6 +92,9 @@ interface ClientsWorkspaceProps {
   onDeleteProject: (projectId: string) => void;
   onProjectsUpdated?: () => void;
   onFaultAdded?: (fault: ElectricalFaultItem) => void;
+  onNoteAdded?: (note: FieldNote) => void;
+  onEditNote?: (note: FieldNote) => void;
+  onActiveClientChange?: (clientKey: string | null) => void;
   reloadNonce?: number;
 }
 
@@ -125,15 +157,35 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
   onDeleteProject,
   onProjectsUpdated,
   onFaultAdded,
+  onNoteAdded,
+  onEditNote,
+  onActiveClientChange,
   reloadNonce = 0,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const photoTargetRef = useRef<{ clientKey: string; customerName: string } | null>(null);
+
   const [profiles, setProfiles] = useState<ClientProfileMeta[]>(() => loadClientProfiles());
   const [debtEntries, setDebtEntries] = useState<DebtEntry[]>(() => readDebtEntriesFromStorage());
   const [inventoryList, setInventoryList] = useState<InventoryProjectList[]>(() =>
     readInventoryProjectsFromStorage()
   );
   const [customFaults, setCustomFaults] = useState<ElectricalFaultItem[]>(() => loadCustomFaults());
+  const [notesList, setNotesList] = useState<FieldNote[]>(() => loadNotes());
+  const [clientPhotos, setClientPhotos] = useState<ClientPhotoRecord[]>([]);
+  const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
+  const [photoBusyKey, setPhotoBusyKey] = useState<string | null>(null);
+  const [zoomedPhoto, setZoomedPhoto] = useState<{
+    record: ClientPhotoRecord;
+    url: string;
+    zoomed: boolean;
+  } | null>(null);
+  const [cameraModalTarget, setCameraModalTarget] = useState<{
+    clientKey: string;
+    customerName: string;
+  } | null>(null);
   const [searchText, setSearchText] = useState(() =>
     loadSectionFilterState<string>('clients_search', '')
   );
@@ -167,7 +219,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
   // Inline Quick Add Modals executed inside Clients page itself
   const [inlineAction, setInlineAction] = useState<{
-    type: 'inventory' | 'debt' | 'fault' | 'points';
+    type: 'inventory' | 'debt' | 'fault' | 'points' | 'note';
     customerName: string;
   } | null>(null);
 
@@ -184,6 +236,11 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
   const [newInvMatQty, setNewInvMatQty] = useState('1');
   const [newInvMatUnit, setNewInvMatUnit] = useState<InventoryUnit>('قطعة');
   const [newInvLines, setNewInvLines] = useState<InventoryProjectLine[]>([]);
+
+  // Inline Note Add state
+  const [newNoteTitle, setNewNoteTitle] = useState('');
+  const [newNoteText, setNewNoteText] = useState('');
+  const [newNoteColor, setNewNoteColor] = useState<NoteColorId>('blue');
 
   // Inline Fault Add state
   const [newFaultName, setNewFaultName] = useState('');
@@ -205,14 +262,17 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
     window.setTimeout(() => setToastMsg(null), 2300);
   };
 
+  useSubBackHandler(Boolean(expandedKey), () => setExpandedKey(null));
   useSubBackHandler(Boolean(inlineAction), () => setInlineAction(null));
   useSubBackHandler(Boolean(quickMenuKey), () => setQuickMenuKey(null));
   useSubBackHandler(Boolean(editingDebt), () => setEditingDebt(null));
   useSubBackHandler(Boolean(linkingSource), () => setLinkingSource(null));
   useSubBackHandler(showClientForm, () => setShowClientForm(false));
+  useSubBackHandler(Boolean(zoomedPhoto), () => setZoomedPhoto(null));
+  useSubBackHandler(Boolean(cameraModalTarget), () => setCameraModalTarget(null));
 
   const openInlineAction = (
-    type: 'inventory' | 'debt' | 'fault' | 'points',
+    type: 'inventory' | 'debt' | 'fault' | 'points' | 'note',
     customerName: string
   ) => {
     setQuickMenuKey(null);
@@ -228,6 +288,10 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
       setNewInvMatQty('1');
       setNewInvMatUnit('قطعة');
       setNewInvLines([]);
+    } else if (type === 'note') {
+      setNewNoteTitle('');
+      setNewNoteText('');
+      setNewNoteColor('blue');
     } else if (type === 'fault') {
       setNewFaultName('');
       setNewFaultCategory('breakers_panel');
@@ -339,6 +403,173 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
     setInventoryList(next);
     setInlineAction(null);
     showToast('تم حفظ الجرد داخل ملف الزبون');
+  };
+
+  const handleSaveInlineNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineAction) return;
+    const cleanText = newNoteText.trim();
+    const cleanTitle = newNoteTitle.trim();
+    if (!cleanText && !cleanTitle) {
+      showToast('اكتب نص الملاحظة أولاً');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const note: FieldNote = {
+      id: `note_cli_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      type: 'text',
+      title: cleanTitle || undefined,
+      text: cleanText || cleanTitle,
+      color: newNoteColor,
+      tags: ['#زبون'],
+      clientName: inlineAction.customerName,
+      pinned: false,
+      done: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (onNoteAdded) {
+      onNoteAdded(note);
+    } else {
+      const next = [note, ...loadNotes()];
+      saveNotes(next);
+    }
+    setNotesList((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
+    setInlineAction(null);
+    showToast('تم حفظ الملاحظة داخل ملف الزبون');
+  };
+
+  const saveMultipleClientPhotos = async (
+    target: { clientKey: string; customerName: string },
+    files: File[]
+  ) => {
+    if (files.length === 0) return;
+    setPhotoBusyKey(target.clientKey);
+    const savedList: ClientPhotoRecord[] = [];
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        try {
+          const saved = await saveClientPhoto({
+            clientKey: target.clientKey,
+            customerName: target.customerName,
+            label: `صورة ${target.customerName}`,
+            file,
+          });
+          savedList.push(saved);
+        } catch {
+          failedCount += 1;
+        }
+      }
+      if (savedList.length > 0) {
+        const totalBytes = savedList.reduce((sum, r) => sum + r.sizeBytes, 0);
+        setClientPhotos((prev) => {
+          const ids = new Set(savedList.map((r) => r.id));
+          return [...savedList.reverse(), ...prev.filter((p) => !ids.has(p.id))];
+        });
+        showToast(
+          savedList.length === 1
+            ? `تم حفظ الصورة مضغوطة (${formatPhotoSize(totalBytes)})`
+            : `تم حفظ ${savedList.length} صور مضغوطة (${formatPhotoSize(totalBytes)})${
+                failedCount > 0 ? ` — تعذر ${failedCount}` : ''
+              }`
+        );
+      } else {
+        showToast('تعذر حفظ الصور المختارة');
+      }
+    } finally {
+      setPhotoBusyKey(null);
+    }
+  };
+
+  const triggerPhotoPicker = (
+    source: 'camera' | 'gallery',
+    clientKey: string,
+    customerName: string
+  ) => {
+    setQuickMenuKey(null);
+    if (source === 'camera') {
+      setCameraModalTarget({ clientKey, customerName });
+      return;
+    }
+    photoTargetRef.current = { clientKey, customerName };
+    const input = galleryInputRef.current;
+    if (input) {
+      input.value = '';
+      input.click();
+    }
+  };
+
+  const triggerNativeCameraFallback = (target: { clientKey: string; customerName: string }) => {
+    setCameraModalTarget(null);
+    photoTargetRef.current = target;
+    const input = cameraInputRef.current;
+    if (input) {
+      input.value = '';
+      input.click();
+    }
+  };
+
+  const handlePhotoFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    const target = photoTargetRef.current;
+    photoTargetRef.current = null;
+    if (files.length === 0 || !target) return;
+
+    await saveMultipleClientPhotos(target, files);
+  };
+
+  const handleDownloadPhoto = (record: ClientPhotoRecord, url: string) => {
+    const ext = record.mimeType.includes('webp') ? 'webp' : 'jpg';
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(record.customerName || 'client').replace(/\s+/g, '_')}_${record.createdAt}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('تم تنزيل الصورة');
+  };
+
+  const handleSharePhoto = async (record: ClientPhotoRecord, _url: string) => {
+    const ext = record.mimeType.includes('webp') ? 'webp' : 'jpg';
+    const safeName = `${(record.customerName || 'client').replace(/\s+/g, '_')}_${record.createdAt}.${ext}`;
+    const res = await shareBlobNativeOrWeb(
+      record.blob,
+      safeName,
+      record.mimeType || 'image/jpeg',
+      record.label || record.customerName,
+      `صورة ملف الزبون: ${record.customerName}`,
+      true,
+      'system'
+    );
+    if (res === 'downloaded') {
+      showToast('تم تنزيل الصورة للمشاركة');
+    }
+  };
+
+  const handleDeletePhotoToTrash = async (record: ClientPhotoRecord) => {
+    try {
+      const meta = await softDeleteClientPhoto(record.id);
+      if (!meta) return;
+      stageItemForTrash({
+        originalId: meta.id,
+        itemName: meta.label || 'صورة زبون',
+        itemType: 'client_photo',
+        sourceSection: 'clients',
+        locationLabel: meta.customerName,
+        payload: meta,
+      });
+      setClientPhotos((prev) => prev.filter((p) => p.id !== record.id));
+      if (zoomedPhoto?.record.id === record.id) {
+        setZoomedPhoto(null);
+      }
+      showToast('تم نقل الصورة إلى سلة المحذوفات');
+    } catch {
+      showToast('تعذر نقل الصورة للسلة');
+    }
   };
 
   const handleSaveInlineFault = (e: React.FormEvent) => {
@@ -491,19 +722,51 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
   useEffect(() => {
     saveSectionFilterState('clients_expanded_key', expandedKey);
-  }, [expandedKey]);
+    onActiveClientChange?.(expandedKey);
+  }, [expandedKey, onActiveClientChange]);
 
   useEffect(() => {
+    let active = true;
+    const loadPhotos = () => {
+      void listClientPhotos().then((rows) => {
+        if (active) setClientPhotos(rows);
+      });
+    };
     const refresh = () => {
       setDebtEntries(readDebtEntriesFromStorage());
       setInventoryList(readInventoryProjectsFromStorage());
       setCustomFaults(loadCustomFaults());
+      setNotesList(loadNotes());
       setProfiles(loadClientProfiles());
+      loadPhotos();
+    };
+    const syncNotes = () => {
+      setNotesList(loadNotes());
     };
     refresh();
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    window.addEventListener(CLIENT_PHOTOS_UPDATED_EVENT, loadPhotos);
+    window.addEventListener(NOTES_UPDATED_EVENT, syncNotes);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(CLIENT_PHOTOS_UPDATED_EVENT, loadPhotos);
+      window.removeEventListener(NOTES_UPDATED_EVENT, syncNotes);
+    };
   }, [reloadNonce]);
+
+  useEffect(() => {
+    const nextUrls: Record<string, string> = {};
+    for (const p of clientPhotos) {
+      nextUrls[p.id] = URL.createObjectURL(p.blob);
+    }
+    setPhotoUrls(nextUrls);
+    return () => {
+      for (const u of Object.values(nextUrls)) {
+        URL.revokeObjectURL(u);
+      }
+    };
+  }, [clientPhotos]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -520,6 +783,8 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
       projects: SavedProjectMeta[];
       inventories: InventoryProjectList[];
       faults: ElectricalFaultItem[];
+      notes: FieldNote[];
+      photos: ClientPhotoRecord[];
       debts: DebtEntry[];
       lastUpdated: number;
     }
@@ -536,6 +801,8 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
         projects: [],
         inventories: [],
         faults: [],
+        notes: [],
+        photos: [],
         debts: [],
         lastUpdated: prof.updatedAt || 0,
       });
@@ -564,6 +831,8 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
           projects: [proj],
           inventories: [],
           faults: [],
+          notes: [],
+          photos: [],
           debts: [],
           lastUpdated: proj.updatedAt || 0,
         });
@@ -588,6 +857,8 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
           projects: [],
           inventories: [inv],
           faults: [],
+          notes: [],
+          photos: [],
           debts: [],
           lastUpdated: ts,
         });
@@ -603,6 +874,29 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
       const existing = map.get(key);
       if (existing) {
         existing.faults.push(flt);
+      }
+    }
+
+    // Group notes linked to this customer!
+    for (const note of notesList) {
+      const rawName = note.clientName?.trim() || note.projectName?.trim() || '';
+      if (!rawName) continue;
+      const key = normalizeCustomerKey(rawName);
+      if (!key) continue;
+      const existing = map.get(key);
+      if (existing && !existing.notes.some((item) => item.id === note.id)) {
+        existing.notes.push(note);
+        const ts = new Date(note.updatedAt).getTime() || 0;
+        existing.lastUpdated = Math.max(existing.lastUpdated, ts);
+      }
+    }
+
+    // Group photos stored in IndexedDB for this customer!
+    for (const photo of clientPhotos) {
+      const existing = map.get(photo.clientKey);
+      if (existing) {
+        existing.photos.push(photo);
+        existing.lastUpdated = Math.max(existing.lastUpdated, photo.createdAt || 0);
       }
     }
 
@@ -680,7 +974,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
       : list;
 
     return filtered.sort((a, b) => b.lastUpdated - a.lastUpdated);
-  }, [profiles, recentProjects, inventoryList, customFaults, debtEntries, searchText]);
+  }, [profiles, recentProjects, inventoryList, customFaults, notesList, clientPhotos, debtEntries, searchText]);
 
   const savedTargetCustomerNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -731,6 +1025,28 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
       // ignore
     }
     setInventoryList(nextInvs);
+
+    // 2c. Re-tag matching notes
+    const currentNotes = loadNotes();
+    const nextNotes = currentNotes.map((n) => {
+      const clientMatches = n.clientName ? normalizeCustomerKey(n.clientName) === sourceKey : false;
+      const legacyProjMatches = n.projectName
+        ? normalizeCustomerKey(n.projectName) === sourceKey
+        : false;
+      if (!clientMatches && !legacyProjMatches) return n;
+      return {
+        ...n,
+        clientName:
+          clientMatches || (!n.clientName && legacyProjMatches) ? cleanTarget : n.clientName,
+        projectName: legacyProjMatches ? cleanTarget : n.projectName,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    saveNotes(nextNotes);
+    setNotesList(nextNotes);
+
+    // 2d. Re-tag matching IndexedDB photos
+    void retagClientPhotos(sourceKey, targetKey, cleanTarget);
 
     // 3. Merge/clean profiles
     setProfiles((prev) => {
@@ -1073,27 +1389,29 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                       )}
 
                       {/* Requirement 1: Single "+" icon button opening compact in-page menu */}
-                      <div className="relative flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-slate-600 dark:text-slate-300">
-                          إضافة داخل ملف الزبون (جرد / دين / عطل / نقاط)
-                        </span>
-                        <IconActionButton
-                          icon={<Plus className="w-5 h-5" />}
-                          label="إضافة داخل ملف الزبون"
-                          variant="primary"
-                          size="lg"
-                          onClick={() =>
-                            setQuickMenuKey(quickMenuKey === folder.key ? null : folder.key)
-                          }
-                        />
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-slate-600 dark:text-slate-300">
+                            إضافة داخل ملف الزبون
+                          </span>
+                          <IconActionButton
+                            icon={<Plus className="w-5 h-5" />}
+                            label="إضافة داخل ملف الزبون"
+                            variant="primary"
+                            size="lg"
+                            onClick={() =>
+                              setQuickMenuKey(quickMenuKey === folder.key ? null : folder.key)
+                            }
+                          />
+                        </div>
                         {quickMenuKey === folder.key && (
-                          <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] animate-popover-in">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] animate-popover-in">
                             <button
                               type="button"
                               onClick={() => openInlineAction('inventory', folder.displayName)}
                               className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-blue-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
-                              <Package className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                              <Package className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                               <span>إضافة جرد</span>
                             </button>
                             <button
@@ -1101,35 +1419,142 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                               onClick={() => openInlineAction('debt', folder.displayName)}
                               className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-emerald-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
-                              <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                              <span>إضافة دين</span>
+                              <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <span>دين</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => openInlineAction('fault', folder.displayName)}
                               className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-amber-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                              <span>إضافة عطل</span>
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              <span>عطل</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => openInlineAction('points', folder.displayName)}
                               className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-rose-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
-                              <Calculator className="w-3.5 h-3.5 text-rose-500" />
-                              <span>إضافة نقاط</span>
+                              <Calculator className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                              <span>نقاط</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openInlineAction('note', folder.displayName)}
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-indigo-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                            >
+                              <StickyNote className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                              <span>ملاحظة</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerPhotoPicker('camera', folder.key, folder.displayName)
+                              }
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-purple-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                            >
+                              <Camera className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                              <span>كاميرا</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerPhotoPicker('gallery', folder.key, folder.displayName)
+                              }
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-teal-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                              <span>معرض</span>
                             </button>
                           </div>
                         )}
                       </div>
+
+                      {/* Linked Client Photos (Compressed in IndexedDB) */}
+                      {(folder.photos.length > 0 || photoBusyKey === folder.key) && (
+                        <div className="pt-1 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-extrabold text-purple-700 dark:text-purple-300">
+                            <span className="flex items-center gap-1">
+                              <ImageIcon className="w-3.5 h-3.5" />
+                              <span>صور الزبون ({folder.photos.length}):</span>
+                            </span>
+                            {photoBusyKey === folder.key && (
+                              <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400">
+                                جاري ضغط وحفظ الصورة...
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                            {folder.photos.map((photo) => {
+                              const url = photoUrls[photo.id];
+                              if (!url) return null;
+                              return (
+                                <div
+                                  key={photo.id}
+                                  className="rounded-xl overflow-hidden bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex flex-col"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setZoomedPhoto({ record: photo, url, zoomed: false })
+                                    }
+                                    aria-label="تكبير الصورة"
+                                    className="relative aspect-square w-full overflow-hidden cursor-pointer group"
+                                  >
+                                    <img
+                                      src={url}
+                                      alt={photo.label}
+                                      loading="lazy"
+                                      className="w-full h-full object-cover"
+                                    />
+                                    <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[9px] font-mono-tech font-bold">
+                                      {formatPhotoSize(photo.sizeBytes)}
+                                    </span>
+                                  </button>
+                                  <div className="flex items-center justify-around py-1 bg-white dark:bg-[#222831] border-t border-blue-100 dark:border-[#303947]">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setZoomedPhoto({ record: photo, url, zoomed: false })
+                                      }
+                                      aria-label="تكبير"
+                                      title="تكبير"
+                                      className="p-1 text-slate-600 dark:text-slate-300 hover:text-blue-600 cursor-pointer"
+                                    >
+                                      <ZoomIn className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleSharePhoto(photo, url)}
+                                      aria-label="مشاركة"
+                                      title="مشاركة"
+                                      className="p-1 text-slate-600 dark:text-slate-300 hover:text-emerald-600 cursor-pointer"
+                                    >
+                                      <Share2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeletePhotoToTrash(photo)}
+                                      aria-label="حذف للسلة"
+                                      title="حذف للسلة"
+                                      className="p-1 text-slate-500 hover:text-red-500 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Linked Inventories (Requirement 2) */}
                       {folder.inventories.length > 0 && (
                         <div className="pt-1 space-y-1">
                           <div className="text-[11px] font-extrabold text-blue-700 dark:text-blue-300 flex items-center gap-1">
                             <Package className="w-3.5 h-3.5" />
-                            <span>ملفات الجرد المرتبطة ({folder.inventories.length}):</span>
+                            <span>ملفات جرد المواد المرتبطة ({folder.inventories.length}):</span>
                           </div>
                           {folder.inventories.map((inv) => (
                             <div
@@ -1161,6 +1586,46 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                         </div>
                       )}
 
+                      {/* Linked Notes */}
+                      {folder.notes.length > 0 && (
+                        <div className="pt-1 space-y-1">
+                          <div className="text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                            <StickyNote className="w-3.5 h-3.5" />
+                            <span>ملاحظات الزبون ({folder.notes.length}):</span>
+                          </div>
+                          {folder.notes.map((nt) => {
+                            const meta = NOTE_COLOR_META[nt.color] ?? NOTE_COLOR_META.blue;
+                            return (
+                              <button
+                                key={nt.id}
+                                type="button"
+                                onClick={() => onEditNote?.(nt)}
+                                disabled={!onEditNote}
+                                title={onEditNote ? 'فتح وتعديل الملاحظة' : undefined}
+                                className={`w-full text-right text-xs px-2.5 py-1.5 rounded-lg border transition-all ${meta.cardTint} ${meta.borderTint} ${
+                                  onEditNote ? 'hover:shadow-sm active:scale-[0.99] cursor-pointer' : ''
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-slate-900 dark:text-white truncate">
+                                    {nt.title || 'ملاحظة'}
+                                  </span>
+                                  <span className="flex items-center gap-1.5 shrink-0">
+                                    {onEditNote && (
+                                      <Edit3 className="w-3 h-3 text-slate-400 dark:text-slate-500" />
+                                    )}
+                                    <span className={`w-2 h-2 rounded-full ${meta.dotBg}`} />
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-700 dark:text-slate-300 line-clamp-2 whitespace-pre-line">
+                                  {nt.text}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {/* Linked Faults */}
                       {folder.faults.length > 0 && (
                         <div className="pt-1 space-y-1">
@@ -1186,7 +1651,9 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
                       {folder.projects.length === 0 &&
                       folder.inventories.length === 0 &&
-                      folder.faults.length === 0 ? (
+                      folder.faults.length === 0 &&
+                      folder.notes.length === 0 &&
+                      folder.photos.length === 0 ? (
                         <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
                           لا توجد مشاريع محفوظة مرتبطة بهذا الاسم حتى الآن.
                         </div>
@@ -1568,6 +2035,8 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
                 {inlineAction.type === 'inventory'
                   ? `إضافة جرد — ${inlineAction.customerName}`
+                  : inlineAction.type === 'note'
+                  ? `ملاحظة — ${inlineAction.customerName}`
                   : inlineAction.type === 'debt'
                   ? `إضافة دين — ${inlineAction.customerName}`
                   : inlineAction.type === 'fault'
@@ -1750,6 +2219,58 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               </form>
             )}
 
+            {inlineAction.type === 'note' && (
+              <form onSubmit={handleSaveInlineNote} className="space-y-2.5">
+                <input
+                  type="text"
+                  value={newNoteTitle}
+                  onChange={(e) => setNewNoteTitle(e.target.value)}
+                  placeholder="عنوان الملاحظة (اختياري)..."
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                />
+                <textarea
+                  rows={4}
+                  required
+                  value={newNoteText}
+                  onChange={(e) => setNewNoteText(e.target.value)}
+                  placeholder="اكتب الملاحظة الخاصة بهذا الزبون..."
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                />
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                    الأهمية:
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(['blue', 'green', 'yellow', 'red'] as NoteColorId[]).map((cid) => {
+                      const meta = NOTE_COLOR_META[cid];
+                      const active = newNoteColor === cid;
+                      return (
+                        <button
+                          key={cid}
+                          type="button"
+                          onClick={() => setNewNoteColor(cid)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
+                            active
+                              ? `${meta.cardTint} ${meta.borderTint} ring-1 ring-blue-500 text-slate-900 dark:text-white`
+                              : 'bg-white dark:bg-[#191f28] border-blue-200/70 dark:border-[#303947] text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          <span className={`w-2.5 h-2.5 rounded-full ${meta.dotBg}`} />
+                          <span>{meta.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold cursor-pointer"
+                >
+                  حفظ الملاحظة بملف الزبون
+                </button>
+              </form>
+            )}
+
             {inlineAction.type === 'fault' && (
               <form onSubmit={handleSaveInlineFault} className="space-y-2.5">
                 <input
@@ -1907,6 +2428,135 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                 </button>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Hidden Camera & Multi-Select Gallery Inputs for Client Photos */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handlePhotoFilePicked}
+        className="hidden"
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={handlePhotoFilePicked}
+        className="hidden"
+      />
+
+      {/* Fast Multi-Shot In-App Camera Modal */}
+      {cameraModalTarget && (
+        <MultiShotCameraModal
+          customerName={cameraModalTarget.customerName}
+          onSavePhotos={(files) => {
+            const target = cameraModalTarget;
+            setCameraModalTarget(null);
+            void saveMultipleClientPhotos(target, files);
+          }}
+          onFallbackNativeCamera={() => triggerNativeCameraFallback(cameraModalTarget)}
+          onClose={() => setCameraModalTarget(null)}
+        />
+      )}
+
+      {/* Fullscreen Photo Zoom Viewer */}
+      {zoomedPhoto && (
+        <div
+          onClick={() => setZoomedPhoto(null)}
+          className="fixed inset-0 z-[110] bg-slate-950/95 flex flex-col"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 text-white"
+          >
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold truncate">{zoomedPhoto.record.label}</div>
+              <div className="text-[11px] text-slate-300 font-mono-tech">
+                {zoomedPhoto.record.width}×{zoomedPhoto.record.height} ·{' '}
+                {formatPhotoSize(zoomedPhoto.record.sizeBytes)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setZoomedPhoto(null)}
+              aria-label="إغلاق المعاينة"
+              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              setZoomedPhoto((prev) => (prev ? { ...prev, zoomed: !prev.zoomed } : null));
+            }}
+            className={`flex-1 min-h-0 flex items-center justify-center p-3 ${
+              zoomedPhoto.zoomed ? 'overflow-auto' : 'overflow-hidden'
+            }`}
+          >
+            <img
+              src={zoomedPhoto.url}
+              alt={zoomedPhoto.record.label}
+              className={`rounded-xl select-none transition-transform duration-200 cursor-zoom-in ${
+                zoomedPhoto.zoomed
+                  ? 'max-w-none w-[190%] sm:w-[150%] cursor-zoom-out'
+                  : 'max-w-full max-h-full object-contain'
+              }`}
+            />
+          </div>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="shrink-0 flex items-center justify-center gap-3 px-4 py-3 border-t border-white/10"
+          >
+            <button
+              type="button"
+              onClick={() =>
+                setZoomedPhoto((prev) => (prev ? { ...prev, zoomed: !prev.zoomed } : null))
+              }
+              aria-label={zoomedPhoto.zoomed ? 'تصغير' : 'تكبير'}
+              title={zoomedPhoto.zoomed ? 'تصغير' : 'تكبير'}
+              className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+            >
+              {zoomedPhoto.zoomed ? (
+                <ZoomOut className="w-5 h-5" />
+              ) : (
+                <ZoomIn className="w-5 h-5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSharePhoto(zoomedPhoto.record, zoomedPhoto.url)}
+              aria-label="مشاركة الصورة"
+              title="مشاركة"
+              className="w-11 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center cursor-pointer"
+            >
+              <Share2 className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadPhoto(zoomedPhoto.record, zoomedPhoto.url)}
+              aria-label="تحميل الصورة"
+              title="تحميل"
+              className="w-11 h-11 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center cursor-pointer"
+            >
+              <Download className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDeletePhotoToTrash(zoomedPhoto.record)}
+              aria-label="حذف للسلة"
+              title="حذف للسلة"
+              className="w-11 h-11 rounded-xl bg-red-600 hover:bg-red-500 text-white flex items-center justify-center cursor-pointer"
+            >
+              <Trash2 className="w-5 h-5" />
+            </button>
           </div>
         </div>
       )}

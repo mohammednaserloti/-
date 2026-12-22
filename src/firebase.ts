@@ -1,14 +1,19 @@
 import { initializeApp } from 'firebase/app';
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithCredential,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
   User,
 } from 'firebase/auth';
 import {
@@ -25,8 +30,41 @@ import { buildApiUrl } from './utils/apiUrl';
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+auth.languageCode = 'ar';
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+/**
+ * Recursively removes undefined values and non-finite numbers (NaN, Infinity)
+ * from plain objects/arrays before writing to Firestore, while leaving special
+ * SDK instances (e.g. FieldValue from serverTimestamp()) untouched.
+ */
+export function stripUndefinedDeep<T>(value: T): T {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'number') {
+    return (Number.isFinite(value) ? value : 0) as unknown as T;
+  }
+  if (typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => {
+        if (typeof item === 'number' && !Number.isFinite(item)) return null;
+        return stripUndefinedDeep(item);
+      }) as unknown as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v === undefined) continue;
+    if (typeof v === 'number' && !Number.isFinite(v)) continue;
+    cleaned[k] = stripUndefinedDeep(v);
+  }
+  return cleaned as T;
+}
 
 interface NativeGoogleAuthPlugin {
   signIn(options: { serverClientId: string }): Promise<{
@@ -87,6 +125,20 @@ export function subscribeToAuthError(listener: AuthErrorListener): () => void {
 export function formatFirebaseAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code ?? '';
   switch (code) {
+    case 'auth/invalid-email':
+      return 'صيغة البريد الإلكتروني غير صحيحة — تأكد من كتابته بشكل سليم';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+    case 'auth/email-already-in-use':
+      return 'هذا البريد الإلكتروني مسجل مسبقاً — جرّب تسجيل الدخول أو استعادة كلمة المرور';
+    case 'auth/weak-password':
+      return 'كلمة المرور ضعيفة — استخدم 6 أحرف أو أرقام على الأقل';
+    case 'auth/missing-password':
+      return 'الرجاء إدخال كلمة المرور';
+    case 'auth/user-disabled':
+      return 'هذا الحساب معطّل حالياً — تواصل مع إدارة التطبيق';
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
       return 'تم إلغاء نافذة تسجيل الدخول قبل إكمالها';
@@ -94,28 +146,27 @@ export function formatFirebaseAuthError(err: unknown): string {
       return 'المتصفح حجب نافذة تسجيل الدخول — اسمح بالنوافذ المنبثقة أو أعد المحاولة';
     case 'auth/unauthorized-domain': {
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
-      return `النطاق الحالي (${host || 'غير معروف'}) غير مصرح به في إعدادات Firebase Auth`;
+      return `النطاق الحالي (${host || 'غير معروف'}) غير مصرح به في إعدادات Firebase Auth (Authorized domains)`;
     }
     case 'auth/network-request-failed':
-      return 'تعذر الاتصال بخدمة Google — تحقق من الإنترنت وحاول مرة أخرى';
+      return 'تعذر الاتصال بخدمة Firebase — تحقق من الإنترنت وحاول مرة أخرى';
     case 'auth/operation-not-allowed':
-      return 'تسجيل الدخول بحساب Google غير مفعّل في مشروع Firebase';
-    case 'auth/invalid-credential':
+      return 'طريقة الدخول هذه غير مفعّلة في مشروع Firebase — فعّل Email/Password و Google من Firebase Console';
     case 'auth/credential-already-in-use':
-      return 'رمز تسجيل الدخول غير صالح أو منتهي الصلاحية — أعد المحاولة';
+      return 'رمز تسجيل الدخول مرتبط بحساب آخر أو منتهي الصلاحية — أعد المحاولة';
     case 'auth/web-storage-unsupported':
       return 'المتصفح يمنع حفظ الجلسة — عطّل التصفح الخفي أو فعّل ملفات تعريف الارتباط';
     case 'auth/too-many-requests':
       return 'محاولات كثيرة متتالية — انتظر دقيقة وحاول مرة أخرى';
     case 'auth/internal-error':
-      return 'حدث خطأ داخلي أثناء الاتصال بـ Google — أعد المحاولة أو افتح التطبيق بالمتصفح الرسمي';
+      return 'حدث خطأ داخلي أثناء الاتصال بخدمة المصادقة — أعد المحاولة';
     default: {
       if (err instanceof Error && err.message && !err.message.startsWith('Firebase:')) {
         return err.message;
       }
       return code
-        ? `تعذر تسجيل الدخول بـ Google (${code})`
-        : 'تعذر تسجيل الدخول بـ Google حالياً — يمكنك العمل بالملف الشخصي المحلي';
+        ? `تعذر إتمام العملية (${code})`
+        : 'تعذر تسجيل الدخول حالياً — يمكنك العمل بالملف الشخصي المحلي';
     }
   }
 }
@@ -476,6 +527,109 @@ export async function signInWithGoogle(): Promise<User | null> {
   }
 }
 
+export async function signInWithEmail(email: string, password: string): Promise<User> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('لا يوجد اتصال بالإنترنت حالياً');
+  }
+  const cleanEmail = email.trim();
+  if (!cleanEmail) throw new Error('الرجاء إدخال البريد الإلكتروني');
+  if (!password) throw new Error('الرجاء إدخال كلمة المرور');
+  auth.languageCode = 'ar';
+  try {
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    return cred.user;
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function registerWithEmail(
+  email: string,
+  password: string,
+  displayName?: string
+): Promise<{ user: User; verificationError: string | null }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('لا يوجد اتصال بالإنترنت حالياً');
+  }
+  const cleanEmail = email.trim();
+  const cleanName = (displayName || '').trim().slice(0, 80);
+  if (!cleanEmail) throw new Error('الرجاء إدخال البريد الإلكتروني');
+  if (password.length < 6) throw new Error('كلمة المرور يجب أن تكون 6 أحرف على الأقل');
+
+  auth.languageCode = 'ar';
+  let user: User;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    user = cred.user;
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+
+  if (cleanName) {
+    try {
+      await updateProfile(user, { displayName: cleanName });
+    } catch {
+      // Non-fatal display name update error
+    }
+  }
+
+  let verificationError: string | null = null;
+  try {
+    auth.languageCode = 'ar';
+    await sendEmailVerification(user);
+  } catch (err) {
+    verificationError = formatFirebaseAuthError(err);
+  }
+
+  return { user, verificationError };
+}
+
+export async function resendVerificationEmail(user: User): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('لا يوجد اتصال بالإنترنت حالياً');
+  }
+  auth.languageCode = 'ar';
+  try {
+    await sendEmailVerification(user);
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function refreshVerificationStatus(user: User): Promise<{
+  user: User | null;
+  emailVerified: boolean;
+}> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('لا يوجد اتصال بالإنترنت حالياً');
+  }
+  try {
+    await user.reload();
+    await user.getIdToken(true);
+    const refreshed = auth.currentUser;
+    return {
+      user: refreshed,
+      emailVerified: Boolean(refreshed?.emailVerified),
+    };
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('لا يوجد اتصال بالإنترنت حالياً');
+  }
+  const cleanEmail = email.trim();
+  if (!cleanEmail) throw new Error('الرجاء إدخال البريد الإلكتروني');
+  auth.languageCode = 'ar';
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
 export async function signOutAccount(): Promise<void> {
   await signOut(auth);
 }
@@ -517,18 +671,25 @@ export async function saveUserProfileToCloud(
 ): Promise<void> {
   const currentUser = auth.currentUser;
   if (!currentUser || currentUser.uid !== profile.uid) return;
+  if (!currentUser.emailVerified) {
+    throw new Error('فعّل بريدك الإلكتروني أولاً حتى تقدر تحفظ الملف الشخصي سحابياً');
+  }
   const path = `users/${profile.uid}`;
   const cleanName = (profile.displayName || currentUser.displayName || 'مستخدم الورشة')
     .trim()
     .slice(0, 80);
-  const cleanEmail = (profile.email || currentUser.email || '').trim().slice(0, 160);
+  const cleanEmail = (currentUser.email || profile.email || '').trim().slice(0, 160);
   if (!cleanEmail) return;
 
   try {
-    const payload: Record<string, unknown> = {
+    const userRef = doc(db, 'users', profile.uid);
+    const existingSnap = await getDoc(userRef);
+    const existingData = existingSnap.exists() ? existingSnap.data() : null;
+
+    const basePayload: Record<string, unknown> = {
       uid: profile.uid,
       displayName: cleanName || 'مستخدم الورشة',
-      email: cleanEmail,
+      email: existingData && typeof existingData.email === 'string' ? existingData.email : cleanEmail,
       phone: (profile.phone ?? '').trim().slice(0, 32),
       workshopName: (profile.workshopName ?? '').trim().slice(0, 100),
       governorate: (profile.governorate ?? 'بغداد').trim().slice(0, 40),
@@ -540,14 +701,21 @@ export async function saveUserProfileToCloud(
       currencyLabel: (profile.currencyLabel ?? 'د.ع').trim().slice(0, 24),
       updatedAt: serverTimestamp(),
     };
+    if (!existingSnap.exists()) {
+      basePayload.createdAt = serverTimestamp();
+    } else if (existingData && existingData.createdAt !== undefined) {
+      basePayload.createdAt = existingData.createdAt;
+    }
     if (
       profile.role === 'electrician' ||
       profile.role === 'company' ||
       profile.role === 'homeowner'
     ) {
-      payload.role = profile.role;
+      basePayload.role = profile.role;
     }
-    await setDoc(doc(db, 'users', profile.uid), payload, { merge: true });
+
+    const cleanedPayload = stripUndefinedDeep(basePayload);
+    await setDoc(userRef, cleanedPayload, { merge: existingSnap.exists() });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

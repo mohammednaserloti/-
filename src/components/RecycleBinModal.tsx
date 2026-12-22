@@ -29,6 +29,11 @@ import {
 } from '../utils/trashStaging';
 import type { FieldNote } from '../types/notes';
 import type { ElectricalFaultItem } from '../types/faults';
+import {
+  clearAllTrashedClientPhotos,
+  deleteClientPhotosPermanently,
+  purgeExpiredTrashedClientPhotos,
+} from '../utils/clientPhotosDb';
 
 export type TrashFilterId = 'all' | TrashItemType;
 
@@ -47,7 +52,8 @@ const FILTER_TABS: { id: TrashFilterId; label: string }[] = [
   { id: 'note', label: 'الملاحظات' },
   { id: 'fault', label: 'الأعطال' },
   { id: 'project', label: 'المشاريع' },
-  { id: 'inventory_item', label: 'الجرد' },
+  { id: 'inventory_item', label: 'جرد المواد' },
+  { id: 'client_photo', label: 'صور الزبائن' },
 ];
 
 const RETENTION_OPTIONS: { days: TrashRetentionDays; label: string }[] = [
@@ -91,10 +97,11 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   };
 
   useEffect(() => {
+    void purgeExpiredTrashedClientPhotos(retentionDays);
     const sync = () => setEntries(purgeExpiredTrash());
     window.addEventListener(TRASH_UPDATED_EVENT, sync);
     return () => window.removeEventListener(TRASH_UPDATED_EVENT, sync);
-  }, []);
+  }, [retentionDays]);
 
   const expiringSoonCount = useMemo(
     () => entries.filter((e) => isExpiringSoon(e.deletedAt, retentionDays)).length,
@@ -124,6 +131,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
     saveTrashRetentionDays(days);
     setRetentionDays(days);
     setEntries(purgeExpiredTrash(days));
+    void purgeExpiredTrashedClientPhotos(days);
     showToast(`تم ضبط مدة الاحتفاظ على ${days} يوماً`);
   };
 
@@ -207,7 +215,13 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
 
   const handleConfirmPermanentDelete = () => {
     if (!confirmDeleteIds || confirmDeleteIds.length === 0) return;
+    const photoIds = entries
+      .filter((e) => confirmDeleteIds.includes(e.id) && e.itemType === 'client_photo')
+      .map((e) => e.originalId);
     removeTrashEntries(confirmDeleteIds);
+    if (photoIds.length > 0) {
+      void deleteClientPhotosPermanently(photoIds);
+    }
     setSelectedIds((prev) => prev.filter((id) => !confirmDeleteIds.includes(id)));
     showToast(
       confirmDeleteIds.length === 1
@@ -227,6 +241,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
       setEmptyStep(2);
     } else {
       clearAllTrash();
+      void clearAllTrashedClientPhotos();
       setSelectedIds([]);
       setMultiSelect(false);
       setEmptyStep(0);
@@ -438,7 +453,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                 سلة المحذوفات فارغة
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                أي ملاحظة أو عطل أو مشروع أو مادة جرد تحذفها ستظهر هنا للاسترجاع.
+                أي ملاحظة أو عطل أو مشروع أو مادة جرد أو صورة زبون تحذفها ستظهر هنا للاسترجاع.
               </p>
             </div>
           ) : (

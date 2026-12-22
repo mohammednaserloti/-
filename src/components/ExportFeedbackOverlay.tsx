@@ -11,6 +11,7 @@ import {
 import {
   EXPORT_FEEDBACK_EVENT,
   ExportFeedbackDetail,
+  openExternalShareText,
 } from '../utils/exportHelpers';
 import { APP_NAME, getBrandingFooterText } from '../config/branding';
 
@@ -75,9 +76,8 @@ export const ExportFeedbackOverlay: React.FC = () => {
     );
   }
 
-  const shareText = encodeURIComponent(
-    state.shareText || `${state.fileName || `ملف من ${APP_NAME}`}\n${getBrandingFooterText()}`
-  );
+  const rawShareText =
+    state.shareText || `${state.fileName || `ملف من ${APP_NAME}`}\n${getBrandingFooterText()}`;
 
   return (
     <div
@@ -130,27 +130,37 @@ export const ExportFeedbackOverlay: React.FC = () => {
               <span>حفظ بالهاتف</span>
             </button>
           )}
-          <a
-            href={`https://wa.me/?text=${shareText}`}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={() => {
+              if (state.onShareWhatsApp) {
+                state.onShareWhatsApp();
+              } else {
+                void openExternalShareText('whatsapp', rawShareText);
+              }
+            }}
             className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
           >
             <MessageCircle className="w-4 h-4" />
             <span>واتساب</span>
-          </a>
-          <a
-            href={`https://t.me/share/url?url=&text=${shareText}`}
-            target="_blank"
-            rel="noopener noreferrer"
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (state.onShareTelegram) {
+                state.onShareTelegram();
+              } else {
+                void openExternalShareText('telegram', rawShareText);
+              }
+            }}
             className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-white cursor-pointer"
           >
             <Send className="w-4 h-4" />
             <span>تلغرام</span>
-          </a>
+          </button>
         </div>
         <p className="text-[10px] text-slate-500 dark:text-slate-400 text-center">
-          الملف جاهز داخل مجلد التنزيلات/المستندات أو شاركه مباشرة من زر «مشاركة الملف»
+          الملف يُحفظ داخل مجلد التنزيلات (Downloads/Kahrabji) ويمكن إرساله مباشرة كـ PDF لواتساب وتلغرام
         </p>
       </div>
     </div>

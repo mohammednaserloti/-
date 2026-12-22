@@ -15,6 +15,7 @@
         "defaultPaperSize": { "type": "string", "enum": ["A4", "A3"] },
         "defaultPointPrice": { "type": "number" },
         "currencyLabel": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "email", "updatedAt"]
@@ -114,6 +115,7 @@
         "createdAtMs": { "type": "number" },
         "itemCount": { "type": "number" },
         "payloadJson": { "type": "string", "maxLength": 760000 },
+        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "version", "createdAtMs", "itemCount", "payloadJson", "updatedAt"]

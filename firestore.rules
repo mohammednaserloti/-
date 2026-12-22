@@ -47,6 +47,7 @@ service cloud.firestore {
           'defaultPaperSize',
           'defaultPointPrice',
           'currencyLabel',
+          'createdAt',
           'updatedAt'
         ])
         && data.uid is string
@@ -66,24 +67,50 @@ service cloud.firestore {
         && (!('defaultPaperSize' in data) || (data.defaultPaperSize in ['A4', 'A3']))
         && (!('defaultPointPrice' in data) || (data.defaultPointPrice is number && data.defaultPointPrice >= 0 && data.defaultPointPrice <= 10000000))
         && (!('currencyLabel' in data) || (data.currencyLabel is string && data.currencyLabel.size() <= 24))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCloudBackup(data, userId) {
+      return data.keys().hasAll(['uid', 'version', 'createdAtMs', 'itemCount', 'payloadJson', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'version', 'createdAtMs', 'itemCount', 'payloadJson', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.version is number
+        && data.version >= 1
+        && data.version <= 100
+        && data.createdAtMs is number
+        && data.createdAtMs >= 0
+        && data.itemCount is number
+        && data.itemCount >= 0
+        && data.itemCount <= 10000
+        && data.payloadJson is string
+        && data.payloadJson.size() <= 760000
+        && (!('createdAt' in data) || data.createdAt is timestamp)
         && data.updatedAt == request.time;
     }
 
     match /users/{userId} {
-      allow get: if (isSignedIn() && request.auth.uid == userId && isValidId(userId)) || isAdmin();
+      allow get: if (isVerifiedOwner(userId) && isValidId(userId)) || isAdmin();
       allow list: if isAdmin();
 
       allow create: if isVerifiedOwner(userId)
         && isValidId(userId)
-        && isValidUserProfile(incoming(), userId);
+        && isValidUserProfile(incoming(), userId)
+        && ('createdAt' in incoming())
+        && incoming().createdAt == request.time;
 
       allow update: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && ((!('createdAt' in existing()) && !('createdAt' in incoming()))
+          || ('createdAt' in existing() && incoming().createdAt == existing().createdAt))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName',
-          'email',
           'phone',
           'workshopName',
           'role',
@@ -97,21 +124,24 @@ service cloud.firestore {
       allow delete: if isVerifiedOwner(userId) && isValidId(userId);
 
       match /backups/{backupId} {
-        allow get: if isSignedIn() && request.auth.uid == userId && isValidId(backupId);
-        allow list: if isSignedIn() && request.auth.uid == userId;
-        allow create, update: if isSignedIn()
-          && request.auth.uid == userId
+        allow get: if isVerifiedOwner(userId) && isValidId(backupId);
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
           && isValidId(backupId)
-          && incoming().keys().hasAll(['uid', 'version', 'createdAtMs', 'itemCount', 'payloadJson', 'updatedAt'])
-          && incoming().keys().hasOnly(['uid', 'version', 'createdAtMs', 'itemCount', 'payloadJson', 'updatedAt'])
-          && incoming().uid == request.auth.uid
-          && incoming().version is number
-          && incoming().createdAtMs is number
-          && incoming().itemCount is number
-          && incoming().payloadJson is string
-          && incoming().payloadJson.size() <= 760000
-          && incoming().updatedAt == request.time;
-        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(backupId);
+          && isValidCloudBackup(incoming(), userId)
+          && ('createdAt' in incoming())
+          && incoming().createdAt == request.time;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(backupId)
+          && isValidCloudBackup(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().version == existing().version
+          && ((!('createdAt' in existing()) && !('createdAt' in incoming()))
+            || ('createdAt' in existing() && incoming().createdAt == existing().createdAt));
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(backupId);
       }
     }
 

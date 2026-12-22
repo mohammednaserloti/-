@@ -24,6 +24,8 @@ import {
   Share2,
   Sparkles,
   Trash2,
+  UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import type {
@@ -44,7 +46,12 @@ import {
   shareTextViaWhatsAppOrSystem,
   transferNoteChecklistToInventory,
 } from '../utils/notesFaultsStore';
-import type { SavedProjectMeta } from '../utils/projectStore';
+import {
+  loadAllSavedCustomerNames,
+  normalizeCustomerKey,
+  type SavedProjectMeta,
+} from '../utils/projectStore';
+import { useSubBackHandler } from '../utils/subBackRegistry';
 
 interface NotesWorkspaceProps {
   notes: FieldNote[];
@@ -81,7 +88,12 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
   const [filterColor, setFilterColor] = useState<NoteColorId | 'all'>('all');
   const [filterType, setFilterType] = useState<NoteType | 'all'>('all');
   const [filterProject, setFilterProject] = useState<string>('all');
+  const [filterClient, setFilterClient] = useState<string>('all');
   const [filterDate, setFilterDate] = useState<string>('');
+
+  // Quick Link-to-Client modal (no note duplication)
+  const [linkingNote, setLinkingNote] = useState<FieldNote | null>(null);
+  const [clientLinkSearch, setClientLinkSearch] = useState('');
 
   // Confirm delete modal
   const [confirmDeleteNote, setConfirmDeleteNote] = useState<FieldNote | null>(null);
@@ -91,6 +103,11 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
 
   // Inline feedback toast
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+
+  useSubBackHandler(Boolean(linkingNote), () => setLinkingNote(null));
+  useSubBackHandler(Boolean(confirmDeleteNote), () => setConfirmDeleteNote(null));
+  useSubBackHandler(Boolean(zoomPhoto), () => setZoomPhoto(null));
+  useSubBackHandler(showFilterDrawer, () => setShowFilterDrawer(false));
 
   const showToast = (msg: string) => {
     setFeedbackMsg(msg);
@@ -112,14 +129,30 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [savedProjects, notes]);
 
+  const savedClients = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of loadAllSavedCustomerNames(savedProjects)) {
+      const k = normalizeCustomerKey(c);
+      if (k && !map.has(k)) map.set(k, c);
+    }
+    for (const n of notes) {
+      const raw = n.clientName?.trim();
+      if (!raw) continue;
+      const k = normalizeCustomerKey(raw);
+      if (k && !map.has(k)) map.set(k, raw);
+    }
+    return Array.from(map.entries()).map(([key, name]) => ({ key, name }));
+  }, [savedProjects, notes]);
+
   const activeFiltersCount = useMemo(() => {
     let c = 0;
     if (filterColor !== 'all') c++;
     if (filterType !== 'all') c++;
     if (filterProject !== 'all') c++;
+    if (filterClient !== 'all') c++;
     if (filterDate) c++;
     return c;
-  }, [filterColor, filterType, filterProject, filterDate]);
+  }, [filterColor, filterType, filterProject, filterClient, filterDate]);
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -133,6 +166,10 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
             return false;
           }
         }
+        if (filterClient !== 'all') {
+          const noteClientKey = normalizeCustomerKey(n.clientName || n.projectName || '');
+          if (noteClientKey !== filterClient) return false;
+        }
         if (filterDate) {
           const noteDay = (n.createdAt || '').slice(0, 10);
           if (noteDay !== filterDate) return false;
@@ -141,6 +178,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
           const haystack = [
             n.title ?? '',
             n.text ?? '',
+            n.clientName ?? '',
             n.projectName ?? '',
             n.location ?? '',
             ...(n.tags ?? []),
@@ -159,7 +197,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return b.updatedAt.localeCompare(a.updatedAt);
       });
-  }, [notes, showDone, filterColor, filterType, filterProject, filterDate, searchQuery]);
+  }, [notes, showDone, filterColor, filterType, filterProject, filterClient, filterDate, searchQuery]);
 
   const doneCount = useMemo(() => notes.filter((n) => n.done).length, [notes]);
   const pinnedCount = useMemo(() => notes.filter((n) => n.pinned).length, [notes]);
@@ -198,7 +236,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
   const handleTransferToInventory = (note: FieldNote) => {
     const added = transferNoteChecklistToInventory(note);
     if (added > 0) {
-      showToast(`تم نقل ${added} مادة غير مكتملة إلى قائمة المطلوب بالجرد`);
+      showToast(`تم نقل ${added} مادة غير مكتملة إلى قائمة المطلوب بجرد المواد`);
     } else {
       showToast('كل المواد منجزة بالفعل أو القائمة فارغة');
     }
@@ -222,10 +260,35 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
     showToast(`تم تجهيز ملف PDF (${filteredNotes.length} ملاحظة)`);
   };
 
+  const handleLinkNoteToClient = (note: FieldNote, clientName?: string) => {
+    const clean = clientName?.trim() || undefined;
+    const clearingLegacy =
+      !clean &&
+      !note.clientName?.trim() &&
+      Boolean(note.projectName?.trim()) &&
+      savedClients.some(
+        (c) => c.key === normalizeCustomerKey(note.projectName || '')
+      );
+    onSaveNote({
+      ...note,
+      clientName: clean,
+      projectName: clearingLegacy ? undefined : note.projectName,
+      updatedAt: new Date().toISOString(),
+    });
+    setLinkingNote(null);
+    setClientLinkSearch('');
+    showToast(
+      clean
+        ? `تم ربط الملاحظة بالزبون «${clean}»`
+        : 'تم إلغاء ربط الملاحظة بالزبون'
+    );
+  };
+
   const resetFilters = () => {
     setFilterColor('all');
     setFilterType('all');
     setFilterProject('all');
+    setFilterClient('all');
     setFilterDate('');
     setSearchQuery('');
   };
@@ -626,10 +689,24 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
                     </div>
                   )}
 
-                  {/* Context Metadata (Project / Location / Reminder / Tags) */}
-                  {(note.projectName || note.location || note.reminderAt || note.tags.length > 0) && (
+                  {/* Context Metadata (Client / Project / Location / Reminder / Tags) */}
+                  {(note.clientName || note.projectName || note.location || note.reminderAt || note.tags.length > 0) && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-600 dark:text-slate-400 pt-0.5">
-                      {note.projectName && (
+                      {note.clientName && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClientLinkSearch('');
+                            setLinkingNote(note);
+                          }}
+                          title="اضغط لتغيير أو إلغاء ربط الزبون"
+                          className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300 font-bold cursor-pointer"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>{note.clientName}</span>
+                        </button>
+                      )}
+                      {note.projectName && note.projectName !== note.clientName && (
                         <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400">
                           <FolderKanban className="w-3.5 h-3.5" />
                           <span>{note.projectName}</span>
@@ -671,7 +748,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={() => handleTransferToInventory(note)}
-                          title="نقل المواد غير المكتملة إلى الجرد"
+                          title="نقل المواد غير المكتملة إلى جرد المواد"
                           className="h-8 px-2.5 rounded-lg bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800/60 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                         >
                           <PackagePlus className="w-3.5 h-3.5" />
@@ -691,6 +768,26 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClientLinkSearch('');
+                          setLinkingNote(note);
+                        }}
+                        title={note.clientName ? `مرتبطة بالزبون: ${note.clientName}` : 'ربط الملاحظة بزبون محفوظ'}
+                        aria-label="ربط بزبون محفوظ"
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${
+                          note.clientName
+                            ? 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
+                            : 'bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-indigo-100 dark:hover:bg-[#2a3340] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {note.clientName ? (
+                          <UserCheck className="w-3.5 h-3.5" />
+                        ) : (
+                          <UserPlus className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleShareNote(note)}
@@ -815,6 +912,42 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
                   })}
                 </div>
               </div>
+
+              {/* Saved Client filter */}
+              {savedClients.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300">
+                    الزبون المرتبط
+                  </label>
+                  <div className="space-y-1 max-h-40 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => setFilterClient('all')}
+                      className={`w-full text-right px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                        filterClient === 'all'
+                          ? 'bg-indigo-600 border-indigo-500 text-white'
+                          : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/70 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      جميع الزبائن
+                    </button>
+                    {savedClients.map((cl) => (
+                      <button
+                        key={cl.key}
+                        type="button"
+                        onClick={() => setFilterClient(cl.key)}
+                        className={`w-full text-right px-3 py-2 rounded-xl border text-xs font-bold truncate cursor-pointer ${
+                          filterClient === cl.key
+                            ? 'bg-indigo-600 border-indigo-500 text-white'
+                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/70 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {cl.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Project filter */}
               <div className="space-y-1.5">
@@ -945,6 +1078,93 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
           {zoomPhoto.caption && (
             <p className="text-sm font-bold text-white text-center">{zoomPhoto.caption}</p>
           )}
+        </div>
+      )}
+
+      {/* Link Note to Saved Client Modal */}
+      {linkingNote && (
+        <div
+          onClick={() => setLinkingNote(null)}
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span>ربط الملاحظة بزبون محفوظ</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLinkingNote(null)}
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              الملاحظة تبقى بمكانها وتظهر تلقائياً بصفحة الزبون المختار بدون أي نسخ.
+            </p>
+
+            {savedClients.length > 0 && (
+              <div className="flex items-center gap-2 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-xl px-2.5 h-9">
+                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  value={clientLinkSearch}
+                  onChange={(e) => setClientLinkSearch(e.target.value)}
+                  placeholder="ابحث باسم الزبون..."
+                  className="flex-1 bg-transparent text-xs font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div className="max-h-56 overflow-y-auto space-y-1.5">
+              {linkingNote.clientName && (
+                <button
+                  type="button"
+                  onClick={() => handleLinkNoteToClient(linkingNote, undefined)}
+                  className="w-full text-right px-3 py-2 rounded-xl border border-red-200 dark:border-red-800/60 bg-red-50/70 dark:bg-red-950/30 text-xs font-bold text-red-700 dark:text-red-300 cursor-pointer"
+                >
+                  إلغاء الربط بـ «{linkingNote.clientName}»
+                </button>
+              )}
+              {savedClients.length === 0 ? (
+                <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">
+                  لا توجد أسماء زبائن محفوظة حالياً — أضف زبون من قسم «الزبائن» أولاً.
+                </div>
+              ) : (
+                savedClients
+                  .filter((cl) =>
+                    clientLinkSearch.trim()
+                      ? cl.name.toLowerCase().includes(clientLinkSearch.trim().toLowerCase())
+                      : true
+                  )
+                  .map((cl) => {
+                    const isLinked =
+                      normalizeCustomerKey(linkingNote.clientName || '') === cl.key;
+                    return (
+                      <button
+                        key={cl.key}
+                        type="button"
+                        onClick={() => handleLinkNoteToClient(linkingNote, cl.name)}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-extrabold cursor-pointer transition-colors ${
+                          isLinked
+                            ? 'bg-indigo-600 border-indigo-500 text-white'
+                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] hover:border-indigo-500 text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        <span className="truncate">{cl.name}</span>
+                        {isLinked && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })
+              )}
+            </div>
+          </div>
         </div>
       )}
 

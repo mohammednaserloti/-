@@ -93,23 +93,133 @@ function cleanStringArray(arr: unknown, maxItems = 8, maxLen = 220): string[] {
     .slice(0, maxItems);
 }
 
-function getFriendlyGeminiError(err: unknown): { status: number; message: string } {
-  const raw = err instanceof Error ? err.message : String(err ?? '');
-  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
+const FAULT_AI_MODEL = 'gemini-3.5-flash-lite';
+const CEILING_AI_MODEL = 'gemini-helium';
+
+function extractJsonObject(rawText: string): Record<string, unknown> {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    const err = new Error('EMPTY_MODEL_OUTPUT');
+    err.name = 'BadModelOutputError';
+    throw err;
+  }
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    const parsed = JSON.parse(candidate);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('NOT_OBJECT');
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    const err = new Error('INVALID_JSON_OUTPUT');
+    err.name = 'BadModelOutputError';
+    throw err;
+  }
+}
+
+function isRetryableGeminiError(err: unknown): boolean {
+  const raw = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? '');
+  if (
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('PERMISSION_DENIED') ||
+    raw.includes('INVALID_ARGUMENT') ||
+    raw.includes('NOT_FOUND') ||
+    /\b(400|401|403|404)\b/.test(raw)
+  ) {
+    return false;
+  }
+  return (
+    raw.includes('RESOURCE_EXHAUSTED') ||
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('DEADLINE_EXCEEDED') ||
+    raw.includes('ECONNRESET') ||
+    raw.includes('ETIMEDOUT') ||
+    raw.includes('fetch failed') ||
+    raw.includes('BadModelOutputError') ||
+    /\b(429|500|502|503|504)\b/.test(raw)
+  );
+}
+
+async function withGeminiRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxRetries || !isRetryableGeminiError(err)) {
+        throw err;
+      }
+      const delayMs = 700 * Math.pow(2, attempt);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastErr;
+}
+
+function getFriendlyGeminiError(err: unknown, routeTag: string, modelName: string): {
+  status: number;
+  code: string;
+  message: string;
+  retryable: boolean;
+} {
+  const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err ?? '');
+  console.error(`[AI:${routeTag}] model=${modelName}`, raw.slice(0, 500));
+
+  if (raw.includes('API_KEY_INVALID') || raw.includes('API key not valid') || raw.includes('PERMISSION_DENIED') || /\b(401|403)\b/.test(raw)) {
     return {
       status: 503,
-      message: 'مفتاح الذكاء الاصطناعي غير مضبوط أو غير صالح على السيرفر.',
+      code: 'INVALID_KEY',
+      message: 'مفتاح الذكاء الاصطناعي غير صالح أو لا يملك صلاحية — راجع المفتاح من Settings > Secrets على السيرفر.',
+      retryable: false,
     };
   }
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+  if (raw.includes('NOT_FOUND') || /\b404\b/.test(raw)) {
+    return {
+      status: 502,
+      code: 'MODEL_NOT_FOUND',
+      message: `تعذّر العثور على موديل الذكاء الاصطناعي (${modelName}) — تحقق من اسم الموديل المتاح لحسابك.`,
+      retryable: false,
+    };
+  }
+  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('quota') || /\b429\b/.test(raw)) {
     return {
       status: 429,
-      message: 'تم تجاوز حد الطلبات المؤقت، حاول بعد دقيقة.',
+      code: 'QUOTA_EXCEEDED',
+      message: 'تم تجاوز حصة أو حد الطلبات المؤقت لخدمة الذكاء الاصطناعي — انتظر دقيقة وأعد المحاولة.',
+      retryable: true,
+    };
+  }
+  if (raw.includes('INVALID_ARGUMENT') || /\b400\b/.test(raw)) {
+    return {
+      status: 400,
+      code: 'BAD_REQUEST',
+      message: 'الطلب المرسل لخدمة الذكاء الاصطناعي غير مقبول — جرّب صياغة أقصر أو أوضح.',
+      retryable: false,
+    };
+  }
+  if (raw.includes('BadModelOutputError')) {
+    return {
+      status: 502,
+      code: 'BAD_MODEL_OUTPUT',
+      message: 'رد الذكاء الاصطناعي وصل بصيغة غير مكتملة — اضغط إعادة المحاولة.',
+      retryable: true,
+    };
+  }
+  if (raw.includes('DEADLINE_EXCEEDED') || raw.includes('ETIMEDOUT') || raw.includes('AbortError') || /\b504\b/.test(raw)) {
+    return {
+      status: 504,
+      code: 'TIMEOUT',
+      message: 'انتهى وقت انتظار رد الذكاء الاصطناعي — تحقق من سرعة الإنترنت وأعد المحاولة.',
+      retryable: true,
     };
   }
   return {
     status: 502,
-    message: 'تعذّر الاتصال بخدمة الذكاء الاصطناعي حالياً، حاول مرة أخرى.',
+    code: 'UPSTREAM_ERROR',
+    message: 'تعذّر الاتصال بخدمة الذكاء الاصطناعي حالياً — تحقق من الإنترنت وأعد المحاولة.',
+    retryable: true,
   };
 }
 
@@ -136,7 +246,12 @@ async function startServer() {
   app.use(express.json({ limit: '12mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, aiConfigured: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      model: FAULT_AI_MODEL,
+      ceilingModel: CEILING_AI_MODEL,
+    });
   });
 
   // 1) Ceiling sketch/plan photo -> editable rooms & electrical elements
@@ -144,7 +259,9 @@ async function startServer() {
     try {
       if (!process.env.GEMINI_API_KEY) {
         res.status(503).json({
-          error: 'خدمة الذكاء الاصطناعي غير مفعلة حالياً على السيرفر.',
+          code: 'MISSING_KEY',
+          retryable: false,
+          error: 'مفتاح الذكاء الاصطناعي غير مضبوط على السيرفر — أضفه في Settings > Secrets.',
         });
         return;
       }
@@ -168,15 +285,17 @@ async function startServer() {
         return;
       }
 
-      const interaction = await geminiClient.interactions.create({
-        model: 'gemini-helium',
-        store: false,
-        system_instruction:
-          'You are an expert Iraqi residential electrical engineer reading a hand-drawn or architectural ceiling floor plan. ' +
-          'Extract rooms in meters (starting near xM=0.5, yM=0.5, arranged cleanly without overlap, typical room 3m to 8m) ' +
-          'and electrical ceiling points placed inside those rooms. Use clear Arabic room names (e.g. صالة، مطبخ، غرفة نوم، ممر، حمام). ' +
-          'Only use allowed element types: lighting_junction, fan_junction, ac_pipe, satellite_pipe, camera_pipe, data_pipe, panel_drop, spotlight, chandeliers, switch_1gang, socket_13a, exhaust_fan. ' +
-          'If dimensions are unreadable, estimate sensible Iraqi home dimensions. Return valid JSON matching the schema.',
+      const parsed = await withGeminiRetry(async () => {
+        const interaction = await geminiClient.interactions.create({
+          model: CEILING_AI_MODEL,
+          store: false,
+          generation_config: { thinking_level: 'low' },
+          system_instruction:
+            'You are an expert Iraqi residential electrical engineer reading a hand-drawn or architectural ceiling floor plan. ' +
+            'Extract rooms in meters (starting near xM=0.5, yM=0.5, arranged cleanly without overlap, typical room 3m to 8m) ' +
+            'and electrical ceiling points placed inside those rooms. Use clear Arabic room names (e.g. صالة، مطبخ، غرفة نوم، ممر، حمام). ' +
+            'Only use allowed element types: lighting_junction, fan_junction, ac_pipe, satellite_pipe, camera_pipe, data_pipe, panel_drop, spotlight, chandeliers, switch_1gang, socket_13a, exhaust_fan. ' +
+            'If dimensions are unreadable, estimate sensible Iraqi home dimensions. Return valid JSON matching the schema.',
         input: [
           {
             type: 'image',
@@ -225,13 +344,12 @@ async function startServer() {
             required: ['rooms', 'elements'],
           },
         },
+        });
+        return extractJsonObject(interaction.output_text || '') as {
+          rooms?: Array<Record<string, unknown>>;
+          elements?: Array<Record<string, unknown>>;
+        };
       });
-
-      const rawText = interaction.output_text?.trim() || '{}';
-      const parsed = JSON.parse(rawText) as {
-        rooms?: Array<Record<string, unknown>>;
-        elements?: Array<Record<string, unknown>>;
-      };
 
       const rooms = (Array.isArray(parsed.rooms) ? parsed.rooms : [])
         .slice(0, 16)
@@ -260,8 +378,12 @@ async function startServer() {
 
       res.json({ rooms, elements });
     } catch (err) {
-      const info = getFriendlyGeminiError(err);
-      res.status(info.status).json({ error: info.message });
+      const info = getFriendlyGeminiError(err, 'ceiling-analyze', CEILING_AI_MODEL);
+      res.status(info.status).json({
+        error: info.message,
+        code: info.code,
+        retryable: info.retryable,
+      });
     }
   });
 
@@ -270,7 +392,9 @@ async function startServer() {
     try {
       if (!process.env.GEMINI_API_KEY) {
         res.status(503).json({
-          error: 'خدمة الذكاء الاصطناعي غير مفعلة حالياً على السيرفر.',
+          code: 'MISSING_KEY',
+          retryable: false,
+          error: 'مفتاح الذكاء الاصطناعي غير مضبوط على السيرفر — أضفه في Settings > Secrets.',
         });
         return;
       }
@@ -278,21 +402,25 @@ async function startServer() {
       const rawQuestion = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
       if (rawQuestion.length < 3 || rawQuestion.length > 600) {
         res.status(400).json({
+          code: 'INVALID_QUERY',
+          retryable: false,
           error: 'اكتب وصف العطل (من 3 إلى 600 حرف) حتى نقدر نشخّصه لك.',
         });
         return;
       }
 
-      const interaction = await geminiClient.interactions.create({
-        model: 'gemini-helium',
-        store: false,
-        system_instruction:
-          'أنت كهربائي عراقي خبير ومتمكن في تأسيسات المنازل واللوحات والسبلت والمولدة والطاقة الشمسية. ' +
-          'أجب باللهجة العراقية المهنية الواضحة والبسيطة والمباشرة (بدون حشو أو مقدمات طويلة). ' +
-          'إذا كان العطل يتعلق بصعقة أو قصر أو حرق أو قاطع رئيسي أو سلك منصهر أو لوحة، اجعل hasHazard=true وseverity="high". ' +
-          'رتب الأسباب من الأكثر احتمالاً للأقل، واكتب خطوات فحص عملية آمنة (بالأفوميتر أو الفاحص) مع العلاج والأدوات والوقت التقريبي ونصيحة الوقاية. ' +
-          'استخدم أحد التصنيفات التالية فقط لحقل category: lighting, breakers_panel, sockets_switches, motors_pumps, hvac_splits, generator_ats, solar, earthing_shock, network_cctv, appliances.',
-        input: `العطل الذي يسأل عنه الفني: ${rawQuestion}`,
+      const parsed = await withGeminiRetry(async () => {
+        const interaction = await geminiClient.interactions.create({
+          model: FAULT_AI_MODEL,
+          store: false,
+          generation_config: { thinking_level: 'minimal' },
+          system_instruction:
+            'أنت كهربائي عراقي خبير ومتمكن في تأسيسات المنازل واللوحات والسبلت والمولدة والطاقة الشمسية. ' +
+            'أجب باللهجة العراقية المهنية الواضحة والبسيطة والمباشرة (بدون حشو أو مقدمات طويلة). ' +
+            'إذا كان العطل يتعلق بصعقة أو قصر أو حرق أو قاطع رئيسي أو سلك منصهر أو لوحة، اجعل hasHazard=true وseverity="high". ' +
+            'رتب الأسباب من الأكثر احتمالاً للأقل، واكتب خطوات فحص عملية آمنة (بالأفوميتر أو الفاحص) مع العلاج والأدوات والوقت التقريبي ونصيحة الوقاية. ' +
+            'استخدم أحد التصنيفات التالية فقط لحقل category: lighting, breakers_panel, sockets_switches, motors_pumps, hvac_splits, generator_ats, solar, earthing_shock, network_cctv, appliances.',
+          input: `العطل الذي يسأل عنه الفني: ${rawQuestion}`,
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -326,10 +454,9 @@ async function startServer() {
             ],
           },
         },
+        });
+        return extractJsonObject(interaction.output_text || '');
       });
-
-      const rawText = interaction.output_text?.trim() || '{}';
-      const parsed = JSON.parse(rawText) as Record<string, unknown>;
 
       const rawCat = typeof parsed.category === 'string' ? parsed.category.trim() : 'breakers_panel';
       const rawSev = typeof parsed.severity === 'string' ? parsed.severity.trim() : 'medium';
@@ -352,8 +479,12 @@ async function startServer() {
           typeof parsed.preventionTip === 'string' ? parsed.preventionTip.trim().slice(0, 260) : '',
       });
     } catch (err) {
-      const info = getFriendlyGeminiError(err);
-      res.status(info.status).json({ error: info.message });
+      const info = getFriendlyGeminiError(err, 'fault-ask', FAULT_AI_MODEL);
+      res.status(info.status).json({
+        error: info.message,
+        code: info.code,
+        retryable: info.retryable,
+      });
     }
   });
 

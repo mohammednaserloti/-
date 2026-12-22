@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowRight,
   Bell,
   Box,
   Calculator,
@@ -72,6 +73,7 @@ import { PLC_GUIDED_STAGES } from './data/plcGuidedStages';
 import {
   DEFAULT_SOLAR_ASSUMPTIONS,
   SOLAR_BUILDER_EXAMPLES,
+  SOLAR_TEMPLATES,
 } from './data/solarPresets';
 import { solveCircuit } from './engine/circuitSolver';
 import {
@@ -96,6 +98,7 @@ import { ProjectPointEntry } from './types/points';
 import type { ElectricalFaultItem, FaultUsageMap } from './types/faults';
 import type { FieldNote, NoteTemplate } from './types/notes';
 import {
+  NOTES_UPDATED_EVENT,
   loadCustomFaults,
   loadFaultUsage,
   loadNotes,
@@ -110,6 +113,7 @@ import {
   stageItemForTrash,
   TRASH_UPDATED_EVENT,
 } from './utils/trashStaging';
+import { restoreClientPhoto } from './utils/clientPhotosDb';
 import type { InventoryItem } from './types/inventory';
 import {
   AppSectionId,
@@ -133,7 +137,14 @@ import {
 import { initPWAManager, PWAUpdateBanner } from './utils/pwaManager';
 import { runTopSubBackHandler } from './utils/subBackRegistry';
 import { ExportFeedbackOverlay } from './components/ExportFeedbackOverlay';
-import { peekNavEntry, popNavEntry, pushNavEntry } from './utils/navStack';
+import {
+  clearNavStack,
+  type NavEntry,
+  peekNavEntry,
+  popNavEntry,
+  pushNavEntry,
+  saveSectionFilterState,
+} from './utils/navStack';
 import { RoleSelectModal } from './components/RoleSelectModal';
 import { SimpleSolarCalculator } from './components/SimpleSolarCalculator';
 import { ElectriciansWorkspace } from './components/ElectriciansWorkspace';
@@ -142,6 +153,7 @@ import { CompanyInventoryWorkspace } from './components/CompanyInventoryWorkspac
 import { HomeownerToolsWorkspace } from './components/HomeownerToolsWorkspace';
 import { AdminWorkspace } from './components/AdminWorkspace';
 import { SubscriptionModal } from './components/SubscriptionModal';
+import { AccountAuthModal } from './components/AccountAuthModal';
 import { fetchServerSubscriptionStatus } from './services/paymentService';
 import { ADMIN_EMAIL, isSubscriptionValid, SubscriptionRecord, UserRole } from './types/roles';
 import { DEVELOPER_NAME } from './config/branding';
@@ -379,8 +391,12 @@ export default function App() {
 
   // Firebase Auth & Workshop Settings
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [initialVerificationError, setInitialVerificationError] = useState<string | null>(null);
+  const verifiedCloudSyncUidRef = useRef<string | null>(null);
   const [workshopSettings, setWorkshopSettings] = useState<WorkshopSettings>(() =>
     loadWorkshopSettings()
   );
@@ -413,54 +429,17 @@ export default function App() {
     const unsubErr = subscribeToAuthError((message) => {
       setAuthError(message);
     });
-    const unsub = subscribeToAuth(async (user) => {
+    const unsub = subscribeToAuth((user) => {
       window.clearTimeout(readyTimer);
       setAuthUser(user);
+      setEmailVerified(Boolean(user?.emailVerified));
       setAuthReady(true);
       if (user) {
         setAuthError(null);
-        try {
-          const cloud = await loadUserProfileFromCloud(user.uid);
-          if (cloud) {
-            setWorkshopSettings((prev) => {
-              const merged: WorkshopSettings = {
-                ...prev,
-                ownerDisplayName: cloud.displayName || user.displayName || prev.ownerDisplayName,
-                ownerPhone: cloud.phone || prev.ownerPhone,
-                workshopName: cloud.workshopName || prev.workshopName,
-                role: cloud.role || prev.role,
-                governorate: cloud.governorate || prev.governorate,
-                defaultPaperSize: cloud.defaultPaperSize || prev.defaultPaperSize,
-                defaultPointPrice:
-                  cloud.defaultPointPrice !== undefined
-                    ? cloud.defaultPointPrice
-                    : prev.defaultPointPrice,
-                currencyLabel: cloud.currencyLabel || prev.currencyLabel,
-              };
-              saveWorkshopSettings(merged);
-              if (merged.role) setShowRoleModal(false);
-              return merged;
-            });
-          } else {
-            const cur = loadWorkshopSettings();
-            const merged: WorkshopSettings = {
-              ...cur,
-              ownerDisplayName: user.displayName || cur.ownerDisplayName,
-            };
-            saveWorkshopSettings(merged);
-            setWorkshopSettings(merged);
-          }
-        } catch {
-          // ignore offline cloud fetch issues
-        }
-        // Check server-verified subscription status
-        void fetchServerSubscriptionStatus()
-          .then((res) => setSubscriptionRecord(res.record))
-          .catch(() => undefined);
-        // Weekly automatic backup to Firebase when online and enabled
-        void maybeRunWeeklyAutoBackup(user.uid);
       } else {
+        verifiedCloudSyncUidRef.current = null;
         setSubscriptionRecord(null);
+        setInitialVerificationError(null);
       }
     });
     return () => {
@@ -469,6 +448,63 @@ export default function App() {
       unsub();
     };
   }, []);
+
+  useEffect(() => {
+    if (!authUser || !emailVerified) return;
+    if (verifiedCloudSyncUidRef.current === authUser.uid) return;
+    verifiedCloudSyncUidRef.current = authUser.uid;
+    let cancelled = false;
+
+    const runVerifiedSync = async () => {
+      try {
+        const cloud = await loadUserProfileFromCloud(authUser.uid);
+        if (cancelled) return;
+        if (cloud) {
+          setWorkshopSettings((prev) => {
+            const merged: WorkshopSettings = {
+              ...prev,
+              ownerDisplayName: cloud.displayName || authUser.displayName || prev.ownerDisplayName,
+              ownerPhone: cloud.phone || prev.ownerPhone,
+              workshopName: cloud.workshopName || prev.workshopName,
+              role: cloud.role || prev.role,
+              governorate: cloud.governorate || prev.governorate,
+              defaultPaperSize: cloud.defaultPaperSize || prev.defaultPaperSize,
+              defaultPointPrice:
+                cloud.defaultPointPrice !== undefined
+                  ? cloud.defaultPointPrice
+                  : prev.defaultPointPrice,
+              currencyLabel: cloud.currencyLabel || prev.currencyLabel,
+            };
+            saveWorkshopSettings(merged);
+            if (merged.role) setShowRoleModal(false);
+            return merged;
+          });
+        } else {
+          const cur = loadWorkshopSettings();
+          const merged: WorkshopSettings = {
+            ...cur,
+            ownerDisplayName: authUser.displayName || cur.ownerDisplayName,
+          };
+          saveWorkshopSettings(merged);
+          setWorkshopSettings(merged);
+        }
+      } catch {
+        // ignore offline cloud fetch issues
+      }
+      if (cancelled) return;
+      void fetchServerSubscriptionStatus()
+        .then((res) => {
+          if (!cancelled) setSubscriptionRecord(res.record);
+        })
+        .catch(() => undefined);
+      void maybeRunWeeklyAutoBackup(authUser.uid);
+    };
+
+    void runVerifiedSync();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, emailVerified]);
 
   const handleUpdateWorkshopSettings = useCallback((next: WorkshopSettings) => {
     setWorkshopSettings(next);
@@ -486,7 +522,7 @@ export default function App() {
   const handleSaveOwnerCloudProfile = useCallback(
     async (next: WorkshopSettings) => {
       handleUpdateWorkshopSettings(next);
-      if (!authUser) return;
+      if (!authUser || !emailVerified) return;
       await saveUserProfileToCloud({
         uid: authUser.uid,
         displayName: next.ownerDisplayName || authUser.displayName || 'مستخدم الورشة',
@@ -500,7 +536,7 @@ export default function App() {
         currencyLabel: next.currencyLabel,
       });
     },
-    [authUser, handleUpdateWorkshopSettings]
+    [authUser, emailVerified, handleUpdateWorkshopSettings]
   );
 
   const handleSelectRole = useCallback(
@@ -508,7 +544,7 @@ export default function App() {
       const next: WorkshopSettings = { ...workshopSettings, role };
       handleUpdateWorkshopSettings(next);
       setShowRoleModal(false);
-      if (authUser) {
+      if (authUser && emailVerified) {
         void saveUserProfileToCloud({
           uid: authUser.uid,
           displayName: next.ownerDisplayName || authUser.displayName || 'مستخدم الورشة',
@@ -523,7 +559,7 @@ export default function App() {
         }).catch(() => undefined);
       }
     },
-    [workshopSettings, authUser, handleUpdateWorkshopSettings]
+    [workshopSettings, authUser, emailVerified, handleUpdateWorkshopSettings]
   );
 
   // Modals & Popovers
@@ -580,6 +616,16 @@ export default function App() {
     kind: 'note' | 'fault';
   } | null>(null);
   const phase1UndoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const syncNotesFromStore = () => {
+      setNotesList(loadNotes());
+    };
+    window.addEventListener(NOTES_UPDATED_EVENT, syncNotesFromStore);
+    return () => {
+      window.removeEventListener(NOTES_UPDATED_EVENT, syncNotesFromStore);
+    };
+  }, []);
 
   const handleSaveNote = useCallback((note: FieldNote) => {
     setNotesList((prev) => {
@@ -819,6 +865,8 @@ export default function App() {
         } catch {
           // ignore
         }
+      } else if (popped.itemType === 'client_photo') {
+        void restoreClientPhoto(popped.originalId);
       }
     },
     []
@@ -877,6 +925,7 @@ export default function App() {
 
   const inWorkspaceHistoryRef = useRef(false);
   const ignoreNextPopRef = useRef(false);
+  const activeClientKeyRef = useRef<string | null>(null);
   const [showCircuitPalette, setShowCircuitPalette] = useState(false);
   const popStateSnapshotRef = useRef({
     showStartScreen: true,
@@ -895,6 +944,7 @@ export default function App() {
     showExitConfirm: false,
     hasPendingNavigation: false,
     showSubscriptionModal: false,
+    showAccountModal: false,
     hasAuthError: false,
   });
   popStateSnapshotRef.current = {
@@ -914,6 +964,7 @@ export default function App() {
     showExitConfirm,
     hasPendingNavigation: pendingNavigation !== null,
     showSubscriptionModal,
+    showAccountModal,
     hasAuthError: authError !== null,
   };
 
@@ -1758,6 +1809,10 @@ export default function App() {
   // StartScreen Launch Handler
   const handleStartLaunch = (action: StartLaunchAction) => {
     const { section, mode, exampleId, panelPresetId, savedProject } = action;
+    if (showStartScreen) {
+      clearNavStack();
+      activeClientKeyRef.current = null;
+    }
 
     baselineJsonRef.current = null;
     baselineSnapshotRef.current = null;
@@ -1910,7 +1965,36 @@ export default function App() {
         }
       }
     } else if (targetSection === 'solar') {
-      if (mode === 'example') {
+      if (mode === 'solar_calc') {
+        let savedLoads = SOLAR_TEMPLATES[1].loads.map((x) => ({ ...x }));
+        let savedAssumptions = { ...DEFAULT_SOLAR_ASSUMPTIONS };
+        let savedNodes: SolarSavedPayload['builderNodes'] = [];
+        let savedWires: SolarSavedPayload['builderWires'] = [];
+        try {
+          const raw = localStorage.getItem('electrician_workshop_solar_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<SolarSavedPayload>;
+            if (Array.isArray(parsed.loads) && parsed.loads.length > 0) {
+              savedLoads = parsed.loads;
+            }
+            if (parsed.assumptions) {
+              savedAssumptions = { ...DEFAULT_SOLAR_ASSUMPTIONS, ...parsed.assumptions };
+            }
+            if (Array.isArray(parsed.builderNodes)) savedNodes = parsed.builderNodes;
+            if (Array.isArray(parsed.builderWires)) savedWires = parsed.builderWires;
+          }
+        } catch {
+          // ignore storage errors
+        }
+        setSolarSeed({
+          loads: savedLoads,
+          assumptions: savedAssumptions,
+          solarMode: 'auto',
+          builderNodes: savedNodes,
+          builderWires: savedWires,
+        });
+        resolvedWorkName = 'حاسبة الألواح الشمسية';
+      } else if (mode === 'example') {
         const ex =
           SOLAR_BUILDER_EXAMPLES.find((e) => e.id === exampleId) ?? SOLAR_BUILDER_EXAMPLES[0];
         setSolarSeed({
@@ -2186,7 +2270,8 @@ export default function App() {
   const executeNavigation = useCallback(
     (
       target: { type: 'home'; tab?: BottomNavTab } | { type: 'section'; section: AppSectionId },
-      fromPopState = false
+      fromPopState = false,
+      preserveWorkName?: string
     ) => {
       baselineJsonRef.current = null;
       baselineSnapshotRef.current = null;
@@ -2194,9 +2279,11 @@ export default function App() {
       activeProjectIdRef.current = null;
       activeProjectNameRef.current = null;
       activeCustomerNameRef.current = null;
-      setActiveWorkName(null);
+      setActiveWorkName(preserveWorkName ?? null);
 
       if (target.type === 'home') {
+        clearNavStack();
+        activeClientKeyRef.current = null;
         if (target.tab) setBottomTab(target.tab);
         setShowCircuitsHub(false);
         setShowStartScreen(true);
@@ -2214,6 +2301,22 @@ export default function App() {
       }
     },
     []
+  );
+
+  const restoreNavEntry = useCallback(
+    (entry: NavEntry, fromPopState = false) => {
+      const targetTitle = entry.activeWorkName ?? SECTION_NAMES_AR[entry.section];
+      if (entry.section === 'clients' && entry.clientKey !== undefined) {
+        activeClientKeyRef.current = entry.clientKey;
+        saveSectionFilterState('clients_expanded_key', entry.clientKey);
+      }
+      executeNavigation(
+        { type: 'section', section: entry.section },
+        fromPopState,
+        targetTitle
+      );
+    },
+    [executeNavigation]
   );
 
   const requestNavigation = useCallback(
@@ -2271,6 +2374,11 @@ export default function App() {
       if (snap.hasPendingNavigation) {
         setPendingNavigation(null);
         if (!fromNative) pushGuard('pending_closed', true);
+        return;
+      }
+      if (snap.showAccountModal) {
+        setShowAccountModal(false);
+        if (!fromNative) pushGuard('account_closed');
         return;
       }
       if (snap.showSubscriptionModal) {
@@ -2332,16 +2440,20 @@ export default function App() {
       }
 
       // 4. Step back to the previous section if navigated from another section
-      inWorkspaceHistoryRef.current = false;
       const returnEntry = peekNavEntry();
       if (returnEntry && !returnEntry.showStartScreen && returnEntry.section) {
         const popped = popNavEntry();
         if (popped && popped.section) {
-          setActiveWorkName(popped.activeWorkName ?? SECTION_NAMES_AR[popped.section]);
-          executeNavigation({ type: 'section', section: popped.section }, true);
+          restoreNavEntry(popped, true);
+          if (!fromNative) {
+            pushGuard(`return_${popped.section}`, true);
+          } else {
+            inWorkspaceHistoryRef.current = true;
+          }
           return;
         }
       }
+      inWorkspaceHistoryRef.current = false;
 
       // 5. Return to Home (with unsaved changes confirmation if modified)
       if (snap.hasUnsavedChanges) {
@@ -2371,7 +2483,7 @@ export default function App() {
         delete win.__kahrabjiOnNativeBack;
       }
     };
-  }, [executeNavigation]);
+  }, [executeNavigation, restoreNavEntry]);
 
   const handleExitSaveAndContinue = () => {
     if (!pendingNavigation) return;
@@ -2524,10 +2636,20 @@ export default function App() {
 
   const handleOpenMathCalcSection = useCallback(() => {
     if (!showStartScreen && activeSection === 'math_calc') {
+      const caller = peekNavEntry();
+      if (caller && !caller.showStartScreen && caller.section) {
+        const popped = popNavEntry();
+        if (popped?.section) {
+          restoreNavEntry(popped, true);
+          return;
+        }
+      }
       requestNavigation({ type: 'home', tab: bottomTab });
       return;
     }
     if (showStartScreen) {
+      clearNavStack();
+      activeClientKeyRef.current = null;
       activeProjectIdRef.current = null;
       activeProjectNameRef.current = null;
       activeCustomerNameRef.current = null;
@@ -2546,9 +2668,28 @@ export default function App() {
         }
       }
     } else {
+      pushNavEntry({
+        showStartScreen: false,
+        bottomTab,
+        section: activeSection,
+        activeWorkName: activeWorkName ?? SECTION_NAMES_AR[activeSection],
+        clientKey: activeSection === 'clients' ? activeClientKeyRef.current : undefined,
+      });
       requestNavigation({ type: 'section', section: 'math_calc' });
     }
-  }, [showStartScreen, activeSection, bottomTab, requestNavigation]);
+  }, [showStartScreen, activeSection, activeWorkName, bottomTab, requestNavigation, restoreNavEntry]);
+
+  const pushCurrentBeforeFabJump = (targetSection: AppSectionId) => {
+    if (!showStartScreen && activeSection !== targetSection) {
+      pushNavEntry({
+        showStartScreen: false,
+        bottomTab,
+        section: activeSection,
+        activeWorkName: activeWorkName ?? SECTION_NAMES_AR[activeSection],
+        clientKey: activeSection === 'clients' ? activeClientKeyRef.current : undefined,
+      });
+    }
+  };
 
   const handleQuickFabAction = (action: QuickFabActionId) => {
     switch (action) {
@@ -2562,12 +2703,15 @@ export default function App() {
         handleOpenRecycleBin('all');
         return;
       case 'points':
+        pushCurrentBeforeFabJump('points');
         handleStartLaunch({ section: 'points', mode: 'new' });
         return;
       case 'new_debt':
+        pushCurrentBeforeFabJump('ledger');
         handleStartLaunch({ section: 'ledger', mode: 'new' });
         return;
       case 'home_loads':
+        pushCurrentBeforeFabJump('calculator');
         baselineJsonRef.current = null;
         baselineSnapshotRef.current = null;
         setHasUnsavedChanges(false);
@@ -2608,6 +2752,7 @@ export default function App() {
         }
         return;
       case 'notes_section':
+        pushCurrentBeforeFabJump('notes');
         handleStartLaunch({ section: 'notes', mode: 'resume' });
         return;
       case 'calculator':
@@ -2619,6 +2764,7 @@ export default function App() {
       case 'solar':
       case 'circuits':
       case 'plc':
+        pushCurrentBeforeFabJump(action);
         handleStartLaunch({ section: action, mode: 'resume' });
         return;
     }
@@ -2667,7 +2813,9 @@ export default function App() {
           onToggleFavoriteSection={handleToggleFavoriteSection}
           onToggleFavoriteProject={handleToggleFavoriteProject}
           authUser={authUser}
+          emailVerified={emailVerified}
           authReady={authReady}
+          onOpenAccountModal={() => setShowAccountModal(true)}
           onSignInGoogle={handleSignInGoogle}
           onSignOut={handleSignOut}
           onSaveOwnerCloudProfile={handleSaveOwnerCloudProfile}
@@ -2710,8 +2858,7 @@ export default function App() {
                   if (caller && !caller.showStartScreen && caller.section) {
                     const popped = popNavEntry();
                     if (popped?.section) {
-                      setActiveWorkName(popped.activeWorkName ?? SECTION_NAMES_AR[popped.section]);
-                      requestNavigation({ type: 'section', section: popped.section });
+                      restoreNavEntry(popped, true);
                       return;
                     }
                   }
@@ -2721,7 +2868,11 @@ export default function App() {
                 aria-label={peekNavEntry()?.section ? 'الرجوع للقسم السابق' : 'العودة للشاشة الرئيسية'}
                 className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-blue-50 dark:bg-[#2a313c] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#394252] text-blue-700 dark:text-blue-300 transition-colors cursor-pointer shrink-0"
               >
-                <Home className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                {peekNavEntry()?.section ? (
+                  <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                ) : (
+                  <Home className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                )}
               </button>
               <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white truncate">
                 {headerDisplayTitle}
@@ -3524,12 +3675,16 @@ export default function App() {
           recentProjects={recentProjects}
           favoriteProjectIds={favoriteProjectIds}
           onToggleFavoriteProject={(id) => handleToggleFavoriteProject(id)}
+          onActiveClientChange={(key) => {
+            activeClientKeyRef.current = key;
+          }}
           onOpenProject={(proj) => {
             pushNavEntry({
               showStartScreen: false,
               bottomTab,
               section: 'clients',
               activeWorkName: SECTION_NAMES_AR.clients,
+              clientKey: activeClientKeyRef.current,
             });
             handleStartLaunch({
               section: proj.section,
@@ -3543,6 +3698,7 @@ export default function App() {
               bottomTab,
               section: 'clients',
               activeWorkName: SECTION_NAMES_AR.clients,
+              clientKey: activeClientKeyRef.current,
             });
             setInitialInventoryProjectId(inventoryProjectId);
             setActiveWorkName(SECTION_NAMES_AR.inventory);
@@ -3555,6 +3711,16 @@ export default function App() {
               saveCustomFaults(next);
               return next;
             });
+          }}
+          onNoteAdded={(note) => {
+            setNotesList((prev) => {
+              const next = [note, ...prev.filter((n) => n.id !== note.id)];
+              saveNotes(next);
+              return next;
+            });
+          }}
+          onEditNote={(note) => {
+            setQuickNoteModal({ open: true, note, template: null });
           }}
           onDeleteProject={(id) => {
             const target = recentProjects.find((x) => x.id === id);
@@ -3574,8 +3740,7 @@ export default function App() {
           onReturnToCaller={() => {
             const caller = popNavEntry();
             if (caller?.section) {
-              setActiveWorkName(caller.activeWorkName ?? SECTION_NAMES_AR[caller.section]);
-              setActiveSection(caller.section);
+              restoreNavEntry(caller, true);
             } else {
               requestNavigation({ type: 'home' });
             }
@@ -4483,6 +4648,31 @@ export default function App() {
           onSubscriptionUpdated={(rec) => setSubscriptionRecord(rec)}
           onSignInGoogle={handleSignInGoogle}
           onClose={() => setShowSubscriptionModal(false)}
+        />
+      )}
+
+      {/* Account Auth & Cloud Backup Modal */}
+      {showAccountModal && (
+        <AccountAuthModal
+          authUser={authUser}
+          emailVerified={emailVerified}
+          isSubscribed={isSubscriptionValid(subscriptionRecord)}
+          initialVerificationError={initialVerificationError}
+          onClearInitialVerificationError={() => setInitialVerificationError(null)}
+          onVerificationChanged={(user, verified) => {
+            setAuthUser(user);
+            setEmailVerified(verified);
+            if (!user) {
+              verifiedCloudSyncUidRef.current = null;
+              setSubscriptionRecord(null);
+            }
+          }}
+          onBackupRestored={() => {
+            setRecentProjects(loadSavedProjects());
+            setFavoriteSections(loadFavoriteSections());
+            setFavoriteProjectIds(loadFavoriteProjectIds());
+          }}
+          onClose={() => setShowAccountModal(false)}
         />
       )}
 

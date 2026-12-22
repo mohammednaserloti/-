@@ -9,7 +9,7 @@ export const USER_ROLE_LABELS_AR: Record<UserRole, string> = {
 };
 
 export const USER_ROLE_DESCRIPTIONS_AR: Record<UserRole, string> = {
-  electrician: 'حاسبة النقاط، المخططات، الديون، الزبائن، الجرد والظهور بدليل الكهربائيين',
+  electrician: 'حاسبة النقاط، المخططات، الديون، الزبائن، جرد المواد والظهور بدليل الكهربائيين',
   company: 'جرد الشركة، نشر المواد بالسوق، إدارة الإعلانات والطلبات الواردة',
   homeowner: 'تصفح السوق والكهربائيين، حاسبة تكلفة، حاسبة شمسية مبسطة وطلب كهربائي',
 };

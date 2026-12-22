@@ -104,7 +104,7 @@ jobs:
               raise SystemExit("Could not detect package name in MainActivity.java")
           pkg = pkg_match.group(1)
 
-          for plugin_file in ["InAppUpdaterPlugin.java", "NativeGoogleAuthPlugin.java", "NativeBackButtonPlugin.java"]:
+          for plugin_file in ["InAppUpdaterPlugin.java", "NativeGoogleAuthPlugin.java", "NativeBackButtonPlugin.java", "NativeFileSharePlugin.java"]:
               with open(f"capacitor-plugins/android/{plugin_file}", "r", encoding="utf-8") as f:
                   plugin_src = f.read()
               plugin_src = re.sub(r"^\s*package\s+[\w.]+\s*;", f"package {pkg};", plugin_src, count=1, flags=re.MULTILINE)
@@ -119,6 +119,8 @@ jobs:
               register_snippet += "registerPlugin(NativeGoogleAuthPlugin.class);\n        "
           if "registerPlugin(NativeBackButtonPlugin.class)" not in main_src:
               register_snippet += "registerPlugin(NativeBackButtonPlugin.class);\n        "
+          if "registerPlugin(NativeFileSharePlugin.class)" not in main_src:
+              register_snippet += "registerPlugin(NativeFileSharePlugin.class);\n        "
           if register_snippet:
               if "super.onCreate(savedInstanceState);" not in main_src:
                   raise SystemExit("super.onCreate(savedInstanceState) not found in MainActivity.java")
@@ -138,6 +140,24 @@ jobs:
               if "</manifest>" not in manifest_src:
                   raise SystemExit("</manifest> not found in AndroidManifest.xml")
               manifest_src = manifest_src.replace("</manifest>", f"    {perm_line}\n</manifest>", 1)
+
+          legacy_storage_perm = '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />'
+          if 'android.permission.WRITE_EXTERNAL_STORAGE' not in manifest_src:
+              manifest_src = manifest_src.replace("</manifest>", f"    {legacy_storage_perm}\n</manifest>", 1)
+
+          camera_perm = '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />'
+          if 'android.permission.CAMERA' not in manifest_src:
+              manifest_src = manifest_src.replace("</manifest>", f"    {camera_perm}\n</manifest>", 1)
+
+          queries_block = '''    <queries>
+              <package android:name="com.whatsapp" />
+              <package android:name="com.whatsapp.w4b" />
+              <package android:name="org.telegram.messenger" />
+              <package android:name="org.telegram.messenger.web" />
+              <package android:name="org.thunderdog.challegram" />
+          </queries>'''
+          if 'org.telegram.messenger' not in manifest_src:
+              manifest_src = manifest_src.replace("</manifest>", f"{queries_block}\n</manifest>", 1)
 
           auth_filter = '''            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -160,8 +180,11 @@ jobs:
               cache_entry = '<cache-path name="apk_updates" path="apk_updates/" />'
               if cache_entry not in paths_src and "</paths>" in paths_src:
                   paths_src = paths_src.replace("</paths>", f"    {cache_entry}\n</paths>", 1)
-                  with open(paths_path, "w", encoding="utf-8") as f:
-                      f.write(paths_src)
+              share_entry = '<cache-path name="shared_exports" path="shared_exports/" />'
+              if share_entry not in paths_src and "</paths>" in paths_src:
+                  paths_src = paths_src.replace("</paths>", f"    {share_entry}\n</paths>", 1)
+              with open(paths_path, "w", encoding="utf-8") as f:
+                  f.write(paths_src)
 
           # Add native Android Credential Manager + Google Sign-In dependencies for in-app email picker
           app_gradle_path = "android/app/build.gradle"

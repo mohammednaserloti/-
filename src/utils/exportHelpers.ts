@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { DebtEntry } from '../components/DebtLedgerWorkspace';
 import { APP_NAME, getBrandingFooterText } from '../config/branding';
 import { loadWorkshopSettings } from './workshopSettings';
@@ -56,6 +57,8 @@ export interface ExportFeedbackDetail {
   showQuickShare?: boolean;
   onReshare?: () => void;
   onRedownload?: () => void;
+  onShareWhatsApp?: () => void;
+  onShareTelegram?: () => void;
 }
 
 export function emitExportFeedback(detail: ExportFeedbackDetail): void {
@@ -81,67 +84,92 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-interface CapacitorFilesystemLike {
-  writeFile: (opts: {
-    path: string;
-    data: string;
-    directory: string;
-    recursive?: boolean;
-  }) => Promise<{ uri?: string }>;
-}
-
-interface CapacitorShareLike {
-  share: (opts: {
+interface NativeFileSharePlugin {
+  saveFile: (opts: {
+    base64: string;
+    fileName: string;
+    mimeType: string;
+  }) => Promise<{ saved: boolean; uri?: string; location?: string }>;
+  shareFile: (opts: {
+    base64: string;
+    fileName: string;
+    mimeType: string;
     title?: string;
     text?: string;
-    url?: string;
-    files?: string[];
-    dialogTitle?: string;
-  }) => Promise<unknown>;
+    target?: 'system' | 'whatsapp' | 'telegram';
+  }) => Promise<{ shared: boolean; targetUsed?: string }>;
+  openExternalShareApp: (opts: {
+    target: 'whatsapp' | 'telegram';
+    text: string;
+  }) => Promise<{ opened: boolean }>;
 }
 
-function getCapacitorPlugins(): {
-  isNative: boolean;
-  filesystem?: CapacitorFilesystemLike;
-  share?: CapacitorShareLike;
-} {
-  if (typeof window === 'undefined') return { isNative: false };
-  const cap = (
-    window as unknown as {
-      Capacitor?: {
-        isNativePlatform?: () => boolean;
-        Plugins?: {
-          Filesystem?: CapacitorFilesystemLike;
-          Share?: CapacitorShareLike;
-        };
-      };
-    }
-  ).Capacitor;
-  return {
-    isNative: Boolean(cap?.isNativePlatform?.()),
-    filesystem: cap?.Plugins?.Filesystem,
-    share: cap?.Plugins?.Share,
-  };
+const NativeFileShare = registerPlugin<NativeFileSharePlugin>('NativeFileShare');
+
+function pdfToStrictBlob(pdf: jsPDF): Blob {
+  const buffer = pdf.output('arraybuffer');
+  return new Blob([buffer], { type: 'application/pdf' });
 }
 
-async function saveBlobDirectly(blob: Blob, fileName: string): Promise<'saved_native' | 'downloaded'> {
-  const { isNative, filesystem } = getCapacitorPlugins();
-  if (isNative && filesystem) {
+function isMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+}
+
+export async function openExternalShareText(
+  target: 'whatsapp' | 'telegram',
+  text: string
+): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
     try {
-      const base64 = await blobToBase64(blob);
-      await filesystem.writeFile({
-        path: `Workshop/${fileName}`,
-        data: base64,
-        directory: 'DOCUMENTS',
-        recursive: true,
-      });
-      return 'saved_native';
+      await NativeFileShare.openExternalShareApp({ target, text });
+      return;
     } catch {
-      // Fallback to browser blob download
+      // Fallback below
     }
   }
 
-  const url = URL.createObjectURL(blob);
+  const encoded = encodeURIComponent(text);
+  if (target === 'telegram') {
+    if (isMobileBrowser()) {
+      window.location.href = `tg://msg?text=${encoded}`;
+      return;
+    }
+    window.open(`https://t.me/share/url?url=&text=${encoded}`, '_blank', 'noopener,noreferrer');
+    return;
+  }
+
+  if (isMobileBrowser()) {
+    window.location.href = `whatsapp://send?text=${encoded}`;
+    return;
+  }
+  window.open(`https://wa.me/?text=${encoded}`, '_blank', 'noopener,noreferrer');
+}
+
+async function saveBlobDirectly(
+  blob: Blob,
+  fileName: string,
+  mimeType = blob.type || 'application/octet-stream'
+): Promise<{ mode: 'saved_native' | 'downloaded'; location?: string }> {
+  const strictBlob = blob.type === mimeType ? blob : new Blob([blob], { type: mimeType });
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const base64 = await blobToBase64(strictBlob);
+      const res = await NativeFileShare.saveFile({
+        base64,
+        fileName,
+        mimeType,
+      });
+      if (res?.saved) {
+        return { mode: 'saved_native', location: res.location };
+      }
+    } catch {
+      // Fallback to browser download below
+    }
+  }
+
+  const url = URL.createObjectURL(strictBlob);
   const a = document.createElement('a');
   a.href = url;
   a.download = fileName;
@@ -150,48 +178,44 @@ async function saveBlobDirectly(blob: Blob, fileName: string): Promise<'saved_na
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-  return 'downloaded';
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return { mode: 'downloaded' };
 }
 
-async function shareBlobNativeOrWeb(
+export async function shareBlobNativeOrWeb(
   blob: Blob,
   fileName: string,
   mimeType: string,
   title: string,
   text?: string,
-  autoDownloadFallback = true
+  autoDownloadFallback = true,
+  target: 'system' | 'whatsapp' | 'telegram' = 'system'
 ): Promise<'shared' | 'downloaded' | 'ready'> {
-  const { isNative, filesystem, share } = getCapacitorPlugins();
-  if (isNative && filesystem && share) {
+  const strictBlob = blob.type === mimeType ? blob : new Blob([blob], { type: mimeType });
+
+  if (Capacitor.isNativePlatform()) {
     try {
-      const base64 = await blobToBase64(blob);
-      const written = await filesystem.writeFile({
-        path: fileName,
-        data: base64,
-        directory: 'CACHE',
-        recursive: true,
+      const base64 = await blobToBase64(strictBlob);
+      await NativeFileShare.shareFile({
+        base64,
+        fileName,
+        mimeType,
+        title,
+        text: text || '',
+        target,
       });
-      if (written?.uri) {
-        await share.share({
-          title,
-          text,
-          files: [written.uri],
-          dialogTitle: 'مشاركة الملف',
-        });
-        return 'shared';
-      }
+      return 'shared';
     } catch {
-      // Fallback to web share / download
+      // Fall through to Web Share / download fallback
     }
   }
 
   try {
-    const file = new File([blob], fileName, { type: mimeType });
+    const file = new File([strictBlob], fileName, { type: mimeType });
     if (
       typeof navigator !== 'undefined' &&
       typeof navigator.share === 'function' &&
-      (!navigator.canShare || navigator.canShare({ files: [file] }))
+      (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] }))
     ) {
       await navigator.share({ title, text, files: [file] });
       return 'shared';
@@ -202,11 +226,20 @@ async function shareBlobNativeOrWeb(
     }
   }
 
-  if (!autoDownloadFallback) {
-    return 'ready';
+  if (autoDownloadFallback) {
+    await saveBlobDirectly(strictBlob, fileName, mimeType);
+    if (target === 'whatsapp' || target === 'telegram') {
+      emitExportFeedback({
+        phase: 'done',
+        fileName,
+        message:
+          'تم تنزيل الملف بالهاتف — المتصفح لا يدعم إرفاق PDF مباشرة، أرفقه من التنزيلات داخل التطبيق',
+        showQuickShare: false,
+      });
+    }
+    return 'downloaded';
   }
-  await saveBlobDirectly(blob, fileName);
-  return 'downloaded';
+  return 'ready';
 }
 
 export const PAPER_DIMENSIONS = {
@@ -215,26 +248,41 @@ export const PAPER_DIMENSIONS = {
 } as const;
 
 export function downloadPdfBlob(pdf: jsPDF, fileName: string): void {
-  const safeFileName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
+  const safeFileName = (fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`)
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .trim();
   try {
-    const blob = pdf.output('blob');
-    void saveBlobDirectly(blob, safeFileName).then((mode) => {
+    const blob = pdfToStrictBlob(pdf);
+    const shareText = `${safeFileName}\n${DESIGNER_FOOTER_TEXT}`;
+    void saveBlobDirectly(blob, safeFileName, 'application/pdf').then((result) => {
       emitExportFeedback({
         phase: 'done',
         fileName: safeFileName,
-        message: mode === 'saved_native' ? 'تم حفظ PDF في المستندات' : 'تم حفظ PDF بالهاتف',
+        message:
+          result.mode === 'saved_native'
+            ? 'تم حفظ PDF في التنزيلات (Downloads/Kahrabji)'
+            : 'تم تنزيل ملف PDF بالهاتف',
         showQuickShare: true,
-        shareText: `${safeFileName}\n${DESIGNER_FOOTER_TEXT}`,
+        shareText,
         onRedownload: () => {
-          void saveBlobDirectly(blob, safeFileName);
+          void saveBlobDirectly(blob, safeFileName, 'application/pdf');
         },
         onReshare: () => {
-          void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', safeFileName, DESIGNER_FOOTER_TEXT);
+          void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', safeFileName, DESIGNER_FOOTER_TEXT, true, 'system');
+        },
+        onShareWhatsApp: () => {
+          void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', safeFileName, DESIGNER_FOOTER_TEXT, true, 'whatsapp');
+        },
+        onShareTelegram: () => {
+          void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', safeFileName, DESIGNER_FOOTER_TEXT, true, 'telegram');
         },
       });
     });
-  } catch {
-    pdf.save(safeFileName);
+  } catch (err) {
+    emitExportFeedback({
+      phase: 'error',
+      message: err instanceof Error ? err.message : 'تعذر تنزيل ملف PDF',
+    });
   }
 }
 
@@ -258,10 +306,16 @@ export async function shareOrDownloadDataUrl(
     showQuickShare: true,
     shareText: text || `${title} — ${DESIGNER_FOOTER_TEXT}`,
     onRedownload: () => {
-      void saveBlobDirectly(file, fileName);
+      void saveBlobDirectly(file, fileName, 'image/png');
     },
     onReshare: () => {
-      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, false);
+      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, true, 'system');
+    },
+    onShareWhatsApp: () => {
+      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, true, 'whatsapp');
+    },
+    onShareTelegram: () => {
+      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, true, 'telegram');
     },
   });
   return 'ready';
@@ -274,19 +328,37 @@ export async function shareOrDownloadPdf(
   text?: string,
   _autoDownloadFallback = true
 ): Promise<'shared' | 'downloaded' | 'ready'> {
-  const safeFileName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
-  const blob = pdf.output('blob');
+  const safeFileName = (fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`)
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .trim();
+  const blob = pdfToStrictBlob(pdf);
   emitExportFeedback({
     phase: 'done',
     fileName: safeFileName,
-    message: 'اختر طريقة المشاركة',
+    message: 'اختر طريقة إرسال ملف PDF',
     showQuickShare: true,
     shareText: text || `${title} — ${DESIGNER_FOOTER_TEXT}`,
     onRedownload: () => {
-      void saveBlobDirectly(blob, safeFileName);
+      void saveBlobDirectly(blob, safeFileName, 'application/pdf').then((result) => {
+        emitExportFeedback({
+          phase: 'done',
+          fileName: safeFileName,
+          message:
+            result.mode === 'saved_native'
+              ? 'تم حفظ PDF في التنزيلات (Downloads/Kahrabji)'
+              : 'تم تنزيل ملف PDF بالهاتف',
+          showQuickShare: false,
+        });
+      });
     },
     onReshare: () => {
-      void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, false);
+      void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, true, 'system');
+    },
+    onShareWhatsApp: () => {
+      void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, true, 'whatsapp');
+    },
+    onShareTelegram: () => {
+      void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, true, 'telegram');
     },
   });
   return 'ready';

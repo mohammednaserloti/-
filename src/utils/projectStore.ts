@@ -45,7 +45,7 @@ const PROJECTS_STORAGE_KEY = 'electrician_saved_projects_v1';
 const CLIENTS_META_STORAGE_KEY = 'electrician_clients_meta_v1';
 
 export const SECTION_NAMES_AR: Record<AppSectionId, string> = {
-  circuits: 'الدوائر الكهربائية',
+  circuits: 'تعلم الكهرباء',
   plc: 'التحكم PLC',
   solar: 'الطاقة الشمسية',
   points: 'حاسبة النقاط',
@@ -54,7 +54,7 @@ export const SECTION_NAMES_AR: Record<AppSectionId, string> = {
   ledger: 'الديون والحسابات',
   clients: 'ملفات الزبائن',
   panel: 'لوحة توزيع',
-  inventory: 'الجرد',
+  inventory: 'جرد المواد',
   notes: 'الملاحظات',
   faults: 'الأعطال الكهربائية',
   math_calc: 'الحاسبة الرياضية',
@@ -134,6 +134,63 @@ export function saveClientProfiles(list: ClientProfileMeta[]): void {
   } catch {
     // ignore
   }
+}
+
+export function loadAllSavedCustomerNames(savedProjects?: SavedProjectMeta[]): string[] {
+  const byKey = new Map<string, string>();
+  const add = (raw?: string | null) => {
+    const clean = raw?.trim();
+    if (!clean) return;
+    const key = normalizeCustomerKey(clean);
+    if (!key || byKey.has(key)) return;
+    byKey.set(key, clean);
+  };
+
+  for (const prof of loadClientProfiles()) {
+    add(prof.nameAr);
+  }
+
+  const projects = savedProjects ?? loadSavedProjects();
+  for (const proj of projects) {
+    add(proj.customerName);
+    if (
+      !proj.customerName?.trim() &&
+      (proj.section === 'points' || proj.section === 'ceiling' || proj.section === 'calculator')
+    ) {
+      add(proj.nameAr);
+    }
+  }
+
+  try {
+    const rawInv = localStorage.getItem('electrician_inventory_projects_v1');
+    if (rawInv) {
+      const parsedInv = JSON.parse(rawInv);
+      if (Array.isArray(parsedInv)) {
+        for (const inv of parsedInv as { customerName?: string }[]) {
+          add(inv?.customerName);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const rawDebt = localStorage.getItem('electrician_debt_ledger_v1');
+    if (rawDebt) {
+      const parsedDebt = JSON.parse(rawDebt);
+      const list = Array.isArray(parsedDebt) ? parsedDebt : parsedDebt?.entries;
+      if (Array.isArray(list)) {
+        for (const d of list as { personName?: string }[]) {
+          add(d?.personName);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b, 'ar'));
 }
 
 export function renameCustomerInProjects(

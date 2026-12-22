@@ -20,28 +20,46 @@ const HEAVY_DC_CABLES_MM2 = [
   { mm2: 95, maxA: 260 },
 ];
 
+export function resolveLoadHours(item: SolarLoadItem): { dayH: number; nightH: number; totalH: number } {
+  const hasSplit = item.dayHours !== undefined || item.nightHours !== undefined;
+  if (hasSplit) {
+    const dayH = Math.max(0, Number(item.dayHours ?? 0));
+    const nightH = Math.max(0, Number(item.nightHours ?? 0));
+    return { dayH, nightH, totalH: dayH + nightH };
+  }
+  const fallbackTotal = Math.max(0, Number(item.hoursPerDay ?? 0));
+  const dayH = Number((fallbackTotal * 0.4).toFixed(1));
+  const nightH = Number((fallbackTotal - dayH).toFixed(1));
+  return { dayH, nightH, totalH: fallbackTotal };
+}
+
 export function calculateSolarSystem(
   loads: SolarLoadItem[],
   assumptions: SolarAssumptions
 ): SolarSizingResult {
-  // 1. Daily Energy & Peak Powers
-  let dailyEnergyWh = 0;
+  // 1. Daytime, Nighttime & Daily Energy + Peak Running / Starting Surge Power
+  let dayEnergyWh = 0;
+  let nightEnergyWh = 0;
   let peakRunningWatts = 0;
   let maxSurgeExtraWatts = 0;
 
   for (const item of loads) {
-    const qty = Math.max(0, item.quantity);
-    const w = Math.max(0, item.watts);
-    const h = Math.max(0, item.hoursPerDay);
+    const qty = Math.max(0, Number(item.quantity) || 0);
+    const w = Math.max(0, Number(item.watts) || 0);
+    if (qty === 0 || w === 0) continue;
+
+    const { dayH, nightH } = resolveLoadHours(item);
     const totalItemW = w * qty;
-    dailyEnergyWh += totalItemW * h;
+    dayEnergyWh += totalItemW * dayH;
+    nightEnergyWh += totalItemW * nightH;
     peakRunningWatts += totalItemW;
 
-    // Worst-case motor/compressor starting surge when other loads are running
-    const surgeExtra = w * Math.max(0, item.surgeMultiplier - 1);
+    // Worst-case motor/compressor starting surge when other loads are already running
+    const surgeExtra = w * Math.max(0, (Number(item.surgeMultiplier) || 1) - 1);
     if (surgeExtra > maxSurgeExtraWatts) maxSurgeExtraWatts = surgeExtra;
   }
 
+  const dailyEnergyWh = dayEnergyWh + nightEnergyWh;
   const peakSurgeWatts = peakRunningWatts + maxSurgeExtraWatts;
 
   // 2. System Voltage Selection
@@ -51,24 +69,28 @@ export function calculateSolarSystem(
     else if (peakRunningWatts <= 3500 && dailyEnergyWh <= 9000) effectiveVoltage = 24;
     else effectiveVoltage = 48;
   }
-  // Never let system voltage be smaller than single battery unit voltage
   if (effectiveVoltage < assumptions.batteryVolts) {
     effectiveVoltage = assumptions.batteryVolts;
   }
 
-  // 3. Solar PV Array Sizing
+  // 3. Solar PV Array Sizing (Day loads directly + Night loads through battery charge efficiency)
   const lossFactor = Math.max(0.4, 1 - assumptions.systemLossPercent / 100);
+  const batteryChargeEfficiency = assumptions.batteryType === 'lithium' ? 0.9 : 0.82;
   const sunHours = Math.max(1, assumptions.sunHours);
-  const requiredPvEnergyWh = dailyEnergyWh / lossFactor;
+  const effectiveDailyLoadWh = dayEnergyWh + nightEnergyWh / batteryChargeEfficiency;
+  const requiredPvEnergyWh = effectiveDailyLoadWh / lossFactor;
   const requiredPvWatts = requiredPvEnergyWh / sunHours;
   const panelWatts = Math.max(50, assumptions.panelWatts);
   const panelCount = dailyEnergyWh > 0 ? Math.max(1, Math.ceil(requiredPvWatts / panelWatts)) : 0;
   const totalPvInstalledWatts = panelCount * panelWatts;
 
-  // Smart Series/Parallel string configuration (keeps Voc safely under ~145V for standard 150V MPPT)
+  // Smart Series/Parallel string configuration (keeps Voc under ~145V for standard 150V MPPT)
   let panelsInSeries = 1;
   if (panelCount >= 2) {
-    const maxSeriesUnder150V = Math.max(1, Math.floor(145 / Math.max(20, assumptions.panelVoc * 1.1)));
+    const maxSeriesUnder150V = Math.max(
+      1,
+      Math.floor(145 / Math.max(20, assumptions.panelVoc * 1.1))
+    );
     if (effectiveVoltage === 48) {
       panelsInSeries = Math.min(panelCount, Math.min(3, maxSeriesUnder150V));
     } else if (effectiveVoltage === 24) {
@@ -76,7 +98,6 @@ export function calculateSolarSystem(
     } else {
       panelsInSeries = 1;
     }
-    // Adjust if panelCount isn't cleanly divisible when > 1
     while (panelsInSeries > 1 && panelCount % panelsInSeries !== 0) {
       panelsInSeries--;
     }
@@ -86,31 +107,33 @@ export function calculateSolarSystem(
   const panelImp = panelWatts / Math.max(12, assumptions.panelVmp);
   const arrayImp = panelStringsParallel * panelImp;
 
-  // 4. Battery Bank Sizing
+  // 4. Battery Bank Sizing (sized from NIGHTTIME energy × autonomy nights)
   const dod = Math.max(0.2, Math.min(0.95, assumptions.dodPercent / 100));
   const inverterEff = 0.92;
-  const usableBatteryWh = dailyEnergyWh * Math.max(0.5, assumptions.autonomyDays);
-  const totalBatteryWh = usableBatteryWh / (dod * inverterEff);
+  const autonomyDays = Math.max(0.5, assumptions.autonomyDays);
+  const usableBatteryWh = nightEnergyWh * autonomyDays;
+  const totalBatteryWh = nightEnergyWh > 0 ? usableBatteryWh / (dod * inverterEff) : 0;
   const totalBatteryAhNeeded = totalBatteryWh / effectiveVoltage;
 
   const batteriesInSeries = Math.max(1, effectiveVoltage / assumptions.batteryVolts);
   const singleBattAh = Math.max(20, assumptions.batteryAh);
   const batteryStringsParallel =
-    dailyEnergyWh > 0 ? Math.max(1, Math.ceil(totalBatteryAhNeeded / singleBattAh)) : 0;
+    nightEnergyWh > 0 ? Math.max(1, Math.ceil(totalBatteryAhNeeded / singleBattAh)) : 0;
   const batteryCount = batteriesInSeries * batteryStringsParallel;
   const totalBatteryInstalledAh = batteryStringsParallel * singleBattAh;
 
-  // 5. Inverter Sizing
-  const inverterTargetW = Math.max(peakRunningWatts * 1.25, peakSurgeWatts * 0.75);
+  // 5. Inverter Sizing (Continuous Running + Starting Surge margin)
+  const inverterContinuousTargetW = Math.max(peakRunningWatts * 1.25, peakSurgeWatts * 0.75);
   const recommendedInverterW =
-    dailyEnergyWh > 0
-      ? STANDARD_INVERTERS_W.find((w) => w >= inverterTargetW) ??
-        Math.ceil(inverterTargetW / 1000) * 1000
+    peakRunningWatts > 0
+      ? STANDARD_INVERTERS_W.find((w) => w >= inverterContinuousTargetW) ??
+        Math.ceil(inverterContinuousTargetW / 1000) * 1000
       : 0;
   const recommendedInverterKva = Number((recommendedInverterW / 1000 / 0.8).toFixed(1));
 
   // 6. MPPT Charge Controller Sizing
-  const mpptMinAmps = totalPvInstalledWatts > 0 ? (totalPvInstalledWatts / effectiveVoltage) * 1.2 : 0;
+  const mpptMinAmps =
+    totalPvInstalledWatts > 0 ? (totalPvInstalledWatts / effectiveVoltage) * 1.2 : 0;
   const recommendedMpptAmps =
     totalPvInstalledWatts > 0
       ? STANDARD_MPPT_A.find((a) => a >= mpptMinAmps) ?? Math.ceil(mpptMinAmps / 10) * 10
@@ -123,10 +146,11 @@ export function calculateSolarSystem(
   const pvCableOption =
     IEC_CABLES.find((c) => c.mm2 >= 4 && c.maxAmps >= pvDcBreakerA) ??
     IEC_CABLES[IEC_CABLES.length - 1];
-  // Check DC PV voltage drop over length
   const pvVoltage = panelsInSeries * assumptions.panelVmp;
   const pvDropRatio =
-    pvVoltage > 0 ? (2 * 0.0178 * assumptions.pvCableLengthM * arrayImp) / (pvCableOption.mm2 * pvVoltage) : 0;
+    pvVoltage > 0
+      ? (2 * 0.0178 * assumptions.pvCableLengthM * arrayImp) / (pvCableOption.mm2 * pvVoltage)
+      : 0;
   const pvCableMm2 =
     pvDropRatio > 0.03
       ? IEC_CABLES.find((c) => c.mm2 > pvCableOption.mm2)?.mm2 ?? pvCableOption.mm2
@@ -149,10 +173,10 @@ export function calculateSolarSystem(
     warnings.push({
       id: 'warn_12v_high_power',
       severity: 'error',
-      titleAr: 'تنبيه: نظام 12V غير مناسب لهذه القدرة العالية!',
-      detailAr: `قدرة الأحمال (${peakRunningWatts}W) تسحب أكثر من ${Math.round(
+      titleAr: 'تنبيه: نظام 12V غير مناسب لهاي القدرة العالية',
+      detailAr: `الأحمال (${Math.round(peakRunningWatts)}W) تسحب تقريباً ${Math.round(
         maxBattCurrentA
-      )} أمبير من البطاريات على 12 فولت. يُنصح برفع جهد النظام إلى 24V أو 48V لتقليل سماكة الأسلاك والفاقد.`,
+      )} أمبير من البطاريات على 12V. الأفضل ترفع جهد النظام إلى 24V أو 48V لتقليل سماكة الأسلاك والخسائر.`,
     });
   }
   if (batteryStringsParallel > 4) {
@@ -160,7 +184,7 @@ export function calculateSolarSystem(
       id: 'warn_parallel_batts',
       severity: 'warning',
       titleAr: 'كثرة صفوف البطاريات على التوازي',
-      detailAr: `لديك ${batteryStringsParallel} صفوف بطاريات على التوازي. يفضّل استخدام بطاريات بسعة أكبر أو رفع جهد النظام إلى 48V لتقليل عدد الوصلات وضمان توازن الشحن.`,
+      detailAr: `عندك ${batteryStringsParallel} صفوف بطاريات توازي. الأفضل بطاريات سعتها أكبر أو رفع جهد النظام إلى 48V حتى يقل عدد الربط ويكون الشحن متوازن.`,
     });
   }
   if (arrayVoc > 135) {
@@ -168,58 +192,85 @@ export function calculateSolarSystem(
       id: 'warn_high_voc',
       severity: 'warning',
       titleAr: 'انتبه لجهد الدائرة المفتوحة (Voc)',
-      detailAr: `جهد الألواح المفتوح وصل إلى ${arrayVoc.toFixed(
+      detailAr: `جهد الألواح المفتوح وصل ${arrayVoc.toFixed(
         0
-      )}V. تأكد أن منظم الشحن MPPT يتحمل جهد دخل أعلى من ${Math.ceil(arrayVoc * 1.15)}V في الأجواء الباردة.`,
+      )}V. تأكد إن منظم الشحن MPPT يتحمل جهد دخل أعلى من ${Math.ceil(arrayVoc * 1.15)}V بالشتاء.`,
+    });
+  }
+  if (dayEnergyWh > 0 && nightEnergyWh === 0) {
+    warnings.push({
+      id: 'warn_no_night_load',
+      severity: 'warning',
+      titleAr: 'ماكو أحمال ليلية مدخلة',
+      detailAr: 'كل الساعات المحددة نهارية، لهذا سعة البطاريات طلعت 0 Ah. إذا تحتاج تشغيل بالليل أضف ساعات ليلية للأجهزة.',
     });
   }
 
-  // 9. Simplified Arabic Step-by-step Formulas
+  // 9. Clear Step-by-step Equations (with live numbers)
   const steps: SolarStepExplanation[] = [
     {
       id: 'step_energy',
-      titleAr: '١. حساب الاستهلاك اليومي للطاقة (واط.ساعة)',
-      formulaLtr: 'E_daily = Σ (Watts × Qty × Hours)',
-      substitutionLtr: `E_daily = ${Math.round(dailyEnergyWh)} Wh/day (${(
-        dailyEnergyWh / 1000
-      ).toFixed(2)} kWh)`,
-      noteAr: 'نضرب قدرة كل جهاز بعدده وبساعات تشغيله في اليوم ثم نجمعهم.',
+      titleAr: '1. حساب الاستهلاك النهاري والليلي (Wh)',
+      formulaLtr: 'E_day = Σ(W × Qty × H_day)  |  E_night = Σ(W × Qty × H_night)',
+      substitutionLtr: `E_day = ${Math.round(dayEnergyWh)} Wh  |  E_night = ${Math.round(
+        nightEnergyWh
+      )} Wh  |  Total = ${Math.round(dailyEnergyWh)} Wh (${(dailyEnergyWh / 1000).toFixed(2)} kWh)`,
+      noteAr: 'نفصل ساعات النهار عن الليل لأن حمل الليل ينخزن بالبطارية بينما حمل النهار يشتغل مباشرة من الشمس.',
     },
     {
       id: 'step_pv',
-      titleAr: '٢. حساب قدرة وعدد الألواح الشمسية',
-      formulaLtr: 'N_panels = (E_daily ÷ (1 - Loss) ÷ SunHours) ÷ Panel_W',
-      substitutionLtr: `(${Math.round(dailyEnergyWh)} ÷ ${lossFactor.toFixed(
+      titleAr: '2. حساب عدد الألواح الشمسية',
+      formulaLtr: 'N_panels = [(E_day + E_night ÷ η_bat) ÷ (1 - Loss) ÷ SunHours] ÷ Panel_W',
+      substitutionLtr: `[(${Math.round(dayEnergyWh)} + ${Math.round(
+        nightEnergyWh
+      )} ÷ ${batteryChargeEfficiency.toFixed(2)}) ÷ ${lossFactor.toFixed(
         2
-      )} ÷ ${sunHours}h) ÷ ${panelWatts}W = ${panelCount} panels`,
-      noteAr: `بعد تعويض فاقد النظام (${assumptions.systemLossPercent}%) وقسمة الناتج على ${sunHours} ساعات ذروة شمسية.`,
+      )} ÷ ${sunHours}h] ÷ ${panelWatts}W = ${panelCount} panels`,
+      noteAr: `يحسب كفاءة شحن البطارية (${Math.round(
+        batteryChargeEfficiency * 100
+      )}%) وفاقد النظام (${assumptions.systemLossPercent}%) على ${sunHours} ساعات ذروة شمسية.`,
     },
     {
       id: 'step_batt',
-      titleAr: '٣. حساب سعة وعدد البطاريات',
-      formulaLtr: 'Ah_total = (E_daily × Days) ÷ (DoD × 0.92 × V_sys)',
-      substitutionLtr: `(${Math.round(dailyEnergyWh)} × ${
-        assumptions.autonomyDays
-      }) ÷ (${dod.toFixed(2)} × 0.92 × ${effectiveVoltage}V) = ${Math.round(
+      titleAr: '3. حساب سعة وعدد البطاريات (من حمل الليل)',
+      formulaLtr: 'Ah_total = (E_night × Nights) ÷ (DoD × 0.92 × V_sys)',
+      substitutionLtr: `(${Math.round(nightEnergyWh)} × ${autonomyDays}) ÷ (${dod.toFixed(
+        2
+      )} × 0.92 × ${effectiveVoltage}V) = ${Math.round(
         totalBatteryAhNeeded
-      )} Ah -> ${batteryCount} pcs`,
-      noteAr: `عمق التفريغ ${assumptions.dodPercent}% يحمي البطارية من التلف السريع ويزيد عمرها.`,
+      )} Ah  →  ${batteryCount} pcs (${batteriesInSeries}S × ${batteryStringsParallel}P)`,
+      noteAr: `عمق التفريغ DoD = ${assumptions.dodPercent}% (${
+        assumptions.batteryType === 'lithium' ? 'ليثيوم' : 'أنبوبية / جل'
+      }) لحماية البطاريات، وكفاءة العاكس 92%.`,
     },
     {
-      id: 'step_inv_mppt',
-      titleAr: '٤. اختيار حجم الإنفرتر ومنظم الشحن MPPT',
+      id: 'step_inv',
+      titleAr: '4. حساب حجم العاكس (الإنفرتر) مع تيار البدء',
+      formulaLtr: 'P_inv ≥ max(P_run × 1.25 , P_surge × 0.75)  |  P_surge = P_run + max_extra',
+      substitutionLtr: `P_run = ${Math.round(peakRunningWatts)}W  |  P_surge = ${Math.round(
+        peakSurgeWatts
+      )}W  →  Target ${Math.round(inverterContinuousTargetW)}W  →  ${recommendedInverterW}W (~${recommendedInverterKva} kVA)`,
+      noteAr: 'نحسب أكبر تيار بدء لمحرك/كمبرسر (ثلاجة، مضخة، مكيف) حتى ما يفصل العاكس لحظة التشغيل.',
+    },
+    {
+      id: 'step_mppt',
+      titleAr: '5. منظم الشحن MPPT',
       formulaLtr: 'I_mppt = (Total_PV_W ÷ V_sys) × 1.2',
-      substitutionLtr: `MPPT = (${totalPvInstalledWatts}W ÷ ${effectiveVoltage}V) × 1.2 = ${Math.round(
+      substitutionLtr: `(${totalPvInstalledWatts}W ÷ ${effectiveVoltage}V) × 1.2 = ${Math.round(
         mpptMinAmps
-      )}A -> ${recommendedMpptAmps}A | Inv = ${recommendedInverterW}W`,
-      noteAr: 'الإنفرتر يُختار أعلى من مجموع الأحمال مع مراعاة تيار بدء الثلاجات والمضخات.',
+      )}A  →  ${recommendedMpptAmps}A`,
+      noteAr: 'يُضاف هامش أمان 20% لمنظم الشحن عند ذروة الإشعاع الشمسي.',
     },
   ];
 
   return {
+    dayEnergyWh,
+    nightEnergyWh,
     dailyEnergyWh,
     peakRunningWatts,
+    maxSurgeExtraWatts,
     peakSurgeWatts,
+    batteryChargeEfficiency,
     effectiveVoltage,
     requiredPvEnergyWh,
     requiredPvWatts,
@@ -236,6 +287,7 @@ export function calculateSolarSystem(
     batteriesInSeries,
     batteryStringsParallel,
     totalBatteryInstalledAh,
+    inverterContinuousTargetW,
     recommendedInverterW,
     recommendedInverterKva,
     mpptMinAmps,

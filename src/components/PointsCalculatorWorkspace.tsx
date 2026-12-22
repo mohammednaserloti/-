@@ -545,9 +545,9 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
         'electrician_inventory_projects_v1',
         JSON.stringify([newInv, ...(Array.isArray(existing) ? existing : [])])
       );
-      showPointsToast(`تم تحويل ${entries.length} بند إلى الجرد بنجاح`);
+      showPointsToast(`تم تحويل ${entries.length} بند إلى جرد المواد بنجاح`);
     } catch {
-      showPointsToast('تعذر التحويل إلى الجرد');
+      showPointsToast('تعذر التحويل إلى جرد المواد');
     }
   };
 

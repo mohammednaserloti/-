@@ -12,6 +12,7 @@ import {
   MicOff,
   Plus,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
@@ -35,7 +36,11 @@ import {
   loadNoteDraft,
   saveNoteDraft,
 } from '../utils/notesFaultsStore';
-import type { SavedProjectMeta } from '../utils/projectStore';
+import {
+  loadAllSavedCustomerNames,
+  normalizeCustomerKey,
+  type SavedProjectMeta,
+} from '../utils/projectStore';
 import { ImageAnnotatorModal } from './ImageAnnotatorModal';
 
 interface QuickNoteModalProps {
@@ -91,6 +96,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
         tagsText: initialNote.tags.join(' '),
         projectId: initialNote.projectId,
         projectName: initialNote.projectName,
+        clientName: initialNote.clientName,
         location: initialNote.location ?? '',
         reminderAt: initialNote.reminderAt,
         updatedAt: Date.now(),
@@ -151,9 +157,20 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
   const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
   const [annotatingImage, setAnnotatingImage] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [savedClients] = useState<string[]>(() => loadAllSavedCustomerNames(savedProjects));
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+
+  // Gracefully display legacy linked client stored only in projectName
+  const resolvedClientValue =
+    draft.clientName?.trim() ||
+    (draft.projectName &&
+    savedClients.some(
+      (c) => normalizeCustomerKey(c) === normalizeCustomerKey(draft.projectName || '')
+    )
+      ? draft.projectName.trim()
+      : '');
 
   // Auto-save draft continuously while typing for new notes
   useEffect(() => {
@@ -330,6 +347,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
       tags,
       projectId: draft.projectId || undefined,
       projectName: draft.projectName || undefined,
+      clientName: draft.clientName?.trim() || undefined,
       location: draft.location.trim() || undefined,
       pinned: initialNote?.pinned ?? false,
       done: initialNote?.done ?? false,
@@ -739,6 +757,54 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                 />
               </div>
             )}
+
+            {/* Direct Saved-Client Link (Stage 6: appears on client page without copying) */}
+            <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] space-y-1.5 text-xs">
+              <div className="flex items-center gap-1.5 font-extrabold text-blue-700 dark:text-blue-300">
+                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>ربط بزبون محفوظ</span>
+              </div>
+              <AppSelect
+                value={resolvedClientValue}
+                onChange={(val) =>
+                  setDraft((prev) => {
+                    const nextClient = val || undefined;
+                    const clearingLegacy =
+                      !nextClient &&
+                      !prev.clientName?.trim() &&
+                      Boolean(prev.projectName?.trim()) &&
+                      savedClients.some(
+                        (c) =>
+                          normalizeCustomerKey(c) ===
+                          normalizeCustomerKey(prev.projectName || '')
+                      );
+                    return {
+                      ...prev,
+                      clientName: nextClient,
+                      projectName: clearingLegacy ? undefined : prev.projectName,
+                    };
+                  })
+                }
+                options={[
+                  { value: '', label: 'بدون ربط بزبون' },
+                  ...(resolvedClientValue &&
+                  !savedClients.some(
+                    (c) => normalizeCustomerKey(c) === normalizeCustomerKey(resolvedClientValue)
+                  )
+                    ? [{ value: resolvedClientValue, label: resolvedClientValue }]
+                    : []),
+                  ...savedClients.map((name) => ({
+                    value: name,
+                    label: name,
+                  })),
+                ]}
+              />
+              {savedClients.length === 0 && (
+                <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  ماكو أسماء زبائن محفوظة بعد — أضف زبون من قسم «الزبائن» حتى يظهر هنا للربط.
+                </p>
+              )}
+            </div>
 
             {/* Toggle extra details (Project, Location, Tags, Reminder) */}
             <button

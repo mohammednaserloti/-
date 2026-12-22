@@ -29,11 +29,13 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { balanceSinglePhaseLoads } from '../engine/phaseBalancer';
 import { loadSavedProjects, SavedProjectMeta } from '../utils/projectStore';
 import { exportReportRowsToPdf, shareReportRowsPdf } from '../utils/exportHelpers';
 import { useSubBackHandler } from '../utils/subBackRegistry';
 import { AppSelect } from './AppSelect';
 import { MathCalculatorPad } from './MathCalculatorModal';
+import { PhaseBalancerPanel } from './PhaseBalancerPanel';
 import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 
 const ENG_CALC_STORAGE_KEY = 'electrician_eng_calc_v1';
@@ -358,6 +360,24 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
   const [homeScreenMode, setHomeScreenMode] = useState<'saved_list' | 'editor'>(() =>
     externalSeed ? 'editor' : 'saved_list'
   );
+
+  // Live R/S/T balancing for the 3-Phase Home Loads mode using the same homeLoads list
+  const homePhaseBalance = useMemo(() => {
+    const lineV = Math.max(100, Number(homeVoltage) || 400);
+    const phaseV =
+      lineV === 400 ? 230 : lineV === 380 ? 220 : Math.round(lineV / Math.sqrt(3));
+    return balanceSinglePhaseLoads(
+      homeLoads.map((item) => ({
+        id: item.id,
+        name: item.nameAr,
+        power: item.watts,
+        unit: 'W' as const,
+        qty: item.qty,
+      })),
+      phaseV,
+      0.85
+    );
+  }, [homeLoads, homeVoltage]);
   const [homeSavedFingerprint, setHomeSavedFingerprint] = useState<string>(() =>
     JSON.stringify({
       homePhase: initial.homePhase ?? '1ph',
@@ -1009,7 +1029,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
   ];
 
   const activeBranchTitle =
-    branchItems.find((b) => b.id === viewMode)?.title ?? 'أدوات الكهربائي';
+    branchItems.find((b) => b.id === viewMode)?.title ?? 'مساعد الكهربائي';
 
   const cardBase =
     'rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] shadow-sm';
@@ -1058,15 +1078,26 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                     detail: `${item.watts} W × ${item.qty}`,
                     value: `${(item.watts * item.qty).toLocaleString()} W`,
                   }));
+                  if (homePhase === '3ph') {
+                    for (const ph of homePhaseBalance.orderedPhases) {
+                      rows.push({
+                        label: `توزيع الطور ${ph.phase} (${ph.sharePct.toFixed(1)}%)`,
+                        detail: ph.grouped.map((g) => `${g.name}${g.count > 1 ? ` ×${g.count}` : ''}`).join('، ') || 'فارغ',
+                        value: `${Math.round(ph.totalWatts).toLocaleString('en-US')} W (${ph.currentA.toFixed(1)} A)`,
+                      });
+                    }
+                  }
                   const cards = [
                     { label: 'الأحمال المركبة', value: `${homeLoadResult.connectedKw.toFixed(2)} kW`, tone: 'blue' as const },
                     { label: `بعد التنوع (${homeDiversityPct}%)`, value: `${homeLoadResult.demandKw.toFixed(2)} kW`, tone: 'emerald' as const },
                     { label: 'التيار الكلي', value: `${homeLoadResult.currentAmps.toFixed(1)} A`, tone: 'amber' as const },
-                    { label: 'القاطع / الكيبل', value: `${homeLoadResult.breakerAmps}A · ${homeLoadResult.cableMm2}mm²`, tone: 'blue' as const },
+                    homePhase === '3ph'
+                      ? { label: 'عدم التوازن (R/S/T)', value: `${homePhaseBalance.imbalancePct.toFixed(1)}% · ${homeLoadResult.breakerAmps}A`, tone: homePhaseBalance.imbalancePct > 15 ? ('rose' as const) : ('blue' as const) }
+                      : { label: 'القاطع / الكيبل', value: `${homeLoadResult.breakerAmps}A · ${homeLoadResult.cableMm2}mm²`, tone: 'blue' as const },
                   ];
                   exportReportRowsToPdf(
                     'تقرير حساب الأحمال المنزلية',
-                    `${homePhase === '3ph' ? 'ثلاث فيز' : 'فيز واحد'} · ${homeVoltage}V · طول المغذي ${homeLengthM}م`,
+                    `${homePhase === '3ph' ? `ثلاث فيز · ${homePhaseBalance.statusLabelAr}` : 'فيز واحد'} · ${homeVoltage}V · طول المغذي ${homeLengthM}م`,
                     rows,
                     cards
                   );
@@ -1087,15 +1118,26 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                     detail: `${item.watts} W × ${item.qty}`,
                     value: `${(item.watts * item.qty).toLocaleString()} W`,
                   }));
+                  if (homePhase === '3ph') {
+                    for (const ph of homePhaseBalance.orderedPhases) {
+                      rows.push({
+                        label: `توزيع الطور ${ph.phase} (${ph.sharePct.toFixed(1)}%)`,
+                        detail: ph.grouped.map((g) => `${g.name}${g.count > 1 ? ` ×${g.count}` : ''}`).join('، ') || 'فارغ',
+                        value: `${Math.round(ph.totalWatts).toLocaleString('en-US')} W (${ph.currentA.toFixed(1)} A)`,
+                      });
+                    }
+                  }
                   const cards = [
                     { label: 'الأحمال المركبة', value: `${homeLoadResult.connectedKw.toFixed(2)} kW`, tone: 'blue' as const },
                     { label: `بعد التنوع (${homeDiversityPct}%)`, value: `${homeLoadResult.demandKw.toFixed(2)} kW`, tone: 'emerald' as const },
                     { label: 'التيار الكلي', value: `${homeLoadResult.currentAmps.toFixed(1)} A`, tone: 'amber' as const },
-                    { label: 'القاطع / الكيبل', value: `${homeLoadResult.breakerAmps}A · ${homeLoadResult.cableMm2}mm²`, tone: 'blue' as const },
+                    homePhase === '3ph'
+                      ? { label: 'عدم التوازن (R/S/T)', value: `${homePhaseBalance.imbalancePct.toFixed(1)}% · ${homeLoadResult.breakerAmps}A`, tone: homePhaseBalance.imbalancePct > 15 ? ('rose' as const) : ('blue' as const) }
+                      : { label: 'القاطع / الكيبل', value: `${homeLoadResult.breakerAmps}A · ${homeLoadResult.cableMm2}mm²`, tone: 'blue' as const },
                   ];
                   const res = await shareReportRowsPdf(
                     'تقرير حساب الأحمال المنزلية',
-                    `${homePhase === '3ph' ? 'ثلاث فيز' : 'فيز واحد'} · ${homeVoltage}V · طول المغذي ${homeLengthM}م`,
+                    `${homePhase === '3ph' ? `ثلاث فيز · ${homePhaseBalance.statusLabelAr}` : 'فيز واحد'} · ${homeVoltage}V · طول المغذي ${homeLengthM}م`,
                     rows,
                     cards
                   );
@@ -1556,6 +1598,9 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 </span>
               </div>
             </div>
+
+            {/* Live R/S/T 3-Phase Load Distribution (shown inside 3ph mode only) */}
+            {homePhase === '3ph' && <PhaseBalancerPanel result={homePhaseBalance} />}
 
             {onRequestSaveHomeLoads && (
               <button

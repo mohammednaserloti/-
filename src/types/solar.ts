@@ -13,6 +13,8 @@ export interface SolarLoadItem {
   watts: number;
   quantity: number;
   hoursPerDay: number;
+  dayHours?: number;
+  nightHours?: number;
   surgeMultiplier: number;
 }
 
@@ -31,6 +33,7 @@ export interface SolarAssumptions {
   batteryType: 'gel' | 'lithium';
   pvCableLengthM: number;
   batteryCableLengthM: number;
+  clientName?: string;
 }
 
 export interface SolarStepExplanation {
@@ -49,9 +52,13 @@ export interface SolarWarning {
 }
 
 export interface SolarSizingResult {
+  dayEnergyWh: number;
+  nightEnergyWh: number;
   dailyEnergyWh: number;
   peakRunningWatts: number;
+  maxSurgeExtraWatts: number;
   peakSurgeWatts: number;
+  batteryChargeEfficiency: number;
   effectiveVoltage: 12 | 24 | 48;
   requiredPvEnergyWh: number;
   requiredPvWatts: number;
@@ -68,6 +75,7 @@ export interface SolarSizingResult {
   batteriesInSeries: number;
   batteryStringsParallel: number;
   totalBatteryInstalledAh: number;
+  inverterContinuousTargetW: number;
   recommendedInverterW: number;
   recommendedInverterKva: number;
   mpptMinAmps: number;

@@ -156,9 +156,29 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
 
   // Ask AI about an electrical fault
   const [aiFaultLoading, setAiFaultLoading] = useState(false);
-  const [aiFaultError, setAiFaultError] = useState<string | null>(null);
+  const [aiFaultError, setAiFaultError] = useState<{
+    message: string;
+    code?: string;
+    retryable?: boolean;
+  } | null>(null);
   const [aiFaultResult, setAiFaultResult] = useState<ElectricalFaultItem | null>(null);
+  const [lastAiQuery, setLastAiQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const aiTimedOutRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleCancelAiFault = () => {
+    aiTimedOutRef.current = false;
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
+    setAiFaultLoading(false);
+  };
 
   const handleAskAiFault = async (customQuery?: string) => {
     const q = (customQuery ?? searchQuery).trim();
@@ -168,10 +188,25 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
       searchInputRef.current?.focus();
       return;
     }
+    setLastAiQuery(q);
     if (!navigator.onLine) {
-      setAiFaultError('تحتاج اتصال إنترنت حتى تسأل الذكاء الاصطناعي — يمكنك البحث بالدليل المحلي بدون نت.');
+      setAiFaultError({
+        message: 'لا يوجد اتصال بالإنترنت حالياً — يمكنك البحث بالدليل المحلي بدون نت، أو أعد المحاولة بعد رجوع النت.',
+        code: 'OFFLINE',
+        retryable: true,
+      });
       return;
     }
+
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    aiTimedOutRef.current = false;
+    const timeoutId = window.setTimeout(() => {
+      aiTimedOutRef.current = true;
+      controller.abort();
+    }, 35_000);
+
     setAiFaultLoading(true);
     setAiFaultError(null);
     setAiFaultResult(null);
@@ -180,14 +215,53 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: q }),
+        signal: controller.signal,
       });
-      const data = (await res.json().catch(() => ({}))) as Partial<ElectricalFaultItem> & {
-        hasHazard?: boolean;
-        error?: string;
-      };
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson
+        ? ((await res.json().catch(() => ({}))) as Partial<ElectricalFaultItem> & {
+            hasHazard?: boolean;
+            error?: string;
+            code?: string;
+            retryable?: boolean;
+          })
+        : {};
+
       if (!res.ok) {
-        throw new Error(data.error || 'تعذّر الحصول على جواب حالياً');
+        if (isJson && data.error) {
+          setAiFaultError({
+            message: data.error,
+            code: data.code || `HTTP_${res.status}`,
+            retryable: data.retryable !== false,
+          });
+          return;
+        }
+        if (res.status === 404) {
+          setAiFaultError({
+            message: 'مسار خدمة الذكاء الاصطناعي غير متوفر على الخادم الحالي (404) — تأكد من نشر الخادم أو جرّب من رابط التطبيق المباشر.',
+            code: 'HTTP_404',
+            retryable: true,
+          });
+          return;
+        }
+        setAiFaultError({
+          message: `الخادم لم يُرجع استجابة صالحة (رمز ${res.status}) — انتظر لحظة وأعد المحاولة.`,
+          code: `HTTP_${res.status}`,
+          retryable: true,
+        });
+        return;
       }
+
+      if (!isJson || (!data.name && !data.symptoms)) {
+        setAiFaultError({
+          message: 'وصل رد غير مكتمل من الخادم — اضغط إعادة المحاولة.',
+          code: 'INVALID_RESPONSE',
+          retryable: true,
+        });
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       const safeCategory: FaultCategoryId =
         data.category && data.category in FAULT_CATEGORY_MAP
@@ -216,12 +290,26 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
       };
       setAiFaultResult(faultObj);
     } catch (err) {
-      setAiFaultError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'تعذّر الاتصال بالذكاء الاصطناعي حالياً، جرّب لاحقاً.'
-      );
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (aiTimedOutRef.current) {
+          setAiFaultError({
+            message: 'انتهت مهلة انتظار الرد (35 ثانية) — قد يكون الاتصال بطيئاً، اضغط إعادة المحاولة.',
+            code: 'TIMEOUT',
+            retryable: true,
+          });
+        }
+        return;
+      }
+      setAiFaultError({
+        message: 'تعذّر الاتصال بالخادم — تحقق من الإنترنت أو جرّب إعادة المحاولة.',
+        code: 'NETWORK_ERROR',
+        retryable: true,
+      });
     } finally {
+      window.clearTimeout(timeoutId);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+      }
       setAiFaultLoading(false);
     }
   };
@@ -691,27 +779,65 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
       <main className="flex-1 min-h-0 overflow-y-auto px-3 pb-24 space-y-2.5 pt-1">
         {/* AI Troubleshooting Loading / Error / Result Card */}
         {aiFaultLoading && (
-          <div className="bg-white dark:bg-[#222831] border border-blue-300 dark:border-blue-500/50 rounded-2xl p-4 flex items-center gap-3 shadow-xs">
-            <Loader2 className="w-5 h-5 text-blue-600 dark:text-blue-400 animate-spin shrink-0" />
-            <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
-              جاري تحليل العطل واقتراح خطوات الفحص والعلاج...
+          <div className="bg-white dark:bg-[#222831] border border-blue-300 dark:border-blue-500/50 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-3 min-w-0">
+              <Loader2 className="w-5 h-5 text-blue-600 dark:text-blue-400 animate-spin shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
+                  جاري تحليل العطل بالذكاء الاصطناعي...
+                </div>
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                  قد يستغرق بضع ثوانٍ لاقتراح خطوات الفحص والعلاج
+                </div>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={handleCancelAiFault}
+              title="إلغاء البحث"
+              aria-label="إلغاء البحث"
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#191f28] text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
         {aiFaultError && !aiFaultLoading && (
-          <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 rounded-2xl p-3 flex items-start justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 font-bold">
-            <div className="flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-              <span className="leading-relaxed">{aiFaultError}</span>
+          <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 rounded-2xl p-3.5 space-y-2.5 text-xs text-amber-900 dark:text-amber-200 font-bold">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <div className="space-y-1 min-w-0">
+                  <p className="leading-relaxed">{aiFaultError.message}</p>
+                  {aiFaultError.code && (
+                    <span className="inline-block font-mono-tech text-[10px] text-amber-700/80 dark:text-amber-300/80" dir="ltr">
+                      {aiFaultError.code}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiFaultError(null)}
+                aria-label="إغلاق"
+                className="p-0.5 text-amber-700 dark:text-amber-300 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setAiFaultError(null)}
-              className="p-0.5 text-amber-700 dark:text-amber-300 cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {aiFaultError.retryable !== false && lastAiQuery.length >= 3 && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => void handleAskAiFault(lastAiQuery)}
+                  className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>إعادة المحاولة</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 
