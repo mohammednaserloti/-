@@ -151,7 +151,7 @@ public class NativeGoogleAuthPlugin extends Plugin {
                                 }
                             }
                             activity.runOnUiThread(() ->
-                                    startLegacyGoogleSignIn(call, activity, serverClientId));
+                                    startLegacyGoogleSignIn(call, activity, serverClientId, "Unexpected CredentialManager result"));
                         }
 
                         @Override
