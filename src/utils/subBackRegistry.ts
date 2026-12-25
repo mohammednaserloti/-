@@ -1,8 +1,14 @@
 import { useEffect, useRef } from 'react';
 
 type BackHandler = () => boolean;
+type LayerActivateListener = () => void;
 
 const handlers: BackHandler[] = [];
+let layerActivateListener: LayerActivateListener | null = null;
+
+export function setSubBackActivateListener(listener: LayerActivateListener | null): void {
+  layerActivateListener = listener;
+}
 
 export function pushSubBackHandler(handler: BackHandler): () => void {
   handlers.push(handler);
@@ -38,6 +44,13 @@ export function useSubBackHandler(active: boolean, onBack: () => void): void {
 
   useEffect(() => {
     if (!active) return;
+    if (layerActivateListener) {
+      try {
+        layerActivateListener();
+      } catch {
+        // ignore
+      }
+    }
     return pushSubBackHandler(() => {
       ref.current();
       return true;

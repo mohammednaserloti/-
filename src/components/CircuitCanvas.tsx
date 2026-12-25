@@ -22,7 +22,13 @@ import {
 } from '../types/circuit';
 import { PAPER_DIMENSIONS } from '../utils/exportHelpers';
 import { usePinchZoom } from '../utils/usePinchZoom';
+import { getElementFullInfo, type ElementFullInfo } from '../data/elementNames';
 import { IecSymbolSvg } from './IecSymbolSvg';
+import {
+  ElementDetailsModal,
+  LongPressTooltip,
+  type ActiveTooltipState,
+} from './LongPressTooltip';
 import { RealisticDeviceSvg } from './RealisticDeviceSvg';
 
 import { DEVELOPER_NAME, getBrandingFooterText } from '../config/branding';
@@ -197,6 +203,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const [pan, setPan] = useState({ x: 24, y: 18 });
   const [pendingWire, setPendingWire] = useState<PendingWireStart | null>(null);
   const [pointerWorld, setPointerWorld] = useState<{ x: number; y: number } | null>(null);
+  const [longPressTooltip, setLongPressTooltip] = useState<ActiveTooltipState | null>(null);
+  const [detailsInfo, setDetailsInfo] = useState<ElementFullInfo | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  }, []);
+
+  useEffect(() => () => clearLongPress(), [clearLongPress]);
 
   const paperSize = titleBlock.paperSize ?? 'A4';
   const paperDims = PAPER_DIMENSIONS[paperSize];
@@ -412,6 +432,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    clearLongPress();
+    setLongPressTooltip(null);
     onSelectComponent(null);
     onSelectComponents([]);
     onSelectWire(null);
@@ -426,6 +448,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent) => {
+    if (longPressOriginRef.current) {
+      const ldx = e.clientX - longPressOriginRef.current.x;
+      const ldy = e.clientY - longPressOriginRef.current.y;
+      if (ldx * ldx + ldy * ldy > 100) {
+        clearLongPress();
+      }
+    }
     if (pendingWire) {
       setPointerWorld(clientToWorld(e.clientX, e.clientY));
     }
@@ -435,6 +464,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (drag.mode === 'component') {
       const dx = (e.clientX - drag.startClientX) / zoom;
       const dy = (e.clientY - drag.startClientY) / zoom;
+      if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) <= 6 && longPressTimerRef.current !== null) {
+        return;
+      }
       const snappedX = Math.max(10, Math.min(innerW - 120, Math.round((drag.origX + dx) / 20) * 20));
       const snappedY = Math.max(10, Math.min(innerH - 120, Math.round((drag.origY + dy) / 20) * 20));
       onMoveComponent(drag.id, snappedX, snappedY);
@@ -462,6 +494,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   };
 
   const handleCanvasPointerUp = () => {
+    clearLongPress();
     dragStateRef.current = null;
   };
 
@@ -1229,6 +1262,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   e.stopPropagation();
                   onSelectWire(null);
                   onSelectAnnotation(null);
+                  setLongPressTooltip(null);
+                  clearLongPress();
+
+                  const lpX = e.clientX;
+                  const lpY = e.clientY;
+                  longPressOriginRef.current = { x: lpX, y: lpY };
+                  longPressTimerRef.current = window.setTimeout(() => {
+                    try {
+                      navigator.vibrate?.(22);
+                    } catch {
+                      // ignore
+                    }
+                    setLongPressTooltip({
+                      info: getElementFullInfo(comp.type, {
+                        ratedAmps: comp.settings?.ratedAmps,
+                        voltage: comp.settings?.gridVoltage,
+                        powerWatts: comp.settings?.powerWatts,
+                        delaySec: comp.settings?.timerSec,
+                      }),
+                      clientX: lpX,
+                      clientY: lpY,
+                    });
+                    longPressTimerRef.current = null;
+                  }, 500);
 
                   if (selectedComponentIds.length > 1 && selectedSet.has(comp.id)) {
                     const selectedItems = components
@@ -1253,6 +1310,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     };
                   }
                 }}
+                onContextMenu={(e) => e.preventDefault()}
                 className={`absolute cursor-move transition-shadow rounded-xl ${
                   isFaulted
                     ? 'ring-3 ring-red-500 shadow-lg shadow-red-900/40'
@@ -1523,6 +1581,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           )}
         </div>
       </div>
+
+      <LongPressTooltip
+        tooltip={longPressTooltip}
+        onDismiss={() => setLongPressTooltip(null)}
+        onOpenDetails={(info) => setDetailsInfo(info)}
+      />
+      <ElementDetailsModal info={detailsInfo} onClose={() => setDetailsInfo(null)} />
     </div>
   );
 };

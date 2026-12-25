@@ -36,7 +36,11 @@ export function drawOwnerAvatarOnCanvas(
   img.onload = () => {
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(x, y, size, size, 12);
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, size, size, 12);
+    } else {
+      ctx.rect(x, y, size, size);
+    }
     ctx.clip();
     ctx.drawImage(img, x, y, size, size);
     ctx.restore();

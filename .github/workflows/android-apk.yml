@@ -129,12 +129,45 @@ jobs:
                   f"{register_snippet}super.onCreate(savedInstanceState);",
                   1,
               )
-              with open(main_path, "w", encoding="utf-8") as f:
-                  f.write(main_src)
+
+          if "NativeBackButtonPlugin.dispatchBack()" not in main_src:
+              back_override = (
+                  "\n    @SuppressWarnings(\"deprecation\")\n"
+                  "    @Override\n"
+                  "    public void onBackPressed() {\n"
+                  "        if (!NativeBackButtonPlugin.dispatchBack()) {\n"
+                  "            super.onBackPressed();\n"
+                  "        }\n"
+                  "    }\n"
+              )
+              last_brace = main_src.rfind("}")
+              if last_brace == -1:
+                  raise SystemExit("Closing brace not found in MainActivity.java")
+              main_src = main_src[:last_brace] + back_override + main_src[last_brace:]
+
+          with open(main_path, "w", encoding="utf-8") as f:
+              f.write(main_src)
 
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r", encoding="utf-8") as f:
               manifest_src = f.read()
+
+          # Disable OS-level Predictive Back so Android 13-17 always delivers Back to OnBackPressedDispatcher
+          if 'android:enableOnBackInvokedCallback=' in manifest_src:
+              manifest_src = re.sub(
+                  r'android:enableOnBackInvokedCallback="(?:true|false)"',
+                  'android:enableOnBackInvokedCallback="false"',
+                  manifest_src,
+              )
+          elif "<application" in manifest_src:
+              manifest_src = manifest_src.replace(
+                  "<application",
+                  '<application\n        android:enableOnBackInvokedCallback="false"',
+                  1,
+              )
+          else:
+              raise SystemExit("<application not found in AndroidManifest.xml")
+
           perm_line = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'
           if perm_line not in manifest_src:
               if "</manifest>" not in manifest_src:

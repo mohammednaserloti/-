@@ -222,7 +222,7 @@ export const PhaseBalancerPanel: React.FC<PhaseBalancerPanelProps> = ({ result }
       </div>
 
       <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-relaxed">
-        يتم توزيع نفس الأحمال المُدخلة بالأعلى تلقائياً: يفصل كل جهاز حسب العدد، ويرتبها من الأكبر للأصغر على أخف طور (R ثم S ثم T).
+        نفس الأحمال الفوك تتوزع تلقائياً: يفصل كل جهاز حسب العدد، ويرتبها من الأكبر للأصغر على أخف طور (R ثم S ثم T).
       </p>
     </div>
   );

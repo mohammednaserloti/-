@@ -425,7 +425,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
     if (editingId === entryId) resetForm(true);
     if (expandedRowId === entryId) setExpandedRowId(null);
     setConfirmDeleteEntry(null);
-    flashMsg('تم حذف القيد — يمكنك التراجع خطوة من الأعلى');
+    flashMsg('انحذف القيد — تكدر تتراجع خطوة من الفوك');
   };
 
   const handleToggleFavoriteEntry = (entryId: string) => {
@@ -761,7 +761,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                     customers={savedCustomerNames}
                     value={savedCustomerNames.includes(personName) ? personName : ''}
                     allowCustomNew={false}
-                    emptyLabel="اختر من الأسماء المحفوظة للربط..."
+                    emptyLabel="اختار من الأسماء المحفوظة للربط..."
                     accentClass="blue"
                     onChange={(nextVal, mode) => {
                       if (mode === 'existing' && nextVal) setPersonName(nextVal);
@@ -885,7 +885,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
         {/* Clean Customer Rows: Name + Amounts + Link Icon + Expand Arrow */}
         {filteredEntries.length === 0 ? (
           <div className="p-8 rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-center text-sm text-slate-600 dark:text-slate-400">
-            لا توجد قيود مطابقة حالياً. اضغط على أيقونة (+) في الأعلى لإضافة دين جديد.
+            ماكو قيود مطابقة هسه. اضغط على علامة (+) فوك حتى تضيف دين جديد.
           </div>
         ) : (
           <div className="space-y-2">
@@ -1262,7 +1262,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                 normalizeCustomerKey(nm) !== normalizeCustomerKey(linkingTargetEntry.personName)
             ).length === 0 ? (
               <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
-                لا توجد أسماء محفوظة أخرى — يمكنك إضافة اسم جديد مباشرة أدناه.
+                ماكو أسماء ثانية محفوظة — تكدر تضيف اسم جديد جوه مباشرة.
               </div>
             ) : (
               <div className="max-h-52 overflow-y-auto space-y-1.5">
@@ -1326,11 +1326,11 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               تأكيد حذف القيد المالي
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              هل أنت متأكد من حذف دين «{confirmDeleteEntry.personName}» بقيمة{' '}
+              متأكد تريد تحذف دين «{confirmDeleteEntry.personName}» بقيمة{' '}
               <span className="font-mono-tech font-bold">
                 {formatMoney(confirmDeleteEntry.totalAmount)}
               </span>
-              ؟ يمكنك التراجع خطوة بعد الحذف مباشرة.
+              ؟ تكدر تتراجع خطوة بعد الحذف مباشرة.
             </p>
             <div className="flex items-center gap-2 pt-1">
               <button

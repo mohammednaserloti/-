@@ -1215,7 +1215,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               <Home className="w-11 h-11 text-blue-500/70 mx-auto" />
               <div className="space-y-1">
                 <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                  لا توجد ملفات أحمال محفوظة بعد
+                  ماكو ملفات أحمال محفوظة بعد
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   اضغط على (+) لإنشاء أول ملف حساب أحمال منزلية.
@@ -2442,7 +2442,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               />
               <div className="relative pt-1">
                 <span className="absolute -top-1 right-3 z-10 px-1.5 text-[11px] font-bold bg-white dark:bg-[#222831] text-blue-600 dark:text-slate-300">
-                  اختر قياس AWG
+                  اختار قياس AWG
                 </span>
                 <AppSelect
                   value={closestAwg.awg}

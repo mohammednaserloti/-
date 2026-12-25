@@ -2,6 +2,17 @@ export type UserRole = 'electrician' | 'company' | 'homeowner';
 
 export const ADMIN_EMAIL = 'mohammednaserloti.1@gmail.com';
 
+export const OWNER_FREE_EMAILS = [
+  'mohammednaserloti@gmail.com',
+  'mohammednaserloti.1@gmail.com',
+] as const;
+
+export function isAlwaysFreeOwnerEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return OWNER_FREE_EMAILS.includes(normalized as (typeof OWNER_FREE_EMAILS)[number]);
+}
+
 export const USER_ROLE_LABELS_AR: Record<UserRole, string> = {
   electrician: 'كهربائي',
   company: 'شركة كهربائيات',
@@ -61,6 +72,7 @@ export interface ElectricianProfile {
   subscriptionExpiresAt: number;
   photoDataUrl: string;
   logoDataUrl: string;
+  coverDataUrl?: string;
   portfolioUrls: string[];
   ratingAvg: number;
   ratingCount: number;
@@ -116,6 +128,8 @@ export interface MarketListing {
   updatedAt: number;
 }
 
+export const SERVICE_REQUEST_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
 export interface ServiceRequest {
   id: string;
   fromUid: string;
@@ -129,6 +143,31 @@ export interface ServiceRequest {
   details: string;
   status: 'open' | 'seen' | 'done';
   createdAt: number;
+  expiresAt?: number;
+}
+
+export function isServiceRequestExpired(
+  req: Pick<ServiceRequest, 'createdAt' | 'expiresAt'>,
+  now = Date.now()
+): boolean {
+  const deadline =
+    typeof req.expiresAt === 'number' && req.expiresAt > 0
+      ? req.expiresAt
+      : (Number(req.createdAt) || 0) + SERVICE_REQUEST_TTL_MS;
+  return now >= deadline;
+}
+
+export function getServiceRequestDaysLeft(
+  req: Pick<ServiceRequest, 'createdAt' | 'expiresAt'>,
+  now = Date.now()
+): number {
+  const deadline =
+    typeof req.expiresAt === 'number' && req.expiresAt > 0
+      ? req.expiresAt
+      : (Number(req.createdAt) || 0) + SERVICE_REQUEST_TTL_MS;
+  const diff = deadline - now;
+  if (diff <= 0) return 0;
+  return Math.max(1, Math.ceil(diff / 86400000));
 }
 
 export interface FaultSubmission {
@@ -186,6 +225,28 @@ export function isSubscriptionValid(record?: {
     return (record.status === 'active' || record.status === 'trial') && record.expiresAt > now;
   }
   return Boolean(record.subscriptionActive) && (record.subscriptionExpiresAt ?? 0) > now;
+}
+
+export function createFreeOwnerSubscription(
+  uid: string,
+  email: string,
+  displayName: string,
+  role: UserRole
+): SubscriptionRecord {
+  const now = Date.now();
+  return {
+    uid,
+    email,
+    displayName: displayName || 'المشرف',
+    role,
+    planId: role === 'company' ? 'company_monthly' : 'electrician_pro',
+    status: 'active',
+    startedAt: now,
+    expiresAt: now + 3650 * 86400000,
+    trialUsed: false,
+    provider: 'manual',
+    updatedAt: now,
+  };
 }
 
 export function sanitizeIraqPhoneForWa(phone: string): string {

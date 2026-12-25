@@ -503,7 +503,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
             </div>
             <div className="space-y-1">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                {notes.length === 0 ? 'لا توجد ملاحظات بعد' : 'لا توجد نتائج مطابقة'}
+                {notes.length === 0 ? 'ماكو ملاحظات بعد' : 'ماكو نتائج مطابقة'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 {notes.length === 0
@@ -1134,7 +1134,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
               )}
               {savedClients.length === 0 ? (
                 <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">
-                  لا توجد أسماء زبائن محفوظة حالياً — أضف زبون من قسم «الزبائن» أولاً.
+                  ماكو أسماء زبائن محفوظة هسه — ضيف زبون من قسم «الزبائن» أولاً.
                 </div>
               ) : (
                 savedClients

@@ -53,7 +53,7 @@ export const SECTION_NAMES_AR: Record<AppSectionId, string> = {
   calculator: 'حاسبة الأسلاك والأحمال',
   ledger: 'الديون والحسابات',
   clients: 'ملفات الزبائن',
-  panel: 'لوحة توزيع',
+  panel: 'ATS',
   inventory: 'جرد المواد',
   notes: 'الملاحظات',
   faults: 'الأعطال الكهربائية',

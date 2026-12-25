@@ -191,7 +191,7 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
     setLastAiQuery(q);
     if (!navigator.onLine) {
       setAiFaultError({
-        message: 'لا يوجد اتصال بالإنترنت حالياً — يمكنك البحث بالدليل المحلي بدون نت، أو أعد المحاولة بعد رجوع النت.',
+        message: 'ماكو إنترنت هسه — تكدر تبحث بالدليل المحلي بدون نت، أو عيد المحاولة من يرجع النت.',
         code: 'OFFLINE',
         retryable: true,
       });
@@ -500,16 +500,16 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
         status: 'pending',
         createdAt: Date.now(),
       }).catch(() => undefined);
-      showToast('تم حفظ العطل محلياً وإرساله لموافقة المشرف للنشر العام');
+      showToast('انحفظ العطل محلياً وانرسل لموافقة المشرف للنشر العام');
     } else {
-      showToast(form.id ? 'تم تحديث العطل بنجاح' : 'تم حفظ العطل الجديد في الدليل');
+      showToast(form.id ? 'تحدّث العطل بنجاح' : 'انحفظ العطل الجديد بالدليل');
     }
   };
 
   // Export & Import JSON backup for Custom Faults
   const handleExportCustomJson = () => {
     if (customFaults.length === 0) {
-      showToast('لا توجد أعطال مضافة يدوياً لتصديرها');
+      showToast('ماكو أعطال مضافة يدوياً للتصدير');
       return;
     }
     const data = JSON.stringify(
@@ -784,7 +784,7 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
               <Loader2 className="w-5 h-5 text-blue-600 dark:text-blue-400 animate-spin shrink-0" />
               <div className="min-w-0">
                 <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
-                  جاري تحليل العطل بالذكاء الاصطناعي...
+                  ديتحلل العطل بالذكاء الاصطناعي...
                 </div>
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
                   قد يستغرق بضع ثوانٍ لاقتراح خطوات الفحص والعلاج
@@ -960,7 +960,7 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
                     onSaveCustomFault(savedCopy);
                     setAiFaultResult(null);
                     setExpandedFaultId(savedCopy.id);
-                    showToast('تم حفظ التشخيص داخل دليلك الخاص');
+                    showToast('انحفظ التشخيص داخل دليلك الخاص');
                   }}
                   className="flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
                 >

@@ -541,7 +541,11 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
       ctx.lineWidth = isSelected ? 2.5 : 2;
       ctx.beginPath();
       if (def.stage === 'finishing') {
-        ctx.roundRect(scr.sx - radius, scr.sy - radius, radius * 2, radius * 2, 4);
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(scr.sx - radius, scr.sy - radius, radius * 2, radius * 2, 4);
+        } else {
+          ctx.rect(scr.sx - radius, scr.sy - radius, radius * 2, radius * 2);
+        }
       } else {
         ctx.arc(scr.sx, scr.sy, radius, 0, Math.PI * 2);
       }

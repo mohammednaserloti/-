@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BadgeCheck,
+  Bell,
   Camera,
   Check,
   Flag,
@@ -9,6 +10,7 @@ import {
   Loader2,
   MapPin,
   MessageCircle,
+  Move,
   Phone,
   Search,
   Sparkles,
@@ -19,19 +21,24 @@ import {
 } from 'lucide-react';
 import {
   ElectricianProfile,
+  getServiceRequestDaysLeft,
   IRAQI_GOVERNORATES,
   isSubscriptionValid,
   sanitizeIraqPhoneForWa,
+  ServiceRequest,
   SubscriptionRecord,
   UserRole,
 } from '../types/roles';
 import {
   listElectricianProfiles,
+  listOpenServiceRequests,
   submitElectricianRating,
   upsertElectricianProfile,
 } from '../services/firestoreMarketplace';
 import { compressWorkshopImage } from '../utils/notesFaultsStore';
 import { AppSelect } from './AppSelect';
+import { CoverMenuButton } from './CoverMenuButton';
+import { ImageCropModal } from './ImageCropModal';
 import { ReportModal } from './ReportModal';
 
 interface ElectriciansWorkspaceProps {
@@ -41,6 +48,9 @@ interface ElectriciansWorkspaceProps {
   defaultPhone: string;
   defaultGovernorate: string;
   defaultPointPrice: number;
+  defaultAvatarDataUrl?: string;
+  defaultCoverDataUrl?: string;
+  initialSubTab?: 'directory' | 'requests';
   subscription: SubscriptionRecord | null;
   onOpenSubscription: () => void;
 }
@@ -52,10 +62,19 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
   defaultPhone,
   defaultGovernorate,
   defaultPointPrice,
+  defaultAvatarDataUrl = '',
+  defaultCoverDataUrl = '',
+  initialSubTab = 'directory',
   subscription,
   onOpenSubscription,
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<'directory' | 'requests'>(initialSubTab);
+  useEffect(() => {
+    setActiveSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [profiles, setProfiles] = useState<ElectricianProfile[]>([]);
+  const [openRequests, setOpenRequests] = useState<ServiceRequest[]>([]);
+  const [requestsLoading, setRequestsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [govFilter, setGovFilter] = useState('الكل');
@@ -69,6 +88,10 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
   const [rateStars, setRateStars] = useState(5);
   const [rateComment, setRateComment] = useState('');
   const [rateBusy, setRateBusy] = useState(false);
+  const [cropModal, setCropModal] = useState<{
+    src: string;
+    kind: 'photo' | 'cover';
+  } | null>(null);
 
   const isSubValid = isSubscriptionValid(subscription);
 
@@ -84,8 +107,9 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
     isVerified: false,
     subscriptionActive: isSubValid,
     subscriptionExpiresAt: subscription?.expiresAt ?? 0,
-    photoDataUrl: '',
+    photoDataUrl: defaultAvatarDataUrl || authUser?.photoURL || '',
     logoDataUrl: '',
+    coverDataUrl: defaultCoverDataUrl || '',
     portfolioUrls: [],
     ratingAvg: 0,
     ratingCount: 0,
@@ -94,11 +118,25 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
   const portfolioInputRef = useRef<HTMLInputElement | null>(null);
 
   const showMsg = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(null), 2600);
+  };
+
+  const fetchRequests = async () => {
+    if (!authUser || userRole !== 'electrician') return;
+    setRequestsLoading(true);
+    try {
+      const list = await listOpenServiceRequests();
+      setOpenRequests(list);
+    } catch {
+      // ignore offline
+    } finally {
+      setRequestsLoading(false);
+    }
   };
 
   const fetchProfiles = async () => {
@@ -111,6 +149,8 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
         if (mine) {
           setDraft({
             ...mine,
+            photoDataUrl: mine.photoDataUrl || defaultAvatarDataUrl || authUser.photoURL || '',
+            coverDataUrl: mine.coverDataUrl || defaultCoverDataUrl || '',
             subscriptionActive: isSubValid || mine.subscriptionActive,
             subscriptionExpiresAt: Math.max(
               mine.subscriptionExpiresAt || 0,
@@ -131,8 +171,9 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
             isVerified: false,
             subscriptionActive: isSubValid,
             subscriptionExpiresAt: subscription?.expiresAt ?? 0,
-            photoDataUrl: '',
+            photoDataUrl: defaultAvatarDataUrl || authUser.photoURL || '',
             logoDataUrl: '',
+            coverDataUrl: defaultCoverDataUrl || '',
             portfolioUrls: [],
             ratingAvg: 0,
             ratingCount: 0,
@@ -156,8 +197,9 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
 
   useEffect(() => {
     void fetchProfiles();
+    void fetchRequests();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authUser?.uid, userRole]);
+  }, [authUser?.uid, userRole, isSubValid]);
 
   const sortedFiltered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -165,11 +207,11 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
       .filter((p) => {
         if (govFilter !== 'الكل' && p.governorate !== govFilter) return false;
         if (onlyAvailable && !p.isAvailable) return false;
-        if (
-          q &&
-          !`${p.displayName} ${p.governorate} ${p.bio}`.toLowerCase().includes(q)
-        ) {
-          return false;
+        if (q) {
+          if (!isSubscriptionValid(p)) return false;
+          if (!`${p.displayName} ${p.governorate} ${p.bio}`.toLowerCase().includes(q)) {
+            return false;
+          }
         }
         return true;
       })
@@ -185,13 +227,26 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
 
   const handleImagePick = async (
     file: File | undefined,
-    kind: 'photo' | 'logo' | 'portfolio'
+    kind: 'photo' | 'logo' | 'cover' | 'portfolio'
   ) => {
     if (!file) return;
+    if (kind === 'photo' || kind === 'cover') {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (result) setCropModal({ src: result, kind });
+      };
+      reader.onerror = () => showMsg('تعذر قراءة الصورة المختارة');
+      reader.readAsDataURL(file);
+      return;
+    }
     try {
-      const dataUrl = await compressWorkshopImage(file, kind === 'portfolio' ? 680 : 420, 0.72);
-      if (kind === 'photo') setDraft((d) => ({ ...d, photoDataUrl: dataUrl }));
-      else if (kind === 'logo') setDraft((d) => ({ ...d, logoDataUrl: dataUrl }));
+      const dataUrl = await compressWorkshopImage(
+        file,
+        kind === 'portfolio' ? 680 : 420,
+        0.72
+      );
+      if (kind === 'logo') setDraft((d) => ({ ...d, logoDataUrl: dataUrl }));
       else {
         setDraft((d) => ({
           ...d,
@@ -290,14 +345,36 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
           </button>
 
           {userRole === 'electrician' && (
-            <button
-              type="button"
-              onClick={() => setEditOpen(true)}
-              className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer shrink-0 flex items-center gap-1"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>ملفي</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSubTab((t) => (t === 'requests' ? 'directory' : 'requests'));
+                  void fetchRequests();
+                }}
+                className={`px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 flex items-center gap-1 border ${
+                  activeSubTab === 'requests'
+                    ? 'bg-amber-500 border-amber-400 text-slate-950'
+                    : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-500/35 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>
+                  الطلبات
+                  {openRequests.filter((r) => r.status === 'open').length > 0
+                    ? ` (${openRequests.filter((r) => r.status === 'open').length})`
+                    : ''}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditOpen(true)}
+                className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer shrink-0 flex items-center gap-1"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>ملفي</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -309,10 +386,116 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Directory List */}
+      {/* Directory List or Homeowner Open Requests Inbox */}
       <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 py-3 pb-24">
         <div className="max-w-3xl mx-auto space-y-3">
-          {loading ? (
+          {userRole === 'electrician' && !isSubValid && (
+            <button
+              type="button"
+              onClick={onOpenSubscription}
+              className="w-full text-right p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-500/40 flex items-center justify-between gap-2 cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+                <span className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                  فعّل اشتراكك حتى يظهر اسمك وصورتك وتقييمك وتظهر في البحث ومقدمة القائمة وتفتح قسم ATS.
+                </span>
+              </div>
+              <span className="px-2.5 py-1 rounded-xl bg-amber-500 text-slate-950 text-[11px] font-extrabold shrink-0">
+                اشتراك
+              </span>
+            </button>
+          )}
+
+          {activeSubTab === 'requests' && userRole === 'electrician' ? (
+            requestsLoading ? (
+              <div className="py-12 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>جاري تحميل طلبات أصحاب المنازل...</span>
+              </div>
+            ) : !authUser ? (
+              <div className="bg-white dark:bg-[#222831] border border-dashed border-slate-300 dark:border-[#303947] rounded-2xl p-8 text-center text-xs font-bold text-slate-500">
+                سجّل دخولك بحساب Google أولاً لعرض طلبات أصحاب المنازل.
+              </div>
+            ) : openRequests.filter((r) => govFilter === 'الكل' || r.governorate === govFilter).length === 0 ? (
+              <div className="bg-white dark:bg-[#222831] border border-dashed border-slate-300 dark:border-[#303947] rounded-2xl p-8 text-center space-y-1.5">
+                <div className="font-display text-sm font-extrabold text-slate-800 dark:text-white">
+                  ماكو طلبات مفتوحة حالياً
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  أي طلب جديد يرسله صاحب منزل راح يوصلك إشعار فوري ويظهر هنا.
+                </p>
+              </div>
+            ) : (
+              openRequests
+                .filter((r) => govFilter === 'الكل' || r.governorate === govFilter)
+                .map((req) => {
+                  const waPhone = sanitizeIraqPhoneForWa(req.fromPhone);
+                  return (
+                    <div
+                      key={req.id}
+                      className="bg-white dark:bg-[#222831] rounded-2xl p-3.5 border border-blue-200 dark:border-[#303947] shadow-xs space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                            {req.title}
+                          </div>
+                          <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2 mt-0.5">
+                            <span>{req.fromName}</span>
+                            <span className="inline-flex items-center gap-0.5">
+                              <MapPin className="w-3 h-3 text-blue-500" />
+                              {req.governorate}
+                            </span>
+                            <span className="text-amber-600 dark:text-amber-400">
+                              • باقي {getServiceRequestDaysLeft(req)} يوم
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${
+                            req.status === 'done'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : req.status === 'seen'
+                              ? 'bg-blue-100 text-blue-700'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {req.status === 'done' ? 'مكتمل' : req.status === 'seen' ? 'تم التواصل' : 'جديد'}
+                        </span>
+                      </div>
+                      {req.details && (
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                          {req.details}
+                        </p>
+                      )}
+                      <div className="flex items-center gap-2 pt-1 border-t border-slate-100 dark:border-[#2f3744]">
+                        {req.fromPhone && (
+                          <a
+                            href={`tel:${req.fromPhone}`}
+                            className="flex-1 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold flex items-center justify-center gap-1"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>اتصال</span>
+                          </a>
+                        )}
+                        {waPhone && (
+                          <a
+                            href={`https://wa.me/${waPhone}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-1"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>واتساب</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+            )
+          ) : loading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>جاري تحميل دليل الكهربائيين...</span>
@@ -331,31 +514,43 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
           ) : (
             sortedFiltered.map((p) => {
               const hasActiveSub = isSubscriptionValid(p);
+              const showPhoto = hasActiveSub && (p.photoDataUrl || p.logoDataUrl);
               const waPhone = sanitizeIraqPhoneForWa(p.phone);
               const canContact = p.publicContactConsent && Boolean(p.phone);
               return (
                 <div
                   key={p.uid}
-                  className={`bg-white dark:bg-[#222831] rounded-2xl p-3.5 border shadow-xs space-y-3 ${
+                  className={`bg-white dark:bg-[#222831] rounded-2xl overflow-hidden border shadow-xs ${
                     hasActiveSub
                       ? 'border-amber-300/90 dark:border-amber-500/40'
                       : 'border-blue-100 dark:border-[#2f3744]'
                   }`}
                 >
+                  {hasActiveSub && p.coverDataUrl && (
+                    <div className="h-24 w-full relative overflow-hidden bg-slate-200 dark:bg-[#181c22]">
+                      <img
+                        src={p.coverDataUrl}
+                        alt="غلاف الحساب"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/35 to-transparent" />
+                    </div>
+                  )}
+                  <div className="p-3.5 space-y-3">
                   <div className="flex items-start gap-3">
                     <div className="relative shrink-0">
-                      {p.photoDataUrl ? (
+                      {showPhoto ? (
                         <img
-                          src={p.photoDataUrl}
+                          src={p.photoDataUrl || p.logoDataUrl}
                           alt={p.displayName}
-                          className="w-14 h-14 rounded-2xl object-cover border border-slate-200 dark:border-[#303947]"
+                          className="w-14 h-14 rounded-2xl object-cover border-2 border-amber-400 shadow-xs"
                         />
                       ) : (
                         <div className="w-14 h-14 rounded-2xl bg-blue-600 text-white font-display text-lg font-extrabold flex items-center justify-center">
-                          {(p.displayName || 'ك').slice(0, 1)}
+                          {(hasActiveSub ? p.displayName : 'ك').slice(0, 1)}
                         </div>
                       )}
-                      {hasActiveSub && p.logoDataUrl && (
+                      {hasActiveSub && p.logoDataUrl && p.photoDataUrl && (
                         <img
                           src={p.logoDataUrl}
                           alt="logo"
@@ -395,10 +590,12 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
                         <span className="font-mono-tech">
                           النقطة: {Number(p.pointPrice || 0).toLocaleString()} د.ع
                         </span>
-                        <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
-                          <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                          {p.ratingCount > 0 ? `${p.ratingAvg} (${p.ratingCount})` : 'جديد'}
-                        </span>
+                        {hasActiveSub && (
+                          <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
+                            <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                            {p.ratingCount > 0 ? `${p.ratingAvg} (${p.ratingCount})` : 'جديد'}
+                          </span>
+                        )}
                         <span
                           className={
                             p.isAvailable
@@ -469,6 +666,7 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
                       </button>
                     )}
                   </div>
+                  </div>
                 </div>
               );
             })
@@ -515,28 +713,87 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
               </button>
             )}
 
+            {/* Independent Cover Photo Picker */}
+            <div className="space-y-1.5">
+              <input
+                ref={coverInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  void handleImagePick(e.target.files?.[0], 'cover');
+                  e.target.value = '';
+                }}
+              />
+              <div className="h-24 rounded-2xl relative bg-gradient-to-l from-blue-700 via-blue-600 to-indigo-700 border border-slate-200 dark:border-[#303947]">
+                <div className="absolute inset-0 rounded-2xl overflow-hidden">
+                  {draft.coverDataUrl ? (
+                    <>
+                      <img
+                        src={draft.coverDataUrl}
+                        alt="غلاف الحساب"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/45 to-transparent" />
+                    </>
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-white/85 text-[11px] font-bold gap-1.5">
+                      <ImagePlus className="w-4 h-4" />
+                      <span>صورة الغلاف (منفصلة عن الصورة الشخصية)</span>
+                    </div>
+                  )}
+                </div>
+                <CoverMenuButton
+                  hasCover={Boolean(draft.coverDataUrl)}
+                  canAdjust={Boolean(draft.coverDataUrl?.startsWith('data:'))}
+                  onChangeCover={() => coverInputRef.current?.click()}
+                  onAdjustCover={() =>
+                    setCropModal({ src: draft.coverDataUrl!, kind: 'cover' })
+                  }
+                  onDeleteCover={() => setDraft((d) => ({ ...d, coverDataUrl: '' }))}
+                  className="absolute top-2 left-2 z-20"
+                />
+              </div>
+            </div>
+
             <div className="flex items-center gap-3">
               <input
                 ref={photoInputRef}
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={(e) => void handleImagePick(e.target.files?.[0], 'photo')}
+                onChange={(e) => {
+                  void handleImagePick(e.target.files?.[0], 'photo');
+                  e.target.value = '';
+                }}
               />
-              <button
-                type="button"
-                onClick={() => photoInputRef.current?.click()}
-                className="w-16 h-16 rounded-2xl border-2 border-dashed border-blue-300 dark:border-blue-500/40 bg-slate-50 dark:bg-[#181c22] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400 overflow-hidden cursor-pointer shrink-0"
-              >
-                {draft.photoDataUrl ? (
-                  <img src={draft.photoDataUrl} alt="me" className="w-full h-full object-cover" />
-                ) : (
-                  <>
-                    <Camera className="w-4 h-4" />
-                    <span>صورتي</span>
-                  </>
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="w-16 h-16 rounded-2xl border-2 border-dashed border-blue-300 dark:border-blue-500/40 bg-slate-50 dark:bg-[#181c22] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400 overflow-hidden cursor-pointer shrink-0"
+                >
+                  {draft.photoDataUrl ? (
+                    <img src={draft.photoDataUrl} alt="me" className="w-full h-full object-cover" />
+                  ) : (
+                    <>
+                      <Camera className="w-4 h-4" />
+                      <span>صورتي</span>
+                    </>
+                  )}
+                </button>
+                {draft.photoDataUrl && draft.photoDataUrl.startsWith('data:') && (
+                  <button
+                    type="button"
+                    onClick={() => setCropModal({ src: draft.photoDataUrl, kind: 'photo' })}
+                    aria-label="تحريك الصورة الشخصية"
+                    title="تحريك وضبط الصورة"
+                    className="absolute -bottom-1 -left-1 w-6 h-6 rounded-full bg-slate-900/80 text-white border border-white flex items-center justify-center cursor-pointer"
+                  >
+                    <Move className="w-3 h-3" />
+                  </button>
                 )}
-              </button>
+              </div>
 
               <input
                 ref={logoInputRef}
@@ -764,6 +1021,24 @@ export const ElectriciansWorkspace: React.FC<ElectriciansWorkspaceProps> = ({
           targetId={reportTarget.uid}
           targetTitle={reportTarget.displayName || 'كهربائي'}
           onClose={() => setReportTarget(null)}
+        />
+      )}
+
+      {cropModal && (
+        <ImageCropModal
+          imageSrc={cropModal.src}
+          aspect={cropModal.kind === 'cover' ? 'cover' : 'avatar'}
+          outputWidth={cropModal.kind === 'cover' ? 840 : 420}
+          outputQuality={cropModal.kind === 'cover' ? 0.72 : 0.8}
+          onConfirm={(croppedDataUrl) => {
+            if (cropModal.kind === 'cover') {
+              setDraft((d) => ({ ...d, coverDataUrl: croppedDataUrl }));
+            } else {
+              setDraft((d) => ({ ...d, photoDataUrl: croppedDataUrl }));
+            }
+            setCropModal(null);
+          }}
+          onCancel={() => setCropModal(null)}
         />
       )}
     </div>

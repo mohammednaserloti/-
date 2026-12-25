@@ -402,7 +402,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
     }
     setInventoryList(next);
     setInlineAction(null);
-    showToast('تم حفظ الجرد داخل ملف الزبون');
+    showToast('انحفظ الجرد بملف الزبون');
   };
 
   const handleSaveInlineNote = (e: React.FormEvent) => {
@@ -436,7 +436,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
     }
     setNotesList((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
     setInlineAction(null);
-    showToast('تم حفظ الملاحظة داخل ملف الزبون');
+    showToast('انحفظت الملاحظة بملف الزبون');
   };
 
   const saveMultipleClientPhotos = async (
@@ -471,13 +471,13 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
         });
         showToast(
           savedList.length === 1
-            ? `تم حفظ الصورة مضغوطة (${formatPhotoSize(totalBytes)})`
-            : `تم حفظ ${savedList.length} صور مضغوطة (${formatPhotoSize(totalBytes)})${
+            ? `انحفظت الصورة مضغوطة (${formatPhotoSize(totalBytes)})`
+            : `انحفظت ${savedList.length} صور مضغوطة (${formatPhotoSize(totalBytes)})${
                 failedCount > 0 ? ` — تعذر ${failedCount}` : ''
               }`
         );
       } else {
-        showToast('تعذر حفظ الصور المختارة');
+        showToast('ما گدرنا نحفظ الصور المختارة');
       }
     } finally {
       setPhotoBusyKey(null);
@@ -641,7 +641,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
     saveProjectToStore(saved);
     onProjectsUpdated?.();
     setInlineAction(null);
-    showToast('تم حفظ كشف النقاط داخل ملف الزبون');
+    showToast('انحفظ كشف النقاط بملف الزبون');
   };
 
   const handleDeleteInventoryFromClient = (invId: string) => {
@@ -1224,7 +1224,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
           <div className="p-8 rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-center space-y-3">
             <UserCheck className="w-10 h-10 text-blue-500/70 mx-auto" />
             <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-              لا توجد أسماء زبائن محفوظة بعد
+              ماكو أسماء زبائن محفوظة بعد
             </div>
             <button
               type="button"
@@ -1480,7 +1480,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                             </span>
                             {photoBusyKey === folder.key && (
                               <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400">
-                                جاري ضغط وحفظ الصورة...
+                                دتضغط وتنحفظ الصورة...
                               </span>
                             )}
                           </div>
@@ -1655,7 +1655,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                       folder.notes.length === 0 &&
                       folder.photos.length === 0 ? (
                         <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
-                          لا توجد مشاريع محفوظة مرتبطة بهذا الاسم حتى الآن.
+                          ماكو مشاريع محفوظة مربوطة بهالاسم بعد.
                         </div>
                       ) : (
                         <div className="space-y-1.5">
@@ -1743,7 +1743,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
             {savedTargetCustomerNames.filter((t) => t.key !== linkingSource.key).length === 0 ? (
               <div className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
-                لا توجد أسماء أخرى محفوظة — أضف اسماً جديداً أدناه للربط به.
+                ماكو أسماء ثانية محفوظة — ضيف اسم جديد جوه للربط بيه.
               </div>
             ) : (
               <div className="max-h-52 overflow-y-auto space-y-1.5">

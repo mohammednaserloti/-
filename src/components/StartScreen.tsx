@@ -2,9 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Bell,
   Bookmark,
-  BookOpen,
   Calculator,
+  Camera,
   Check,
   ChevronLeft,
   Clock,
@@ -16,8 +17,10 @@ import {
   GraduationCap,
   Grid,
   Home,
+  ImagePlus,
   LayoutGrid,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   Moon,
@@ -49,7 +52,7 @@ import {
 } from '../firebase';
 import { EXERCISES } from '../data/exercises';
 import { LearnElectricityView, LearnViewMode } from './LearnElectricityView';
-import { PANEL_EXAMPLES } from '../data/panelPresets';
+import { ATS_TEMPLATES } from '../data/atsPresets';
 import { PLC_EXERCISES } from '../data/plcExercises';
 import { PLC_GUIDED_STAGES } from '../data/plcGuidedStages';
 import { SOLAR_BUILDER_EXAMPLES } from '../data/solarPresets';
@@ -85,7 +88,9 @@ import { IconActionButton } from './IconActionButton';
 import type { BottomNavTab } from './BottomTaskBar';
 import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 import { PWAInstallBanner, PWAStatusSettingsCard } from '../utils/pwaManager';
-import { ADMIN_EMAIL, USER_ROLE_LABELS_AR, UserRole } from '../types/roles';
+import { isAlwaysFreeOwnerEmail, USER_ROLE_LABELS_AR, UserRole } from '../types/roles';
+import { CoverMenuButton } from './CoverMenuButton';
+import { ImageCropModal } from './ImageCropModal';
 import {
   Building2,
   Cloud,
@@ -123,6 +128,8 @@ interface StartScreenProps {
   onSetShowPlcHub: (open: boolean) => void;
   showSolarHub: boolean;
   onSetShowSolarHub: (open: boolean) => void;
+  initialCircuitBranch?: CircuitBranchId;
+  onChangeCircuitBranch?: (branch: CircuitBranchId) => void;
   recentProjects: SavedProjectMeta[];
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
@@ -200,7 +207,6 @@ const ROLE_ALLOWED_SECTIONS: Record<UserRole, AppSectionId[]> = {
     'notes',
   ],
   homeowner: [
-    'cost_estimator',
     'request_electrician',
     'solar',
     'market',
@@ -226,7 +232,7 @@ const SECTION_CARDS: {
   {
     id: 'circuits',
     titleAr: 'تعلم الكهرباء',
-    subtitleAr: 'منزلية · مخططات · لوحة توزيع',
+    subtitleAr: 'منزلية · Classic Control · ATS',
     hasExamples: true,
     iconHaloLight: 'bg-orange-50/90 shadow-[0_6px_18px_rgba(249,115,22,0.16)]',
     iconHaloDark: 'bg-orange-500/12 shadow-[0_6px_18px_rgba(249,115,22,0.12)]',
@@ -447,6 +453,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onSetShowPlcHub,
   showSolarHub,
   onSetShowSolarHub,
+  initialCircuitBranch = 'residential',
+  onChangeCircuitBranch,
   recentProjects,
   theme,
   onToggleTheme,
@@ -487,7 +495,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     Boolean(isSubscribed) &&
     Boolean(subscriberName || subscriberAvatar);
 
-  const [activeBranch, setActiveBranch] = useState<CircuitBranchId>('residential');
+  const [activeBranch, setActiveBranchState] = useState<CircuitBranchId>(initialCircuitBranch);
+  const setActiveBranch = (b: CircuitBranchId) => {
+    setActiveBranchState(b);
+    onChangeCircuitBranch?.(b);
+  };
+  useEffect(() => {
+    setActiveBranchState(initialCircuitBranch);
+  }, [initialCircuitBranch]);
   const [industrialBatch, setIndustrialBatch] = useState<'all' | 'A' | 'B' | 'C'>('all');
   const [activePlcBranch, setActivePlcBranch] = useState<'examples' | 'course'>('examples');
   const [learnMode, setLearnMode] = useState<LearnViewMode | null>(null);
@@ -916,18 +931,67 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     }
   };
 
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [cropModal, setCropModal] = useState<{
+    src: string;
+    kind: 'cover' | 'avatar';
+  } | null>(null);
+
+  const handleProfileImagePick = (
+    file: File | undefined,
+    kind: 'cover' | 'avatar'
+  ) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (result) setCropModal({ src: result, kind });
+    };
+    reader.onerror = () => {
+      setSettingsMsg('تعذر قراءة الصورة المختارة');
+      window.setTimeout(() => setSettingsMsg(null), 2400);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleApplyCroppedImage = (croppedDataUrl: string) => {
+    if (!cropModal) return;
+    const kind = cropModal.kind;
+    const next: WorkshopSettings =
+      kind === 'cover'
+        ? { ...draftSettings, coverDataUrl: croppedDataUrl }
+        : { ...draftSettings, avatarDataUrl: croppedDataUrl };
+    setDraftSettings(next);
+    onUpdateSettings(next);
+    setCropModal(null);
+    setSettingsMsg(kind === 'cover' ? 'تم تحديث صورة الغلاف' : 'تم تحديث الصورة الشخصية');
+    window.setTimeout(() => setSettingsMsg(null), 2400);
+  };
+
+  const handleRemoveProfileImage = (kind: 'cover' | 'avatar') => {
+    const next: WorkshopSettings =
+      kind === 'cover'
+        ? { ...draftSettings, coverDataUrl: '' }
+        : { ...draftSettings, avatarDataUrl: '' };
+    setDraftSettings(next);
+    onUpdateSettings(next);
+    setSettingsMsg(kind === 'cover' ? 'تم حذف صورة الغلاف' : 'تمت إزالة الصورة الشخصية المخصصة');
+    window.setTimeout(() => setSettingsMsg(null), 2400);
+  };
+
   const handleSaveSettingsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateSettings(draftSettings);
     if (authUser) {
       try {
         await onSaveOwnerCloudProfile(draftSettings);
-        setSettingsMsg('تم حفظ معلومات الحساب والإعدادات سحابياً ومحلياً');
+        setSettingsMsg('انحفظت معلومات الحساب والإعدادات على السحابة والجهاز');
       } catch {
-        setSettingsMsg('تم حفظ الإعدادات محلياً (تعذر المزامنة السحابية)');
+        setSettingsMsg('انحفظت الإعدادات محلياً (ما گدرنا نزامن وي السحابة هسه)');
       }
     } else {
-      setSettingsMsg('تم حفظ الإعدادات بنجاح');
+      setSettingsMsg('انحفظت الإعدادات بنجاح');
     }
     window.setTimeout(() => setSettingsMsg(null), 2600);
   };
@@ -980,14 +1044,34 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         : industrialExamples.filter((ex) => ex.batch === industrialBatch),
     [industrialExamples, industrialBatch]
   );
-  const savedCircuitProjects = useMemo(
-    () => recentProjects.filter((p) => p.section === 'circuits'),
+  const savedResidentialProjects = useMemo(
+    () =>
+      recentProjects.filter(
+        (p) =>
+          p.section === 'circuits' &&
+          (p.payload as { circuitCategory?: string } | null)?.circuitCategory !== 'industrial'
+      ),
+    [recentProjects]
+  );
+  const savedIndustrialProjects = useMemo(
+    () =>
+      recentProjects.filter(
+        (p) =>
+          p.section === 'circuits' &&
+          (p.payload as { circuitCategory?: string } | null)?.circuitCategory === 'industrial'
+      ),
     [recentProjects]
   );
   const savedPanelProjects = useMemo(
     () => recentProjects.filter((p) => p.section === 'panel'),
     [recentProjects]
   );
+  const activeBranchSavedProjects =
+    activeBranch === 'panel'
+      ? savedPanelProjects
+      : activeBranch === 'industrial'
+      ? savedIndustrialProjects
+      : savedResidentialProjects;
 
   return (
     <div className="relative h-[100svh] flex flex-col overflow-hidden workshop-start-bg text-slate-900 dark:text-slate-100 transition-colors duration-300">
@@ -1182,53 +1266,6 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              title={theme === 'dark' ? 'الوضع النهاري' : 'الوضع المظلم'}
-              aria-label={theme === 'dark' ? 'الوضع النهاري' : 'الوضع المظلم'}
-              className="w-8 h-8 rounded-lg bg-white/90 dark:bg-[#222831] border border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-amber-300 hover:border-blue-500 flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs"
-            >
-              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            </button>
-
-            {onOpenAccountModal && (
-              <button
-                type="button"
-                onClick={onOpenAccountModal}
-                title={
-                  !authUser
-                    ? 'تسجيل الدخول والحفظ السحابي'
-                    : emailVerified
-                    ? 'الحساب مفعّل والحفظ السحابي جاهز'
-                    : 'البريد غير مفعّل — اضغط للتفعيل'
-                }
-                aria-label={
-                  !authUser
-                    ? 'تسجيل الدخول والحفظ السحابي'
-                    : emailVerified
-                    ? 'الحساب مفعّل'
-                    : 'تفعيل البريد الإلكتروني'
-                }
-                className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
-                  !authUser
-                    ? 'bg-white/90 dark:bg-[#222831] border-sky-300/90 dark:border-sky-500/50 text-sky-600 dark:text-sky-400 hover:border-sky-500'
-                    : emailVerified
-                    ? 'bg-emerald-50/95 dark:bg-emerald-950/50 border-emerald-400/90 dark:border-emerald-500/60 text-emerald-600 dark:text-emerald-400 hover:border-emerald-500'
-                    : 'bg-amber-50/95 dark:bg-amber-950/50 border-amber-400/90 dark:border-amber-500/60 text-amber-600 dark:text-amber-400 hover:border-amber-500'
-                }`}
-              >
-                {!authUser ? (
-                  <UserIcon className="w-3.5 h-3.5" />
-                ) : !emailVerified ? (
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                ) : isSubscribed ? (
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                ) : (
-                  <UserIcon className="w-3.5 h-3.5" />
-                )}
-              </button>
-            )}
           </div>
         </header>
 
@@ -1282,52 +1319,37 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         {showCircuitsHub ? (
           learnMode ? (
             <LearnElectricityView
-              initialMode={learnMode}
+              initialMode="challenge"
+              challengeOnly
               onExit={() => setLearnMode(null)}
             />
           ) : (
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
-            {/* Lessons & Usta Challenge Side-by-Side Row */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setLearnMode('lessons')}
-                className="flex flex-col items-center justify-center gap-1.5 px-3 py-3.5 rounded-2xl circuits-branch-active text-white font-display font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105 text-center"
-              >
-                <BookOpen className="w-5 h-5" />
-                <span>الدروس (تبدأ بالسلامة)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLearnMode('challenge')}
-                className="flex flex-col items-center justify-center gap-1.5 px-3 py-3.5 rounded-2xl circuits-branch-active text-white font-display font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105 text-center"
-              >
-                <Trophy className="w-5 h-5" />
-                <span>تحدي الأسطة</span>
-              </button>
-            </div>
-
-            {/* 3 Branch Selector Cards */}
-            <div className="grid grid-cols-3 gap-2.5">
+            {/* 4 Branch Selector Cards: منزلية · مخططات · ATS · تحدي الأسطة */}
+            <div className="grid grid-cols-4 gap-2">
               {(
                 [
                   {
                     id: 'residential' as CircuitBranchId,
                     title: 'كهرباء منزلية',
                     sub: `${residentialExamples.length} أمثلة`,
-                    icon: <Home className="w-5 h-5" />,
+                    icon: <Home className="w-4 h-4 sm:w-5 sm:h-5" />,
                   },
                   {
                     id: 'industrial' as CircuitBranchId,
-                    title: 'مخططات كهربائية',
+                    title: 'Classic Control',
                     sub: `${industrialExamples.length} أمثلة`,
-                    icon: <Zap className="w-5 h-5" />,
+                    icon: <Zap className="w-4 h-4 sm:w-5 sm:h-5" />,
                   },
                   {
                     id: 'panel' as CircuitBranchId,
-                    title: 'لوحة توزيع',
-                    sub: `${PANEL_EXAMPLES.length} أمثلة`,
-                    icon: <LayoutGrid className="w-5 h-5" />,
+                    title: 'ATS',
+                    sub: isSubscribed ? `${ATS_TEMPLATES.length} قوالب` : 'للمشتركين',
+                    icon: isSubscribed ? (
+                      <LayoutGrid className="w-4 h-4 sm:w-5 sm:h-5" />
+                    ) : (
+                      <Lock className="w-4 h-4 sm:w-5 sm:h-5" />
+                    ),
                   },
                 ] as const
               ).map((branch) => {
@@ -1337,7 +1359,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     key={branch.id}
                     type="button"
                     onClick={() => setActiveBranch(branch.id)}
-                    className={`relative overflow-visible p-3 rounded-2xl border transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer ${
+                    className={`relative overflow-visible px-1.5 py-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center justify-center text-center gap-1 sm:gap-1.5 cursor-pointer ${
                       isSel
                         ? 'circuits-branch-active -translate-y-0.5'
                         : 'bg-white dark:bg-[#222831] border-orange-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-orange-400 shadow-xs'
@@ -1350,7 +1372,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       </>
                     )}
                     <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                      className={`w-8 h-8 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 ${
                         isSel
                           ? 'bg-white/25 text-white'
                           : 'bg-orange-50 dark:bg-[#1b222c] text-orange-600 dark:text-orange-400'
@@ -1358,11 +1380,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     >
                       {branch.icon}
                     </div>
-                    <div className="font-display text-xs sm:text-sm font-extrabold leading-tight">
+                    <div className="font-display text-[10.5px] sm:text-xs font-extrabold leading-tight">
                       {branch.title}
                     </div>
                     <div
-                      className={`text-[10px] font-semibold ${
+                      className={`text-[9.5px] sm:text-[10px] font-semibold ${
                         isSel ? 'text-orange-50' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
@@ -1371,13 +1393,56 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                onClick={() => setLearnMode('challenge')}
+                className="relative overflow-visible px-1.5 py-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center justify-center text-center gap-1 sm:gap-1.5 cursor-pointer bg-white dark:bg-[#222831] border-orange-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-orange-400 shadow-xs active:scale-[0.98]"
+              >
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 bg-orange-50 dark:bg-[#1b222c] text-orange-600 dark:text-orange-400">
+                  <Trophy className="w-4 h-4 sm:w-5 sm:h-5" />
+                </div>
+                <div className="font-display text-[10.5px] sm:text-xs font-extrabold leading-tight">
+                  تحدي الأسطة
+                </div>
+                <div className="text-[9.5px] sm:text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  14 سؤال
+                </div>
+              </button>
             </div>
+
+            {/* ATS Subscription Gate Banner */}
+            {activeBranch === 'panel' && !isSubscribed && (
+              <div className="rounded-2xl border border-amber-300/90 dark:border-amber-500/45 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-2.5 text-center shadow-xs">
+                <div className="w-11 h-11 mx-auto rounded-2xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                  قسم ATS متاح للمشتركين فقط
+                </div>
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 leading-relaxed">
+                  اشترك الآن لفتح محاكي لوحات التحويل التلقائي 3D بجميع القوالب والأجهزة.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenSubscription?.()}
+                  className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>تفعيل الاشتراك لفتح ATS</span>
+                </button>
+              </div>
+            )}
 
             {/* Primary Create New Button for Selected Branch */}
             <button
               type="button"
               onClick={() => {
                 if (activeBranch === 'panel') {
+                  if (!isSubscribed) {
+                    onOpenSubscription?.();
+                    return;
+                  }
                   onLaunch({ section: 'panel', mode: 'new' });
                 } else {
                   onLaunch({
@@ -1390,13 +1455,19 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl circuits-branch-active text-white font-display font-extrabold text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105"
             >
               <span className="flex items-center gap-2.5">
-                <FilePlus2 className="w-5 h-5" />
+                {activeBranch === 'panel' && !isSubscribed ? (
+                  <Lock className="w-5 h-5" />
+                ) : (
+                  <FilePlus2 className="w-5 h-5" />
+                )}
                 <span>
                   {activeBranch === 'residential'
                     ? 'إنشاء دائرة منزلية جديدة'
                     : activeBranch === 'industrial'
-                    ? 'إنشاء مخطط كهربائي جديد'
-                    : 'إنشاء لوحة توزيع جديدة'}
+                    ? 'إنشاء مخطط Classic Control جديد'
+                    : isSubscribed
+                    ? 'إنشاء مشروع ATS جديد'
+                    : 'اشترك لفتح مشاريع ATS'}
                 </span>
               </span>
               <ChevronLeft className="w-4 h-4 opacity-80" />
@@ -1413,22 +1484,27 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
               {activeBranch === 'panel' ? (
                 <div className="space-y-2">
-                  {PANEL_EXAMPLES.map((preset) => (
+                  {ATS_TEMPLATES.map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        if (!isSubscribed) {
+                          onOpenSubscription?.();
+                          return;
+                        }
                         onLaunch({
                           section: 'panel',
                           mode: 'example',
                           panelPresetId: preset.id,
-                        })
-                      }
+                        });
+                      }}
                       className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                          {preset.titleAr}
+                        <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                          {!isSubscribed && <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
+                          <span className="truncate">{preset.titleAr}</span>
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                           {preset.subtitleAr}
@@ -1514,13 +1590,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                                 {ex.titleAr}
                               </div>
                             </div>
-                            <div className="flex items-center gap-2 mt-0.5">
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                {ex.subtitleAr}
-                              </div>
-                              <span className="shrink-0 text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-slate-200/70 dark:bg-[#252d3a] px-1.5 py-0.5 rounded-md">
-                                {ex.difficultyAr}
-                              </span>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                              {ex.subtitleAr}
                             </div>
                           </div>
                           <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
@@ -1533,14 +1604,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </div>
 
             {/* Saved Projects for Selected Branch */}
-            {(activeBranch === 'panel' ? savedPanelProjects : savedCircuitProjects).length > 0 && (
+            {activeBranchSavedProjects.length > 0 && (
               <div className="bg-white dark:bg-[#222831] border border-orange-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2 shadow-xs">
                 <h3 className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                   <FolderOpen className="w-4 h-4 text-orange-500 dark:text-orange-400" />
                   <span>الأعمال المحفوظة</span>
                 </h3>
                 <div className="space-y-1.5">
-                  {(activeBranch === 'panel' ? savedPanelProjects : savedCircuitProjects).map(
+                  {activeBranchSavedProjects.map(
                     (proj) => (
                       <SwipeableSavedProjectCard
                         key={proj.id}
@@ -2115,7 +2186,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 {subPicker === 'examples' && sectionMeta.hasExamples && (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      <span>اختر مثالاً:</span>
+                      <span>اختار مثال:</span>
                       <button
                         type="button"
                         onClick={() => setSubPicker('none')}
@@ -2159,7 +2230,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     </div>
                     {sectionSavedProjects.length === 0 ? (
                       <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#1a1f27] text-center text-[11px] text-slate-500 dark:text-slate-400">
-                        لا توجد مشاريع محفوظة هنا بعد
+                        ماكو مشاريع محفوظة هنا بعد
                       </div>
                     ) : (
                       <div className="space-y-1 max-h-48 overflow-y-auto">
@@ -2189,7 +2260,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-8 text-center space-y-2 shadow-xs">
                 <Clock className="w-10 h-10 text-blue-500/60 mx-auto" />
                 <h3 className="font-display text-sm font-extrabold text-slate-800 dark:text-white">
-                  لا توجد ملفات مفتوحة مؤخراً
+                  ماكو ملفات مفتوحة هسه
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   افتح أي ملف من الأقسام وسيظهر هنا للوصول السريع.
@@ -2277,7 +2348,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </h2>
               {favoriteProjectList.length === 0 ? (
                 <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
-                  يمكنك تمييز أي مشروع محفوظ بنجمة من داخل أي قسم أو من المحفوظات ليظهر هنا فوراً.
+                  تكدر تميّز أي مشروع محفوظ بنجمة من داخل أي قسم أو من المحفوظات حتى يطلع هنا بسرعة.
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -2388,23 +2459,76 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <>
                 {/* 1. Account Hero */}
                 <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl overflow-hidden shadow-xs">
-                  <div className="h-24 bg-gradient-to-l from-blue-700 via-blue-600 to-indigo-700 relative">
-                    <div className="absolute inset-0 opacity-20 bg-[radial-gradient(circle_at_25%_30%,white,transparent_55%)]" />
+                  <input
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleProfileImagePick(e.target.files?.[0], 'cover');
+                      e.target.value = '';
+                    }}
+                  />
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleProfileImagePick(e.target.files?.[0], 'avatar');
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="h-28 bg-gradient-to-l from-blue-700 via-blue-600 to-indigo-700 relative">
+                    <div className="absolute inset-0 overflow-hidden">
+                      {draftSettings.coverDataUrl ? (
+                        <>
+                          <img
+                            src={draftSettings.coverDataUrl}
+                            alt="صورة الغلاف"
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-slate-950/15 to-transparent" />
+                        </>
+                      ) : (
+                        <div className="absolute inset-0 opacity-20 bg-[radial-gradient(circle_at_25%_30%,white,transparent_55%)]" />
+                      )}
+                    </div>
+                    <CoverMenuButton
+                      hasCover={Boolean(draftSettings.coverDataUrl)}
+                      canAdjust={Boolean(draftSettings.coverDataUrl?.startsWith('data:'))}
+                      onChangeCover={() => coverInputRef.current?.click()}
+                      onAdjustCover={() =>
+                        setCropModal({ src: draftSettings.coverDataUrl!, kind: 'cover' })
+                      }
+                      onDeleteCover={() => handleRemoveProfileImage('cover')}
+                    />
                   </div>
                   <div className="px-4 pb-4 -mt-10 relative">
                     <div className="flex items-end justify-between gap-3">
-                      {authUser?.photoURL || draftSettings.avatarDataUrl ? (
-                        <img
-                          src={draftSettings.avatarDataUrl || authUser?.photoURL || ''}
-                          alt={authUser?.displayName ?? APP_NAME}
-                          className="w-20 h-20 rounded-2xl object-cover border-4 border-white dark:border-[#222831] shadow-md bg-white shrink-0"
-                          referrerPolicy="no-referrer"
-                        />
-                      ) : (
-                        <div className="w-20 h-20 rounded-2xl bg-blue-600 text-white border-4 border-white dark:border-[#222831] shadow-md flex items-center justify-center font-display text-2xl font-extrabold shrink-0">
-                          {ownerInitials}
-                        </div>
-                      )}
+                      <div className="relative shrink-0">
+                        {authUser?.photoURL || draftSettings.avatarDataUrl ? (
+                          <img
+                            src={draftSettings.avatarDataUrl || authUser?.photoURL || ''}
+                            alt={authUser?.displayName ?? APP_NAME}
+                            className="w-20 h-20 rounded-2xl object-cover border-4 border-white dark:border-[#222831] shadow-md bg-white shrink-0"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="w-20 h-20 rounded-2xl bg-blue-600 text-white border-4 border-white dark:border-[#222831] shadow-md flex items-center justify-center font-display text-2xl font-extrabold shrink-0">
+                            {ownerInitials}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => avatarInputRef.current?.click()}
+                          aria-label="تغيير الصورة الشخصية"
+                          title="تغيير الصورة الشخصية"
+                          className="absolute -bottom-1 -left-1 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-500 text-white border-2 border-white dark:border-[#222831] shadow-xs flex items-center justify-center cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
 
                       {!authUser ? (
                         <IconActionButton
@@ -2442,7 +2566,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                                 const msg =
                                   err instanceof Error && err.message
                                     ? err.message
-                                    : 'تعذر تسجيل الدخول بـ Google — يمكنك العمل محلياً';
+                                    : 'ما گدرنا نسجل دخول بـ Google — تكدر تشتغل محلي عادي';
                                 setSettingsMsgIsError(true);
                                 setSettingsMsg(msg);
                                 window.setTimeout(() => {
@@ -2608,17 +2732,19 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       </div>
                       <div className="min-w-0">
                         <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                          الاشتراك (ترقية البرنامج)
+                          الاشتراك وتفعيل المزايا
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          توثيق الحساب ونشر السوق عبر كي كارد
+                          {isSubscribed
+                            ? 'اشتراكك فعّال — قسم ATS والتوثيق مفتوح'
+                            : 'فتح قسم ATS وإظهار صورتك ونشر السوق'}
                         </div>
                       </div>
                     </div>
                     <ChevronLeft className="w-4 h-4 text-amber-500 shrink-0" />
                   </button>
 
-                  {(isAdmin || authUser?.email?.toLowerCase() === ADMIN_EMAIL) && onOpenAdmin && (
+                  {(isAdmin || isAlwaysFreeOwnerEmail(authUser?.email)) && onOpenAdmin && (
                     <button
                       type="button"
                       onClick={onOpenAdmin}
@@ -2694,6 +2820,72 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 onSubmit={handleSaveSettingsSubmit}
                 className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 shadow-xs"
               >
+                {/* Cover & Profile Photos (Independent) */}
+                <div className="space-y-2 pb-2 border-b border-slate-100 dark:border-[#2f3744]">
+                  <div className="h-24 rounded-2xl bg-gradient-to-l from-blue-700 via-blue-600 to-indigo-700 relative border border-slate-200 dark:border-[#303947]">
+                    <div className="absolute inset-0 rounded-2xl overflow-hidden">
+                      {draftSettings.coverDataUrl ? (
+                        <>
+                          <img
+                            src={draftSettings.coverDataUrl}
+                            alt="صورة الغلاف"
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/50 via-transparent to-transparent" />
+                        </>
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-white/80 text-xs font-bold gap-1.5">
+                          <ImagePlus className="w-4 h-4" />
+                          <span>بدون صورة غلاف</span>
+                        </div>
+                      )}
+                    </div>
+                    <CoverMenuButton
+                      hasCover={Boolean(draftSettings.coverDataUrl)}
+                      canAdjust={Boolean(draftSettings.coverDataUrl?.startsWith('data:'))}
+                      onChangeCover={() => coverInputRef.current?.click()}
+                      onAdjustCover={() =>
+                        setCropModal({ src: draftSettings.coverDataUrl!, kind: 'cover' })
+                      }
+                      onDeleteCover={() => handleRemoveProfileImage('cover')}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>تغيير الصورة الشخصية</span>
+                    </button>
+                    {draftSettings.avatarDataUrl && (
+                      <>
+                        {draftSettings.avatarDataUrl.startsWith('data:') && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCropModal({ src: draftSettings.avatarDataUrl!, kind: 'avatar' })
+                            }
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Move className="w-3.5 h-3.5" />
+                            <span>تحريك الشخصية</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveProfileImage('avatar')}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-500 dark:text-slate-400 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>إزالة الشخصية</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <label className="block font-bold text-slate-600 dark:text-slate-300">
                     اسم صاحب الحساب
@@ -2733,22 +2925,27 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </label>
                 </div>
 
-                {onOpenRoleSelect && (
-                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
-                    <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200">
-                      نوع الحساب الحالي:{' '}
-                      <span className="text-blue-600 dark:text-blue-400">
-                        {USER_ROLE_LABELS_AR[userRole]}
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                  <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200">
+                    نوع الحساب الحالي:{' '}
+                    <span className="text-blue-600 dark:text-blue-400">
+                      {USER_ROLE_LABELS_AR[userRole]}
+                    </span>
+                    {!isAlwaysFreeOwnerEmail(authUser?.email) && (
+                      <span className="block text-[10px] font-semibold text-slate-400 mt-0.5">
+                        اختيار دائم لمرة واحدة — لا يمكن التغيير
                       </span>
-                    </div>
+                    )}
+                  </div>
+                  {onOpenRoleSelect && isAlwaysFreeOwnerEmail(authUser?.email) && (
                     <IconActionButton
                       icon={<RotateCcw className="w-4 h-4" />}
                       label="تغيير نوع الحساب"
                       variant="primary"
                       onClick={onOpenRoleSelect}
                     />
-                  </div>
-                )}
+                  )}
+                </div>
 
                 {isSettingsDirty && (
                   <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-[#2f3744]">
@@ -2897,6 +3094,48 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </div>
                 </div>
 
+                {/* Notifications Toggle */}
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                      <Bell className="w-4 h-4 text-amber-500" />
+                      <span>
+                        إشعارات الطلبات والتنبيهات ({draftSettings.notificationsEnabled !== false ? 'مفعّلة' : 'متوقفة'})
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      تنبيه فوري عند وصول طلبات أصحاب المنازل أو تحديثات الاشتراك
+                    </div>
+                  </div>
+                  <IconActionButton
+                    icon={draftSettings.notificationsEnabled !== false ? <Check className="w-5 h-5" /> : <X className="w-5 h-5" />}
+                    label={draftSettings.notificationsEnabled !== false ? 'إيقاف الإشعارات' : 'تفعيل الإشعارات'}
+                    variant={draftSettings.notificationsEnabled !== false ? 'save' : 'neutral'}
+                    onClick={async () => {
+                      const nextVal = !(draftSettings.notificationsEnabled ?? true);
+                      if (nextVal) {
+                        const mod = await import('../utils/notifications');
+                        const perm = await mod.requestAppNotificationPermission();
+                        if (perm === 'granted') {
+                          mod.playNotificationChime();
+                          setSettingsMsg('تم تفعيل إشعارات البرنامج بنجاح');
+                          setSettingsMsgIsError(false);
+                        } else if (perm === 'denied') {
+                          setSettingsMsg('اسمح بالإشعارات من إعدادات المتصفح/الهاتف — التنبيهات داخل البرنامج تبقى شغالة');
+                          setSettingsMsgIsError(false);
+                        } else {
+                          setSettingsMsg('تم تفعيل التنبيهات داخل البرنامج');
+                          setSettingsMsgIsError(false);
+                        }
+                        window.setTimeout(() => setSettingsMsg(null), 3200);
+                      }
+                      const updated = { ...draftSettings, notificationsEnabled: nextVal };
+                      setDraftSettings(updated);
+                      onUpdateSettings(updated);
+                    }}
+                  />
+                </div>
+
                 {/* Paper Size & Quick FAB */}
                 <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
                   <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
@@ -2980,7 +3219,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             const res = await saveCloudBackupNow(authUser.uid);
                             setDraftSettings((s) => ({ ...s, lastCloudBackupAt: res.savedAt }));
                             setSettingsMsgIsError(false);
-                            setSettingsMsg(`تم حفظ نسخة سحابية (${res.itemCount} سجل)`);
+                            setSettingsMsg(`انحفظت نسخة سحابية (${res.itemCount} سجل)`);
                           } catch (err) {
                             setSettingsMsgIsError(true);
                             setSettingsMsg(err instanceof Error ? err.message : 'تعذر النسخ السحابي');
@@ -3098,6 +3337,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           </section>
         )}
       </main>
+      {cropModal && (
+        <ImageCropModal
+          imageSrc={cropModal.src}
+          aspect={cropModal.kind}
+          onConfirm={handleApplyCroppedImage}
+          onCancel={() => setCropModal(null)}
+        />
+      )}
     </div>
   );
 };

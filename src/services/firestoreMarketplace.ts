@@ -4,6 +4,7 @@ import {
   doc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   setDoc,
@@ -11,14 +12,16 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
-import type {
-  CompanyInventoryItem,
-  ContentReport,
-  ElectricianProfile,
-  ElectricianRating,
-  FaultSubmission,
-  MarketListing,
-  ServiceRequest,
+import {
+  isServiceRequestExpired,
+  SERVICE_REQUEST_TTL_MS,
+  type CompanyInventoryItem,
+  type ContentReport,
+  type ElectricianProfile,
+  type ElectricianRating,
+  type FaultSubmission,
+  type MarketListing,
+  type ServiceRequest,
 } from '../types/roles';
 
 const LOCAL_COMPANY_INV_KEY = 'electrician_company_inventory_v1';
@@ -80,6 +83,7 @@ export async function upsertElectricianProfile(profile: ElectricianProfile): Pro
         subscriptionExpiresAt: Number(profile.subscriptionExpiresAt) || 0,
         photoDataUrl: (profile.photoDataUrl || '').slice(0, 260000),
         logoDataUrl: (profile.logoDataUrl || '').slice(0, 220000),
+        coverDataUrl: (profile.coverDataUrl || '').slice(0, 220000),
         portfolioUrls: (profile.portfolioUrls || []).slice(0, 6).map((u) => u.slice(0, 220000)),
         ratingAvg: Number(profile.ratingAvg) || 0,
         ratingCount: Number(profile.ratingCount) || 0,
@@ -230,9 +234,27 @@ export async function toggleMarketListingActive(id: string, active: boolean): Pr
 
 /* ================= SERVICE REQUESTS (HOMEOWNER -> ELECTRICIAN / COMPANY) ================= */
 
+function filterAndPurgeExpiredRequests(items: ServiceRequest[]): ServiceRequest[] {
+  const now = Date.now();
+  const active: ServiceRequest[] = [];
+  const expired: ServiceRequest[] = [];
+  for (const item of items) {
+    if (isServiceRequestExpired(item, now)) expired.push(item);
+    else active.push(item);
+  }
+  // Best-effort cleanup of expired requests on explicit fetch (never inside onSnapshot)
+  if (auth.currentUser && expired.length > 0) {
+    for (const oldReq of expired.slice(0, 15)) {
+      void deleteDoc(doc(db, 'service_requests', oldReq.id)).catch(() => undefined);
+    }
+  }
+  return active;
+}
+
 export async function createServiceRequest(req: ServiceRequest): Promise<void> {
   const user = auth.currentUser;
   if (!user) throw new Error('سجّل دخولك أولاً لإرسال الطلب');
+  const now = Date.now();
   try {
     await setDoc(doc(db, 'service_requests', req.id), {
       ...req,
@@ -243,7 +265,8 @@ export async function createServiceRequest(req: ServiceRequest): Promise<void> {
       title: req.title.trim().slice(0, 120),
       details: req.details.trim().slice(0, 600),
       status: 'open',
-      createdAt: Date.now(),
+      createdAt: now,
+      expiresAt: now + SERVICE_REQUEST_TTL_MS,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `service_requests/${req.id}`);
@@ -258,9 +281,10 @@ export async function listIncomingServiceRequests(targetUid: string): Promise<Se
       limit(60)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const items = snap.docs
       .map((d) => ({ ...(d.data() as ServiceRequest), id: d.id }))
       .sort((a, b) => b.createdAt - a.createdAt);
+    return filterAndPurgeExpiredRequests(items);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'service_requests');
   }
@@ -274,11 +298,37 @@ export async function listOpenServiceRequests(): Promise<ServiceRequest[]> {
       limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const items = snap.docs
       .map((d) => ({ ...(d.data() as ServiceRequest), id: d.id }))
       .sort((a, b) => b.createdAt - a.createdAt);
+    return filterAndPurgeExpiredRequests(items);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'service_requests');
+  }
+}
+
+export async function listMyServiceRequests(fromUid: string): Promise<ServiceRequest[]> {
+  try {
+    const q = query(
+      collection(db, 'service_requests'),
+      where('fromUid', '==', fromUid),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    const items = snap.docs
+      .map((d) => ({ ...(d.data() as ServiceRequest), id: d.id }))
+      .sort((a, b) => b.createdAt - a.createdAt);
+    return filterAndPurgeExpiredRequests(items);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'service_requests');
+  }
+}
+
+export async function deleteServiceRequest(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'service_requests', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `service_requests/${id}`);
   }
 }
 
@@ -291,6 +341,35 @@ export async function updateServiceRequestStatus(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_requests/${id}`);
   }
+}
+
+export function subscribeServiceRequestAlerts(
+  role: 'electrician' | 'company',
+  uid: string,
+  onItems: (items: ServiceRequest[]) => void
+): () => void {
+  const q =
+    role === 'company'
+      ? query(collection(db, 'service_requests'), where('targetUid', '==', uid), limit(15))
+      : query(collection(db, 'service_requests'), where('targetType', '==', 'open'), limit(15));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const now = Date.now();
+      const items = snap.docs
+        .map((d) => ({ ...(d.data() as ServiceRequest), id: d.id }))
+        .filter((it) => !isServiceRequestExpired(it, now))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onItems(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'service_requests');
+      } catch {
+        // non-fatal background listener
+      }
+    }
+  );
 }
 
 /* ================= FAULT SUBMISSIONS & MODERATION ================= */

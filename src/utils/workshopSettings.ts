@@ -22,6 +22,7 @@ export interface WorkshopSettings {
   fontSizeScale?: FontSizeScale;
   weeklyAutoBackupEnabled?: boolean;
   lastCloudBackupAt?: number;
+  notificationsEnabled?: boolean;
 }
 
 const SETTINGS_STORAGE_KEY = 'electrician_workshop_settings_v1';
@@ -46,6 +47,7 @@ export const DEFAULT_WORKSHOP_SETTINGS: WorkshopSettings = {
   fontSizeScale: 'md',
   weeklyAutoBackupEnabled: true,
   lastCloudBackupAt: 0,
+  notificationsEnabled: true,
 };
 
 export function loadWorkshopSettings(): WorkshopSettings {

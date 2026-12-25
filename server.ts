@@ -505,6 +505,11 @@ async function startServer() {
   })();
 
   const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'mohammednaserloti.1@gmail.com').toLowerCase();
+  const PRIVILEGED_EMAILS = new Set([
+    ADMIN_EMAIL,
+    'mohammednaserloti@gmail.com',
+    'mohammednaserloti.1@gmail.com',
+  ]);
   const SUBS_DATA_DIR = path.resolve(__dirname, 'data');
   const SUBS_FILE = path.join(SUBS_DATA_DIR, 'subscriptions.json');
 
@@ -629,7 +634,23 @@ async function startServer() {
       return;
     }
     const store = loadSubsStore();
-    const record = normalizeSubStatus(store[user.uid]);
+    let record = normalizeSubStatus(store[user.uid]);
+    if (PRIVILEGED_EMAILS.has(user.email) && user.emailVerified) {
+      const now = Date.now();
+      record = {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.name || record?.displayName || 'المشرف',
+        role: record?.role || 'electrician',
+        planId: record?.role === 'company' ? 'company_monthly' : 'electrician_pro',
+        status: 'active',
+        startedAt: record?.startedAt || now,
+        expiresAt: now + 3650 * 86400000,
+        trialUsed: false,
+        provider: 'manual',
+        updatedAt: now,
+      };
+    }
     res.json({
       record,
       serverTime: Date.now(),
@@ -680,13 +701,20 @@ async function startServer() {
     }
     const planId = req.body?.planId;
     const role = req.body?.role;
+    const PLAN_PRICES_IQD: Record<string, number> = {
+      electrician_pro: 2000,
+      company_monthly: 10000,
+    };
     if (
       (planId !== 'electrician_pro' && planId !== 'company_monthly') ||
-      (role !== 'electrician' && role !== 'company')
+      (role !== 'electrician' && role !== 'company') ||
+      (planId === 'electrician_pro' && role !== 'electrician') ||
+      (planId === 'company_monthly' && role !== 'company')
     ) {
-      res.status(400).json({ error: 'خطة الاشتراك غير صالحة.' });
+      res.status(400).json({ error: 'خطة الاشتراك لا تطابق نوع حسابك.' });
       return;
     }
+    const amountIqd = PLAN_PRICES_IQD[planId];
 
     const qicardReady = Boolean(
       process.env.QICARD_MERCHANT_ID &&
@@ -720,9 +748,10 @@ async function startServer() {
       res.json({
         mode: 'pending_manual',
         transactionId: txId,
+        amountIqd,
         record: pendingRec,
         messageAr:
-          'تم تسجيل طلب الاشتراك بنجاح وهو بانتظار التفعيل من المشرف لحين ربط بوابة كي كارد المباشرة.',
+          `تم تسجيل طلب الاشتراك (${amountIqd.toLocaleString()} د.ع شهرياً) وهو بانتظار التفعيل من المشرف لحين ربط بوابة كي كارد المباشرة.`,
       });
       return;
     }
@@ -731,6 +760,7 @@ async function startServer() {
     res.json({
       mode: 'unconfigured',
       transactionId: txId,
+      amountIqd,
       messageAr: 'تم استلام إعدادات كي كارد — يرجى استكمال ربط مسار بوابة الدفع حسب وثائق كي كارد الرسمية.',
     });
   });
@@ -778,7 +808,7 @@ async function startServer() {
 
   app.get('/api/subscriptions/admin-list', async (req: Request, res: Response) => {
     const user = await verifyFirebaseBearerToken(req);
-    if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
+    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
       res.status(403).json({ error: 'غير مصرح.' });
       return;
     }
@@ -791,7 +821,7 @@ async function startServer() {
 
   app.post('/api/subscriptions/admin-update', async (req: Request, res: Response) => {
     const user = await verifyFirebaseBearerToken(req);
-    if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
+    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
       res.status(403).json({ error: 'غير مصرح.' });
       return;
     }

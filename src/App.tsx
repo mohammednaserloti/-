@@ -13,7 +13,6 @@ import {
   FolderOpen,
   Home,
   ImageDown,
-  Moon,
   Play,
   Plus,
   Redo2,
@@ -24,7 +23,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
-  Sun,
   Trash2,
   Type,
   Undo2,
@@ -55,7 +53,9 @@ import { InspectorCalculatorPanel } from './components/InspectorCalculatorPanel'
 import { InventoryWorkspace } from './components/InventoryWorkspace';
 import { MathCalculatorWorkspace } from './components/MathCalculatorModal';
 import { NotesWorkspace } from './components/NotesWorkspace';
-import { PanelBoardWorkspace } from './components/PanelBoardWorkspace';
+const AtsWorkspace = React.lazy(() =>
+  import('./components/AtsWorkspace').then((m) => ({ default: m.AtsWorkspace }))
+);
 import { PlcSavedPayload, PlcWorkspace } from './components/PlcWorkspace';
 import { PointsCalculatorWorkspace } from './components/PointsCalculatorWorkspace';
 import { QuickFabActionId, QuickFabMenu } from './components/QuickFabMenu';
@@ -67,7 +67,7 @@ import { SwipeableSavedProjectCard } from './components/SwipeableSavedProjectCar
 import { DEFAULT_PRE_POUR_CHECKLIST } from './data/ceilingCatalog';
 import { COMPONENT_CATALOG, createPlacedComponent } from './data/componentCatalog';
 import { EXERCISES } from './data/exercises';
-import { PANEL_EXAMPLES } from './data/panelPresets';
+import { ATS_TEMPLATES, migratePanelToAtsPayload } from './data/atsPresets';
 import { PLC_EXERCISES } from './data/plcExercises';
 import { PLC_GUIDED_STAGES } from './data/plcGuidedStages';
 import {
@@ -93,6 +93,7 @@ import {
   Wire,
   WireColor,
 } from './types/circuit';
+import type { AtsSavedPayload } from './types/ats';
 import { PanelSavedPayload } from './types/panel';
 import { ProjectPointEntry } from './types/points';
 import type { ElectricalFaultItem, FaultUsageMap } from './types/faults';
@@ -135,7 +136,7 @@ import {
   WorkshopSettings,
 } from './utils/workshopSettings';
 import { initPWAManager, PWAUpdateBanner } from './utils/pwaManager';
-import { runTopSubBackHandler } from './utils/subBackRegistry';
+import { runTopSubBackHandler, setSubBackActivateListener } from './utils/subBackRegistry';
 import { ExportFeedbackOverlay } from './components/ExportFeedbackOverlay';
 import {
   clearNavStack,
@@ -155,7 +156,20 @@ import { AdminWorkspace } from './components/AdminWorkspace';
 import { SubscriptionModal } from './components/SubscriptionModal';
 import { AccountAuthModal } from './components/AccountAuthModal';
 import { fetchServerSubscriptionStatus } from './services/paymentService';
-import { ADMIN_EMAIL, isSubscriptionValid, SubscriptionRecord, UserRole } from './types/roles';
+import { subscribeServiceRequestAlerts } from './services/firestoreMarketplace';
+import {
+  loadSeenRequestIds,
+  playNotificationChime,
+  saveSeenRequestIds,
+  showSystemNotification,
+} from './utils/notifications';
+import {
+  createFreeOwnerSubscription,
+  isAlwaysFreeOwnerEmail,
+  isSubscriptionValid,
+  SubscriptionRecord,
+  UserRole,
+} from './types/roles';
 import { DEVELOPER_NAME } from './config/branding';
 import { maybeRunWeeklyAutoBackup } from './services/cloudBackupService';
 import { initNumericInputTracker } from './utils/calcBridge';
@@ -336,6 +350,8 @@ export default function App() {
   const [showCircuitsHub, setShowCircuitsHub] = useState(false);
   const [showPlcHub, setShowPlcHub] = useState(false);
   const [showSolarHub, setShowSolarHub] = useState(false);
+  const returnHubRef = useRef<'circuits' | 'plc' | 'solar' | null>(null);
+  const [returnCircuitBranch, setReturnCircuitBranch] = useState<'residential' | 'industrial' | 'panel'>('residential');
   const [activeSection, setActiveSection] = useState<AppSectionId>('circuits');
   const [activeCircuitBranch, setActiveCircuitBranch] = useState<'residential' | 'industrial' | null>(null);
   const [circuitsSaveTarget, setCircuitsSaveTarget] = useState<'current_sheet' | 'new_file'>('current_sheet');
@@ -401,12 +417,16 @@ export default function App() {
     loadWorkshopSettings()
   );
 
-  const [showRoleModal, setShowRoleModal] = useState(
-    () => !loadWorkshopSettings().role
-  );
+  const [showRoleModal, setShowRoleModal] = useState(false);
   const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [subscriptionRecord, setSubscriptionRecord] = useState<SubscriptionRecord | null>(null);
+  const [electriciansStartRequests, setElectriciansStartRequests] = useState(false);
+  const [liveNotifBanner, setLiveNotifBanner] = useState<{
+    title: string;
+    body: string;
+    target: 'electricians' | 'orders_inbox';
+  } | null>(null);
   const activeRole: UserRole = workshopSettings.role || 'electrician';
 
   useEffect(() => {
@@ -418,9 +438,19 @@ export default function App() {
     document.documentElement.style.fontSize =
       scale === 'sm' ? '14px' : scale === 'lg' ? '18px' : '16px';
   }, [workshopSettings.fontSizeScale]);
-  const isAdminUser = Boolean(
-    authUser?.email && authUser.email.toLowerCase() === ADMIN_EMAIL
-  );
+  const isFreeOwner = isAlwaysFreeOwnerEmail(authUser?.email);
+  const isAdminUser = isFreeOwner;
+  const effectiveSubscription = useMemo<SubscriptionRecord | null>(() => {
+    if (isFreeOwner && authUser) {
+      return createFreeOwnerSubscription(
+        authUser.uid,
+        authUser.email || '',
+        workshopSettings.ownerDisplayName || authUser.displayName || 'المشرف',
+        activeRole
+      );
+    }
+    return subscriptionRecord;
+  }, [isFreeOwner, authUser, workshopSettings.ownerDisplayName, activeRole, subscriptionRecord]);
 
   useEffect(() => {
     const readyTimer = window.setTimeout(() => {
@@ -439,6 +469,7 @@ export default function App() {
       } else {
         verifiedCloudSyncUidRef.current = null;
         setSubscriptionRecord(null);
+        setShowRoleModal(false);
         setInitialVerificationError(null);
       }
     });
@@ -466,7 +497,7 @@ export default function App() {
               ownerDisplayName: cloud.displayName || authUser.displayName || prev.ownerDisplayName,
               ownerPhone: cloud.phone || prev.ownerPhone,
               workshopName: cloud.workshopName || prev.workshopName,
-              role: cloud.role || prev.role,
+              role: cloud.role || undefined,
               governorate: cloud.governorate || prev.governorate,
               defaultPaperSize: cloud.defaultPaperSize || prev.defaultPaperSize,
               defaultPointPrice:
@@ -476,7 +507,12 @@ export default function App() {
               currencyLabel: cloud.currencyLabel || prev.currencyLabel,
             };
             saveWorkshopSettings(merged);
-            if (merged.role) setShowRoleModal(false);
+            if (cloud.role) {
+              setShowRoleModal(false);
+            } else {
+              setShowAccountModal(false);
+              setShowRoleModal(true);
+            }
             return merged;
           });
         } else {
@@ -484,9 +520,12 @@ export default function App() {
           const merged: WorkshopSettings = {
             ...cur,
             ownerDisplayName: authUser.displayName || cur.ownerDisplayName,
+            role: undefined,
           };
           saveWorkshopSettings(merged);
           setWorkshopSettings(merged);
+          setShowAccountModal(false);
+          setShowRoleModal(true);
         }
       } catch {
         // ignore offline cloud fetch issues
@@ -505,6 +544,40 @@ export default function App() {
       cancelled = true;
     };
   }, [authUser, emailVerified]);
+
+  // Live real-time notifications for electricians (open homeowner requests) & companies (direct orders)
+  useEffect(() => {
+    if (!authUser || workshopSettings.notificationsEnabled === false) return;
+    if (activeRole !== 'electrician' && activeRole !== 'company') return;
+
+    let initialized = false;
+    const seen = loadSeenRequestIds();
+    const unsub = subscribeServiceRequestAlerts(activeRole, authUser.uid, (items) => {
+      if (!initialized) {
+        items.forEach((it) => seen.add(it.id));
+        saveSeenRequestIds(seen);
+        initialized = true;
+        return;
+      }
+      const fresh = items.find((it) => !seen.has(it.id) && it.status === 'open' && it.fromUid !== authUser.uid);
+      if (fresh) {
+        items.forEach((it) => seen.add(it.id));
+        saveSeenRequestIds(seen);
+        const title =
+          activeRole === 'company' ? 'طلب شراء جديد وارد' : `طلب كهربائي جديد (${fresh.governorate})`;
+        const body = `${fresh.fromName}: ${fresh.title}`;
+        playNotificationChime();
+        void showSystemNotification(title, body, fresh.id);
+        setLiveNotifBanner({
+          title,
+          body,
+          target: activeRole === 'company' ? 'orders_inbox' : 'electricians',
+        });
+        window.setTimeout(() => setLiveNotifBanner(null), 6500);
+      }
+    });
+    return () => unsub();
+  }, [authUser, activeRole, workshopSettings.notificationsEnabled]);
 
   const handleUpdateWorkshopSettings = useCallback((next: WorkshopSettings) => {
     setWorkshopSettings(next);
@@ -541,6 +614,10 @@ export default function App() {
 
   const handleSelectRole = useCallback(
     (role: UserRole) => {
+      if (!isFreeOwner && workshopSettings.role) {
+        setShowRoleModal(false);
+        return;
+      }
       const next: WorkshopSettings = { ...workshopSettings, role };
       handleUpdateWorkshopSettings(next);
       setShowRoleModal(false);
@@ -559,7 +636,7 @@ export default function App() {
         }).catch(() => undefined);
       }
     },
-    [workshopSettings, authUser, emailVerified, handleUpdateWorkshopSettings]
+    [isFreeOwner, workshopSettings, authUser, emailVerified, handleUpdateWorkshopSettings]
   );
 
   // Modals & Popovers
@@ -593,7 +670,7 @@ export default function App() {
   const [ceilingSeed, setCeilingSeed] = useState<CeilingSavedPayload | null>(null);
   const [calcSeed, setCalcSeed] = useState<EngineeringCalcSavedPayload | null>(null);
   const [ledgerSeed, setLedgerSeed] = useState<DebtLedgerSavedPayload | null>(null);
-  const [panelSeed, setPanelSeed] = useState<PanelSavedPayload | null>(null);
+  const [panelSeed, setPanelSeed] = useState<AtsSavedPayload | PanelSavedPayload | null>(null);
   const [pointsTitleSeed, setPointsTitleSeed] = useState<string | undefined>(undefined);
   const [pointsPriceSeed, setPointsPriceSeed] = useState<number | undefined>(undefined);
 
@@ -757,14 +834,7 @@ export default function App() {
     setActiveWorkName(SECTION_NAMES_AR.faults);
     setActiveSection('faults');
     setShowStartScreen(false);
-    if (!inWorkspaceHistoryRef.current) {
-      try {
-        window.history.pushState({ workshopSection: 'faults' }, '');
-        inWorkspaceHistoryRef.current = true;
-      } catch {
-        // ignore
-      }
-    }
+    pushActivatedHistoryRef.current('faults');
   }, []);
 
   // Offline in-app reminder watcher for Notes
@@ -878,7 +948,7 @@ export default function App() {
   const ceilingLiveRef = useRef<CeilingSavedPayload | null>(null);
   const calcLiveRef = useRef<EngineeringCalcSavedPayload | null>(null);
   const ledgerLiveRef = useRef<DebtLedgerSavedPayload | null>(null);
-  const panelLiveRef = useRef<PanelSavedPayload | null>(null);
+  const panelLiveRef = useRef<AtsSavedPayload | PanelSavedPayload | null>(null);
   const pointsMetaRef = useRef<{ title: string; pointPrice: number }>({
     title: (() => {
       try {
@@ -903,6 +973,7 @@ export default function App() {
   const [pendingNavigation, setPendingNavigation] = useState<
     { type: 'home'; tab?: BottomNavTab } | { type: 'section'; section: AppSectionId } | null
   >(null);
+  const pendingNavigationFromBackRef = useRef(false);
   const baselineJsonRef = useRef<string | null>(null);
   const baselineSnapshotRef = useRef<unknown>(null);
   const activeProjectIdRef = useRef<string | null>(null);
@@ -923,8 +994,11 @@ export default function App() {
   >(null);
   const circuitViewportCenterRef = useRef<{ x: number; y: number }>({ x: 320, y: 220 });
 
-  const inWorkspaceHistoryRef = useRef(false);
-  const ignoreNextPopRef = useRef(false);
+  const pushedGuardCountRef = useRef(0);
+  const allowBrowserExitRef = useRef(false);
+  const prevStartSubViewKeyRef = useRef('home');
+  const handleStepBackRef = useRef<(fromNative: boolean) => void>(() => {});
+  const pushActivatedHistoryRef = useRef<(stateName: string, requireActivation?: boolean) => void>(() => {});
   const activeClientKeyRef = useRef<string | null>(null);
   const [showCircuitPalette, setShowCircuitPalette] = useState(false);
   const popStateSnapshotRef = useRef({
@@ -946,6 +1020,8 @@ export default function App() {
     showSubscriptionModal: false,
     showAccountModal: false,
     hasAuthError: false,
+    quickNoteModalOpen: false,
+    recycleBinModalOpen: false,
   });
   popStateSnapshotRef.current = {
     showStartScreen,
@@ -966,6 +1042,8 @@ export default function App() {
     showSubscriptionModal,
     showAccountModal,
     hasAuthError: authError !== null,
+    quickNoteModalOpen: quickNoteModal.open,
+    recycleBinModalOpen: recycleBinModal.open,
   };
 
   const [pointsEntries, setPointsEntries] = useState<ProjectPointEntry[]>(() => {
@@ -1130,7 +1208,7 @@ export default function App() {
       if (sec === 'ceiling') ceilingLiveRef.current = snap as CeilingSavedPayload;
       if (sec === 'calculator') calcLiveRef.current = snap as EngineeringCalcSavedPayload;
       if (sec === 'ledger') ledgerLiveRef.current = snap as DebtLedgerSavedPayload;
-      if (sec === 'panel') panelLiveRef.current = snap as PanelSavedPayload;
+      if (sec === 'panel') panelLiveRef.current = snap as AtsSavedPayload | PanelSavedPayload;
 
       if (showStartScreen || activeSection !== sec) return;
       const fp = JSON.stringify(snap);
@@ -1327,6 +1405,11 @@ export default function App() {
       projectName: ex.titleAr,
     });
     setActiveExerciseId(ex.id);
+    const nextBranch = ex.category === 'residential' ? 'residential' : 'industrial';
+    setActiveCircuitBranch(nextBranch);
+    if (nextBranch === 'industrial') {
+      setCircuitViewMode('iec');
+    }
     setActiveWorkName(ex.titleAr);
     setSelectedComponentId(null);
     setSelectedWireId(null);
@@ -1809,9 +1892,47 @@ export default function App() {
   // StartScreen Launch Handler
   const handleStartLaunch = (action: StartLaunchAction) => {
     const { section, mode, exampleId, panelPresetId, savedProject } = action;
+    // Enforce active subscription for ATS (panel) everywhere
+    if (section === 'panel' && !isSubscriptionValid(effectiveSubscription)) {
+      setShowSubscriptionModal(true);
+      return;
+    }
+
     if (showStartScreen) {
       clearNavStack();
       activeClientKeyRef.current = null;
+      returnHubRef.current = showCircuitsHub
+        ? 'circuits'
+        : showPlcHub
+        ? 'plc'
+        : showSolarHub
+        ? 'solar'
+        : null;
+    }
+
+    // Remember exact hub & branch so exiting any project returns right to its own branch
+    if (section === 'panel') {
+      returnHubRef.current = 'circuits';
+      setReturnCircuitBranch('panel');
+    } else if (section === 'circuits') {
+      returnHubRef.current = 'circuits';
+      const savedCat =
+        mode === 'saved' && savedProject
+          ? (savedProject.payload as { circuitCategory?: 'residential' | 'industrial' })?.circuitCategory
+          : undefined;
+      const exCat =
+        mode === 'example'
+          ? EXERCISES.find((e) => e.id === exampleId)?.category
+          : undefined;
+      const resolvedBranch =
+        action.circuitCategory ??
+        savedCat ??
+        (exCat === 'industrial' ? 'industrial' : exCat === 'residential' ? 'residential' : undefined);
+      if (resolvedBranch) setReturnCircuitBranch(resolvedBranch);
+    } else if (section === 'plc') {
+      returnHubRef.current = 'plc';
+    } else if (section === 'solar') {
+      returnHubRef.current = 'solar';
     }
 
     baselineJsonRef.current = null;
@@ -1889,24 +2010,46 @@ export default function App() {
     } else if (targetSection === 'panel') {
       setActiveCircuitBranch(null);
       if (mode === 'example') {
-        const ex = PANEL_EXAMPLES.find((e) => e.id === panelPresetId) ?? PANEL_EXAMPLES[0];
-        setPanelSeed(JSON.parse(JSON.stringify(ex.payload)) as PanelSavedPayload);
-        resolvedWorkName = ex.titleAr;
+        const tpl = ATS_TEMPLATES.find((e) => e.id === panelPresetId) ?? ATS_TEMPLATES[0];
+        setPanelSeed(JSON.parse(JSON.stringify(tpl.payload)) as AtsSavedPayload);
+        resolvedWorkName = tpl.titleAr;
       } else if (mode === 'saved' && savedProject) {
-        setPanelSeed(savedProject.payload as PanelSavedPayload);
+        const raw = savedProject.payload as AtsSavedPayload | PanelSavedPayload | null;
+        if (raw && (raw as AtsSavedPayload).version === 2) {
+          setPanelSeed(JSON.parse(JSON.stringify(raw)) as AtsSavedPayload);
+        } else if (raw && Array.isArray((raw as PanelSavedPayload).modules)) {
+          setPanelSeed(migratePanelToAtsPayload(raw as PanelSavedPayload));
+        } else {
+          setPanelSeed(null);
+        }
       } else if (mode === 'new') {
         setPanelSeed({
-          titleAr: 'بدي سيركت جديدة',
-          boardKind: 'home_db',
-          mountType: 'flush',
-          totalSlots: 18,
-          modules: [],
-          hasNeutralBar: true,
-          hasEarthBar: true,
-          hasCombBusbar: true,
-          customAccessories: [],
+          version: 2,
+          titleAr: 'لوحة ATS جديدة',
+          panelWidthCm: 60,
+          panelHeightCm: 70,
+          showDinRails: false,
+          showWiringDucts: false,
+          nodes: [],
+          wires: [],
+          config: {
+            gridOn: true,
+            genOn: true,
+            solarOn: false,
+            gridVoltage: 230,
+            genVoltage: 230,
+            missingPhaseL1: false,
+            missingPhaseL2: false,
+            missingPhaseL3: false,
+            reversedPhases: false,
+            atsMode: 'auto',
+            genStartDelaySec: 2,
+            transferDelaySec: 2,
+            returnDelaySec: 3,
+            injectedFault: 'none',
+          },
         });
-        resolvedWorkName = 'لوحة توزيع جديدة';
+        resolvedWorkName = 'لوحة ATS جديدة';
       } else {
         setPanelSeed(null);
         resolvedWorkName = SECTION_NAMES_AR.panel;
@@ -2104,14 +2247,7 @@ export default function App() {
     setActiveWorkName(resolvedWorkName);
     setActiveSection(targetSection);
     setShowStartScreen(false);
-    if (!inWorkspaceHistoryRef.current) {
-      try {
-        window.history.pushState({ workshopSection: targetSection }, '');
-        inWorkspaceHistoryRef.current = true;
-      } catch {
-        // ignore history error
-      }
-    }
+    pushActivatedHistoryRef.current(targetSection);
   };
 
   const performSaveCurrentSection = useCallback(
@@ -2184,7 +2320,13 @@ export default function App() {
         baselineSnapshotRef.current = snap ? JSON.parse(JSON.stringify(snap)) : null;
       } else if (effectiveSection === 'panel') {
         const snap = panelLiveRef.current;
-        summaryAr = `${snap?.modules.length ?? 0} قاطع · ${snap?.totalSlots ?? 18} خط`;
+        if (snap && (snap as AtsSavedPayload).version === 2) {
+          const atsSnap = snap as AtsSavedPayload;
+          summaryAr = `${atsSnap.nodes.length} عنصر · ${atsSnap.wires.length} سلك`;
+        } else {
+          const leg = snap as PanelSavedPayload | null;
+          summaryAr = `${leg?.modules.length ?? 0} قاطع · ${leg?.totalSlots ?? 18} خط`;
+        }
         payload = snap;
         baselineJsonRef.current = JSON.stringify(snap);
         baselineSnapshotRef.current = snap ? JSON.parse(JSON.stringify(snap)) : null;
@@ -2284,18 +2426,25 @@ export default function App() {
       if (target.type === 'home') {
         clearNavStack();
         activeClientKeyRef.current = null;
-        if (target.tab) setBottomTab(target.tab);
-        setShowCircuitsHub(false);
-        setShowStartScreen(true);
-        if (!fromPopState && inWorkspaceHistoryRef.current) {
-          inWorkspaceHistoryRef.current = false;
-          ignoreNextPopRef.current = true;
-          try {
-            window.history.back();
-          } catch {
-            ignoreNextPopRef.current = false;
-          }
+        if (target.tab) {
+          setBottomTab(target.tab);
+          returnHubRef.current = null;
+          setShowCircuitsHub(false);
+          setShowPlcHub(false);
+          setShowSolarHub(false);
+        } else if (returnHubRef.current) {
+          const hub = returnHubRef.current;
+          setShowCircuitsHub(hub === 'circuits');
+          setShowPlcHub(hub === 'plc');
+          setShowSolarHub(hub === 'solar');
+          setBottomTab('home');
+        } else {
+          setShowCircuitsHub(false);
+          setShowPlcHub(false);
+          setShowSolarHub(false);
         }
+        setShowStartScreen(true);
+        // Never call history.back() here — keep all real user-activated entries intact
       } else {
         setActiveSection(target.section);
       }
@@ -2326,6 +2475,7 @@ export default function App() {
     ) => {
       if (target.type === 'section' && target.section === activeSection) return;
       if (hasUnsavedChanges) {
+        pendingNavigationFromBackRef.current = fromPopState;
         setPendingNavigation(target);
         return;
       }
@@ -2334,156 +2484,185 @@ export default function App() {
     [activeSection, hasUnsavedChanges, executeNavigation]
   );
 
-  // Keep a browser history guard when inside StartScreen sub-views (Hubs / secondary tabs)
+  // Push real user-activated history entries for browser/PWA (respects Chromium History Manipulation Intervention)
+  pushActivatedHistoryRef.current = (stateName: string, requireActivation = true) => {
+    if (allowBrowserExitRef.current) return;
+    if (pushedGuardCountRef.current >= 40) return;
+    try {
+      const nav = navigator as Navigator & { userActivation?: { isActive?: boolean } };
+      if (requireActivation && nav.userActivation && !nav.userActivation.isActive) {
+        return;
+      }
+      window.history.pushState({ workshopSection: stateName, __kahrabjiGuard: 1 }, '');
+      pushedGuardCountRef.current += 1;
+    } catch {
+      // ignore
+    }
+  };
+
+  // Push a real history entry whenever entering a StartScreen sub-view (Hubs or secondary tabs)
   useEffect(() => {
-    if (!showStartScreen) return;
-    if (showCircuitsHub || showPlcHub || showSolarHub || bottomTab !== 'home') {
-      if (!inWorkspaceHistoryRef.current) {
-        try {
-          window.history.pushState({ workshopSection: 'start_subview' }, '');
-          inWorkspaceHistoryRef.current = true;
-        } catch {
-          // ignore
-        }
+    const key = !showStartScreen
+      ? `section:${activeSection}`
+      : showCircuitsHub
+      ? 'hub:circuits'
+      : showPlcHub
+      ? 'hub:plc'
+      : showSolarHub
+      ? 'hub:solar'
+      : `tab:${bottomTab}`;
+    const prevKey = prevStartSubViewKeyRef.current;
+    prevStartSubViewKeyRef.current = key;
+    if (showStartScreen && key !== 'tab:home' && key !== prevKey) {
+      pushActivatedHistoryRef.current(`start_${key}`);
+    }
+  }, [showStartScreen, showCircuitsHub, showPlcHub, showSolarHub, bottomTab, activeSection]);
+
+  // Keep latest step-back handler in a ref so the native/popstate listener never tears down on re-render
+  handleStepBackRef.current = () => {
+    const snap = popStateSnapshotRef.current;
+
+    // 0. Close root-level confirmation/error/quick modals first
+    if (snap.showExitConfirm) {
+      setShowExitConfirm(false);
+      return;
+    }
+    if (snap.hasPendingNavigation) {
+      setPendingNavigation(null);
+      return;
+    }
+    if (snap.quickNoteModalOpen) {
+      setQuickNoteModal({ open: false, note: null, template: null });
+      return;
+    }
+    if (snap.recycleBinModalOpen) {
+      setRecycleBinModal((s) => ({ ...s, open: false }));
+      return;
+    }
+    if (snap.showAccountModal) {
+      setShowAccountModal(false);
+      return;
+    }
+    if (snap.showSubscriptionModal) {
+      setShowSubscriptionModal(false);
+      return;
+    }
+    if (snap.hasAuthError) {
+      setAuthError(null);
+      return;
+    }
+
+    // 1. Always allow active nested views/modals inside any section to consume Back first
+    if (runTopSubBackHandler()) {
+      return;
+    }
+
+    // 2. If inside StartScreen secondary screens (Hubs or non-home tab), go back to Home tab
+    if (snap.showStartScreen) {
+      if (snap.showCircuitsHub || snap.showPlcHub || snap.showSolarHub) {
+        setShowCircuitsHub(false);
+        setShowPlcHub(false);
+        setShowSolarHub(false);
+        return;
+      }
+      if (snap.bottomTab !== 'home') {
+        setBottomTab('home');
+        return;
+      }
+      // Only at Home root: ask confirmation before exiting app
+      setShowExitConfirm(true);
+      return;
+    }
+
+    // 3. Close open App-level overlays/palettes before leaving the workspace
+    if (
+      snap.hasCircuitConfirm ||
+      snap.showCircuitPalette ||
+      snap.showSaveModal ||
+      snap.showSettingsModal ||
+      snap.showOpenPicker ||
+      snap.hasFloatingTool ||
+      snap.showExportMenu
+    ) {
+      setCircuitConfirmAction(null);
+      setShowCircuitPalette(false);
+      setShowSaveModal(false);
+      setShowSettingsModal(false);
+      setShowOpenPicker(false);
+      setActiveFloatingTool(null);
+      setShowExportMenu(false);
+      return;
+    }
+
+    // 4. Step back to the previous section if navigated from another section
+    const returnEntry = peekNavEntry();
+    if (returnEntry && !returnEntry.showStartScreen && returnEntry.section) {
+      const popped = popNavEntry();
+      if (popped && popped.section) {
+        restoreNavEntry(popped, true);
+        return;
       }
     }
-  }, [showStartScreen, showCircuitsHub, showPlcHub, showSolarHub, bottomTab]);
 
-  // Support Android native hardware/gesture Back button AND browser Back button
+    // 5. Return to Home (with unsaved changes confirmation if modified)
+    if (snap.hasUnsavedChanges) {
+      setPendingNavigation({ type: 'home' });
+    } else {
+      executeNavigation({ type: 'home' }, true);
+    }
+  };
+
+  // Support Android native hardware/gesture Back button AND browser/PWA Back button
   useEffect(() => {
-    const pushGuard = (stateName: string, markWorkspace = false) => {
-      try {
-        window.history.pushState({ workshopSection: stateName }, '');
-        if (markWorkspace) {
-          inWorkspaceHistoryRef.current = true;
-        }
-      } catch {
-        // ignore
+    // Tag the initial base entry without pushing an un-activated entry (which Chromium would skip)
+    try {
+      const st = window.history.state as { __kahrabjiGuard?: number } | null;
+      if (!st || st.__kahrabjiGuard === undefined) {
+        window.history.replaceState(
+          { ...(st && typeof st === 'object' ? st : {}), workshopSection: 'app_root_base', __kahrabjiGuard: 0 },
+          ''
+        );
+      }
+    } catch {
+      // ignore
+    }
+
+    // Ensure at least one real user-activated guard exists once the user interacts with the app
+    const onUserGesture = () => {
+      if (pushedGuardCountRef.current === 0) {
+        pushActivatedHistoryRef.current('home_guard', true);
       }
     };
 
-    const handleStepBack = (fromNative: boolean) => {
-      const snap = popStateSnapshotRef.current;
-
-      // 0. Close root-level confirmation/error dialogs first
-      if (snap.showExitConfirm) {
-        setShowExitConfirm(false);
-        if (!fromNative) pushGuard('exit_closed');
-        return;
-      }
-      if (snap.hasPendingNavigation) {
-        setPendingNavigation(null);
-        if (!fromNative) pushGuard('pending_closed', true);
-        return;
-      }
-      if (snap.showAccountModal) {
-        setShowAccountModal(false);
-        if (!fromNative) pushGuard('account_closed');
-        return;
-      }
-      if (snap.showSubscriptionModal) {
-        setShowSubscriptionModal(false);
-        if (!fromNative) pushGuard('subscription_closed');
-        return;
-      }
-      if (snap.hasAuthError) {
-        setAuthError(null);
-        if (!fromNative) pushGuard('auth_err_closed');
-        return;
-      }
-
-      // 1. Always allow active nested views/modals inside any section to consume Back first
-      if (runTopSubBackHandler()) {
-        if (!fromNative) pushGuard('sub_back', true);
-        return;
-      }
-
-      // 2. If inside StartScreen secondary screens (Hubs or non-home tab), go back to Home tab
-      if (snap.showStartScreen) {
-        if (snap.showCircuitsHub || snap.showPlcHub || snap.showSolarHub) {
-          setShowCircuitsHub(false);
-          setShowPlcHub(false);
-          setShowSolarHub(false);
-          inWorkspaceHistoryRef.current = false;
-          return;
-        }
-        if (snap.bottomTab !== 'home') {
-          setBottomTab('home');
-          inWorkspaceHistoryRef.current = false;
-          return;
-        }
-        // Only at Home root: ask confirmation before exiting app
-        setShowExitConfirm(true);
-        if (!fromNative) pushGuard('home_exit_guard');
-        return;
-      }
-
-      // 3. Close open App-level overlays/palettes before leaving the workspace
-      if (
-        snap.hasCircuitConfirm ||
-        snap.showCircuitPalette ||
-        snap.showSaveModal ||
-        snap.showSettingsModal ||
-        snap.showOpenPicker ||
-        snap.hasFloatingTool ||
-        snap.showExportMenu
-      ) {
-        setCircuitConfirmAction(null);
-        setShowCircuitPalette(false);
-        setShowSaveModal(false);
-        setShowSettingsModal(false);
-        setShowOpenPicker(false);
-        setActiveFloatingTool(null);
-        setShowExportMenu(false);
-        if (!fromNative) pushGuard('modal_closed', true);
-        return;
-      }
-
-      // 4. Step back to the previous section if navigated from another section
-      const returnEntry = peekNavEntry();
-      if (returnEntry && !returnEntry.showStartScreen && returnEntry.section) {
-        const popped = popNavEntry();
-        if (popped && popped.section) {
-          restoreNavEntry(popped, true);
-          if (!fromNative) {
-            pushGuard(`return_${popped.section}`, true);
-          } else {
-            inWorkspaceHistoryRef.current = true;
-          }
-          return;
-        }
-      }
-      inWorkspaceHistoryRef.current = false;
-
-      // 5. Return to Home (with unsaved changes confirmation if modified)
-      if (snap.hasUnsavedChanges) {
-        setPendingNavigation({ type: 'home' });
-      } else {
-        executeNavigation({ type: 'home' }, true);
-      }
-    };
+    // Every nested modal/drawer/sub-view that opens registers one real history entry
+    setSubBackActivateListener(() => {
+      pushActivatedHistoryRef.current('sub_layer', true);
+    });
 
     const onPopState = () => {
-      if (ignoreNextPopRef.current) {
-        ignoreNextPopRef.current = false;
-        return;
-      }
-      handleStepBack(false);
+      if (allowBrowserExitRef.current) return;
+      pushedGuardCountRef.current = Math.max(0, pushedGuardCountRef.current - 1);
+      handleStepBackRef.current(false);
     };
 
     const win = window as unknown as { __kahrabjiOnNativeBack?: () => void };
     win.__kahrabjiOnNativeBack = () => {
-      handleStepBack(true);
+      handleStepBackRef.current(true);
     };
 
+    window.addEventListener('pointerup', onUserGesture, { capture: true, passive: true });
+    window.addEventListener('click', onUserGesture, { capture: true, passive: true });
     window.addEventListener('popstate', onPopState);
     return () => {
+      setSubBackActivateListener(null);
+      window.removeEventListener('pointerup', onUserGesture, { capture: true });
+      window.removeEventListener('click', onUserGesture, { capture: true });
       window.removeEventListener('popstate', onPopState);
       if (win.__kahrabjiOnNativeBack) {
         delete win.__kahrabjiOnNativeBack;
       }
     };
-  }, [executeNavigation, restoreNavEntry]);
+  }, []);
 
   const handleExitSaveAndContinue = () => {
     if (!pendingNavigation) return;
@@ -2491,8 +2670,10 @@ export default function App() {
     setSaveSuccessMsg('تم حفظ التغييرات');
     window.setTimeout(() => setSaveSuccessMsg(null), 2000);
     const target = pendingNavigation;
+    const fromBack = pendingNavigationFromBackRef.current;
+    pendingNavigationFromBackRef.current = false;
     setPendingNavigation(null);
-    executeNavigation(target);
+    executeNavigation(target, fromBack);
   };
 
   const handleExitDiscardChanges = () => {
@@ -2537,16 +2718,22 @@ export default function App() {
         setLedgerSeed(base as DebtLedgerSavedPayload);
         localStorage.setItem('electrician_debt_ledger_v1', JSON.stringify(base));
       } else if (activeSection === 'panel' && base) {
-        setPanelSeed(base as PanelSavedPayload);
-        localStorage.setItem('electrician_panel_board_v1', JSON.stringify(base));
+        setPanelSeed(base as AtsSavedPayload | PanelSavedPayload);
+        if ((base as AtsSavedPayload).version === 2) {
+          localStorage.setItem('electrician_ats_studio_v1', JSON.stringify(base));
+        } else {
+          localStorage.setItem('electrician_panel_board_v1', JSON.stringify(base));
+        }
       }
     } catch {
       // ignore storage errors
     }
 
     const target = pendingNavigation;
+    const fromBack = pendingNavigationFromBackRef.current;
+    pendingNavigationFromBackRef.current = false;
     setPendingNavigation(null);
-    executeNavigation(target);
+    executeNavigation(target, fromBack);
   };
 
   const selectedComponent = useMemo(
@@ -2560,9 +2747,33 @@ export default function App() {
   );
 
   const savedCircuitProjects = useMemo(
-    () => recentProjects.filter((p) => p.section === 'circuits'),
-    [recentProjects]
+    () =>
+      recentProjects.filter((p) => {
+        if (p.section !== 'circuits') return false;
+        const cat = (p.payload as { circuitCategory?: 'residential' | 'industrial' } | null)
+          ?.circuitCategory;
+        if (activeCircuitBranch === 'industrial') return cat === 'industrial';
+        if (activeCircuitBranch === 'residential') return cat !== 'industrial';
+        return true;
+      }),
+    [recentProjects, activeCircuitBranch]
   );
+
+  const openPickerExercises = useMemo(() => {
+    if (activeCircuitBranch === 'industrial') {
+      return EXERCISES.filter((ex) => ex.category !== 'residential');
+    }
+    if (activeCircuitBranch === 'residential') {
+      return EXERCISES.filter((ex) => ex.category === 'residential');
+    }
+    return EXERCISES;
+  }, [activeCircuitBranch]);
+
+  useEffect(() => {
+    if (activeSection === 'circuits' && activeCircuitBranch === 'industrial' && circuitViewMode !== 'iec') {
+      setCircuitViewMode('iec');
+    }
+  }, [activeSection, activeCircuitBranch, circuitViewMode]);
 
   const knownCustomerNames = useMemo(() => {
     const set = new Set<string>();
@@ -2616,6 +2827,7 @@ export default function App() {
       }
       if (tab === 'electricians') {
         setShowCircuitsHub(false);
+        setElectriciansStartRequests(false);
         setActiveWorkName(SECTION_NAMES_AR.electricians);
         setActiveSection('electricians');
         setShowStartScreen(false);
@@ -2659,14 +2871,7 @@ export default function App() {
       setActiveWorkName(SECTION_NAMES_AR.math_calc);
       setActiveSection('math_calc');
       setShowStartScreen(false);
-      if (!inWorkspaceHistoryRef.current) {
-        try {
-          window.history.pushState({ workshopSection: 'math_calc' }, '');
-          inWorkspaceHistoryRef.current = true;
-        } catch {
-          // ignore
-        }
-      }
+      pushActivatedHistoryRef.current('math_calc');
     } else {
       pushNavEntry({
         showStartScreen: false,
@@ -2742,14 +2947,7 @@ export default function App() {
         setActiveWorkName('حساب الأحمال المنزلية');
         setActiveSection('calculator');
         setShowStartScreen(false);
-        if (!inWorkspaceHistoryRef.current) {
-          try {
-            window.history.pushState({ workshopSection: 'calculator' }, '');
-            inWorkspaceHistoryRef.current = true;
-          } catch {
-            // ignore history error
-          }
-        }
+        pushActivatedHistoryRef.current('calculator');
         return;
       case 'notes_section':
         pushCurrentBeforeFabJump('notes');
@@ -2799,6 +2997,8 @@ export default function App() {
           onSetShowPlcHub={setShowPlcHub}
           showSolarHub={showSolarHub}
           onSetShowSolarHub={setShowSolarHub}
+          initialCircuitBranch={returnCircuitBranch}
+          onChangeCircuitBranch={setReturnCircuitBranch}
           recentProjects={recentProjects}
           theme={theme}
           onToggleTheme={toggleTheme}
@@ -2831,8 +3031,8 @@ export default function App() {
           onOpenRecycleBin={() => handleOpenRecycleBin('all')}
           userRole={activeRole}
           isAdmin={isAdminUser}
-          isSubscribed={isSubscriptionValid(subscriptionRecord)}
-          onOpenRoleSelect={() => setShowRoleModal(true)}
+          isSubscribed={isSubscriptionValid(effectiveSubscription)}
+          onOpenRoleSelect={isFreeOwner ? () => setShowRoleModal(true) : undefined}
           onOpenSubscription={() => setShowSubscriptionModal(true)}
           onOpenAdmin={() => {
             setActiveWorkName(SECTION_NAMES_AR.admin);
@@ -2862,7 +3062,7 @@ export default function App() {
                       return;
                     }
                   }
-                  requestNavigation({ type: 'home' });
+                  requestNavigation({ type: 'home' }, true);
                 }}
                 title={peekNavEntry()?.section ? 'الرجوع للقسم السابق' : 'العودة للشاشة الرئيسية'}
                 aria-label={peekNavEntry()?.section ? 'الرجوع للقسم السابق' : 'العودة للشاشة الرئيسية'}
@@ -2880,22 +3080,13 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={toggleTheme}
-                title={theme === 'dark' ? 'الوضع النهاري' : 'الوضع المظلم'}
-                aria-label={theme === 'dark' ? 'الوضع النهاري' : 'الوضع المظلم'}
-                className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-100 dark:bg-[#2a313c] hover:bg-blue-100 dark:hover:bg-[#353f4e] border border-slate-200 dark:border-[#394252] text-slate-700 dark:text-amber-300 transition-colors cursor-pointer"
-              >
-                {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-              </button>
-
-              {activeSection !== 'clients' &&
-                activeSection !== 'calculator' &&
-                activeSection !== 'inventory' &&
-                activeSection !== 'math_calc' &&
-                activeSection !== 'notes' &&
-                activeSection !== 'faults' && (
+              {(activeSection === 'circuits' ||
+                activeSection === 'plc' ||
+                (activeSection === 'solar' && activeRole !== 'homeowner') ||
+                activeSection === 'points' ||
+                activeSection === 'ceiling' ||
+                activeSection === 'ledger' ||
+                activeSection === 'panel') && (
                 <button
                   type="button"
                   onClick={handleOpenSaveModal}
@@ -2984,7 +3175,7 @@ export default function App() {
             <div className="flex flex-col flex-1 min-h-0">
               {/* Row 2 Toolbar: Consolidated Single Horizontal Scrollable Row (Row 2 + Row 3 unified) */}
               <div className={`relative shrink-0 z-30 ${activeTheme.toolbar} border-b print:hidden`}>
-                <div className="flex items-center gap-1 px-2.5 py-1.5 overflow-x-auto no-scrollbar flex-nowrap">
+                <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2">
                   {/* Add Components Side Dropdown Toggle */}
                   <button
                     type="button"
@@ -3003,39 +3194,41 @@ export default function App() {
                     <Wrench className="w-4 h-4" />
                   </button>
 
-                  {/* View Mode Toggle Icons: IEC Schematic vs Realistic Hardware */}
-                  <div className="shrink-0 flex items-center bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] p-0.5 rounded-xl">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCircuitViewMode('iec');
-                        announceIconBenefit('وضع المخطط الهندسي: رموز IEC وأسلاك مستقيمة');
-                      }}
-                      title="مخطط رموز IEC"
-                      className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
-                        circuitViewMode === 'iec'
-                          ? 'bg-blue-600 text-white'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCircuitViewMode('realistic');
-                        announceIconBenefit('الوضع الواقعي: عرض القطع بشكلها الحقيقي');
-                      }}
-                      title="القطع الحقيقية"
-                      className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
-                        circuitViewMode === 'realistic'
-                          ? 'bg-amber-600 text-white'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      <Box className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {/* View Mode Toggle Icons: IEC Schematic vs Realistic Hardware (residential only) */}
+                  {activeCircuitBranch !== 'industrial' && (
+                    <div className="shrink-0 flex items-center bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] p-0.5 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCircuitViewMode('iec');
+                          announceIconBenefit('وضع المخطط الهندسي: رموز IEC وأسلاك مستقيمة');
+                        }}
+                        title="مخطط رموز IEC"
+                        className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
+                          circuitViewMode === 'iec'
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCircuitViewMode('realistic');
+                          announceIconBenefit('الوضع الواقعي: عرض القطع بشكلها الحقيقي');
+                        }}
+                        title="القطع الحقيقية"
+                        className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
+                          circuitViewMode === 'realistic'
+                            ? 'bg-amber-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <Box className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
 
                   <span className="shrink-0 h-5 w-px bg-blue-200 dark:bg-[#343e4d] mx-0.5" />
 
@@ -3310,7 +3503,7 @@ export default function App() {
                       <div className="text-[10px] font-bold text-blue-600 dark:text-blue-400 px-1">
                         الأمثلة الجاهزة
                       </div>
-                      {EXERCISES.map((ex) => (
+                      {openPickerExercises.map((ex) => (
                         <button
                           key={ex.id}
                           type="button"
@@ -3404,11 +3597,11 @@ export default function App() {
             {showCircuitPalette && (
               <>
                 <div
-                  className="absolute inset-0 z-30 bg-transparent print:hidden"
+                  className="absolute inset-0 z-30 bg-slate-950/35 sm:bg-transparent print:hidden"
                   onClick={() => setShowCircuitPalette(false)}
                 />
                 <div
-                  className="absolute right-2 top-2 bottom-2 w-48 sm:w-56 z-40 rounded-2xl border border-blue-200 dark:border-[#343e4d] shadow-2xl overflow-hidden animate-popover-in print:hidden"
+                  className="absolute inset-x-2 bottom-2 max-h-[60vh] sm:inset-x-auto sm:bottom-2 sm:top-2 sm:right-2 sm:max-h-none sm:w-64 z-40 rounded-2xl border border-blue-300 dark:border-[#3b4759] shadow-2xl overflow-hidden animate-popover-in print:hidden"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <ComponentPalette
@@ -3471,19 +3664,26 @@ export default function App() {
           </div>
         </div>
       ) : activeSection === 'panel' ? (
-        <PanelBoardWorkspace
-          externalSeed={panelSeed}
-          onStateSnapshot={(snap) => handleChildSnapshot('panel', snap)}
-          onTransferToPoints={(transferred) => {
-            setPointsEntries((prev) => [...prev, ...transferred]);
-            setHasUnsavedChanges(false);
-            baselineJsonRef.current = null;
-            setActiveWorkName(SECTION_NAMES_AR.points);
-            setPointsLaunchViewMode('editor');
-            setPointsLaunchNonce((n) => n + 1);
-            setActiveSection('points');
-          }}
-        />
+        <React.Suspense
+          fallback={
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-slate-700 dark:text-slate-200">
+              <div className="w-10 h-10 rounded-full border-4 border-orange-500 border-t-transparent animate-spin" />
+              <div className="text-sm font-extrabold">جاري تحميل محاكي ATS ثلاثي الأبعاد...</div>
+            </div>
+          }
+        >
+          <AtsWorkspace
+            externalSeed={panelSeed}
+            customerNames={knownCustomerNames}
+            isDarkTheme={theme === 'dark'}
+            onBackHome={() => requestNavigation({ type: 'home' }, true)}
+            onStateSnapshot={(snap) => handleChildSnapshot('panel', snap)}
+            onOpenInventory={() => {
+              setActiveWorkName(SECTION_NAMES_AR.inventory);
+              setActiveSection('inventory');
+            }}
+          />
+        </React.Suspense>
       ) : activeSection === 'plc' ? (
         <PlcWorkspace
           isPlcRunning={isPlcRunning}
@@ -3742,7 +3942,7 @@ export default function App() {
             if (caller?.section) {
               restoreNavEntry(caller, true);
             } else {
-              requestNavigation({ type: 'home' });
+              requestNavigation({ type: 'home' }, true);
             }
           }}
         />
@@ -3781,7 +3981,8 @@ export default function App() {
             setActiveSection('company_inventory');
           }}
         />
-      ) : activeSection === 'electricians' ? (
+      ) : activeSection === 'electricians' ||
+        (activeSection === 'orders_inbox' && activeRole === 'electrician') ? (
         <ElectriciansWorkspace
           authUser={authUser}
           userRole={activeRole}
@@ -3789,7 +3990,12 @@ export default function App() {
           defaultPhone={workshopSettings.ownerPhone}
           defaultGovernorate={workshopSettings.governorate || 'بغداد'}
           defaultPointPrice={workshopSettings.defaultPointPrice}
-          subscription={subscriptionRecord}
+          defaultAvatarDataUrl={workshopSettings.avatarDataUrl || authUser?.photoURL || ''}
+          defaultCoverDataUrl={workshopSettings.coverDataUrl || ''}
+          initialSubTab={
+            activeSection === 'orders_inbox' || electriciansStartRequests ? 'requests' : 'directory'
+          }
+          subscription={effectiveSubscription}
           onOpenSubscription={() => setShowSubscriptionModal(true)}
         />
       ) : activeSection === 'company_inventory' ||
@@ -3807,12 +4013,12 @@ export default function App() {
           companyName={workshopSettings.workshopName || workshopSettings.ownerDisplayName}
           defaultPhone={workshopSettings.ownerPhone}
           defaultGovernorate={workshopSettings.governorate || 'بغداد'}
-          subscription={subscriptionRecord}
+          subscription={effectiveSubscription}
           onOpenSubscription={() => setShowSubscriptionModal(true)}
         />
       ) : activeSection === 'cost_estimator' || activeSection === 'request_electrician' ? (
         <HomeownerToolsWorkspace
-          mode={activeSection}
+          mode={activeRole === 'homeowner' ? 'request_electrician' : activeSection}
           authUser={authUser}
           defaultName={workshopSettings.ownerDisplayName}
           defaultPhone={workshopSettings.ownerPhone}
@@ -4429,14 +4635,7 @@ export default function App() {
         <div
           onClick={() => {
             setPendingNavigation(null);
-            if (!inWorkspaceHistoryRef.current) {
-              try {
-                window.history.pushState({ workshopSection: activeSection }, '');
-                inWorkspaceHistoryRef.current = true;
-              } catch {
-                // ignore
-              }
-            }
+            pushActivatedHistoryRef.current(activeSection);
           }}
           className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 print:hidden"
         >
@@ -4476,14 +4675,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setPendingNavigation(null);
-                  if (!inWorkspaceHistoryRef.current) {
-                    try {
-                      window.history.pushState({ workshopSection: activeSection }, '');
-                      inWorkspaceHistoryRef.current = true;
-                    } catch {
-                      // ignore
-                    }
-                  }
+                  pushActivatedHistoryRef.current(activeSection);
                 }}
                 className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-800 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
               >
@@ -4629,11 +4821,12 @@ export default function App() {
       {/* Export Loading / Toast / Quick Share Overlay */}
       <ExportFeedbackOverlay />
 
-      {/* First-Launch / Switch Role Modal */}
-      {showRoleModal && (
+      {/* Post-Sign-In One-Time Role / Owner Switch Role Modal */}
+      {showRoleModal && authUser && (
         <RoleSelectModal
           currentRole={workshopSettings.role}
-          allowClose={Boolean(workshopSettings.role)}
+          allowClose={Boolean(workshopSettings.role) || isFreeOwner}
+          isPrivilegedOwner={isFreeOwner}
           onSelectRole={handleSelectRole}
           onClose={() => setShowRoleModal(false)}
         />
@@ -4644,7 +4837,7 @@ export default function App() {
         <SubscriptionModal
           authUser={authUser}
           userRole={activeRole}
-          subscription={subscriptionRecord}
+          subscription={effectiveSubscription}
           onSubscriptionUpdated={(rec) => setSubscriptionRecord(rec)}
           onSignInGoogle={handleSignInGoogle}
           onClose={() => setShowSubscriptionModal(false)}
@@ -4656,7 +4849,7 @@ export default function App() {
         <AccountAuthModal
           authUser={authUser}
           emailVerified={emailVerified}
-          isSubscribed={isSubscriptionValid(subscriptionRecord)}
+          isSubscribed={isSubscriptionValid(effectiveSubscription)}
           initialVerificationError={initialVerificationError}
           onClearInitialVerificationError={() => setInitialVerificationError(null)}
           onVerificationChanged={(user, verified) => {
@@ -4674,6 +4867,31 @@ export default function App() {
           }}
           onClose={() => setShowAccountModal(false)}
         />
+      )}
+
+      {liveNotifBanner && (
+        <button
+          type="button"
+          dir="rtl"
+          onClick={() => {
+            const target = liveNotifBanner.target;
+            setLiveNotifBanner(null);
+            setElectriciansStartRequests(target === 'electricians');
+            setActiveWorkName(SECTION_NAMES_AR[target]);
+            setActiveSection(target);
+            setShowStartScreen(false);
+          }}
+          className="fixed top-4 left-3 right-3 z-[235] max-w-md mx-auto rounded-2xl bg-amber-500 text-slate-950 shadow-2xl border border-amber-300 px-3.5 py-3 flex items-start gap-2.5 text-right cursor-pointer"
+        >
+          <Bell className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <div className="text-xs font-extrabold">{liveNotifBanner.title}</div>
+            <div className="text-[11px] font-bold opacity-90 truncate">{liveNotifBanner.body}</div>
+          </div>
+          <span className="text-[10px] font-extrabold bg-slate-950 text-white px-2 py-1 rounded-lg shrink-0">
+            فتح
+          </span>
+        </button>
       )}
 
       {authError && (
@@ -4730,7 +4948,12 @@ export default function App() {
                     } else if (cap?.Plugins?.App?.exitApp) {
                       cap.Plugins.App.exitApp();
                     } else {
-                      window.history.back();
+                      allowBrowserExitRef.current = true;
+                      const steps = Math.max(
+                        1,
+                        Math.min(pushedGuardCountRef.current + 1, Math.max(1, window.history.length - 1))
+                      );
+                      window.history.go(-steps);
                     }
                   } catch {
                     // ignore

@@ -418,6 +418,22 @@ export function initPWAManager(): void {
   };
   mm.addEventListener?.('change', onDisplayChange);
 
+  // In Vite dev preview, never register a caching service worker; clear any stale SWs.
+  if (import.meta.env.DEV) {
+    try {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then((regs) => {
+          regs.forEach((reg) => {
+            reg.unregister().catch(() => {});
+          });
+        }).catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
   // Register Workbox Service Worker with prompt-based in-app update control
   try {
     updateSWFn = registerSW({

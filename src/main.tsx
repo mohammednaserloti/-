@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import { NativeAuthBridge } from './components/NativeAuthBridge.tsx';
 import './index.css';
 
@@ -15,5 +16,7 @@ function isNativeAuthBridgeRoute(): boolean {
 }
 
 createRoot(document.getElementById('root')!).render(
-  isNativeAuthBridgeRoute() ? <NativeAuthBridge /> : <App />
+  <AppErrorBoundary>
+    {isNativeAuthBridgeRoute() ? <NativeAuthBridge /> : <App />}
+  </AppErrorBoundary>
 );

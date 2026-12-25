@@ -748,7 +748,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
     if (!activeProject) return;
     const suggestions = generateImportSuggestionsFromWorkspace([]);
     if (suggestions.length === 0) {
-      showToast('لا توجد مواد مستوردة من النقاط أو السقف بعد');
+      showToast('ماكو مواد مستوردة من النقاط أو السقف بعد');
       return;
     }
     pushUndo(activeProject.lines);
@@ -905,7 +905,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
               <Package className="w-11 h-11 text-blue-500/70 mx-auto" />
               <div className="space-y-1">
                 <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                  لا توجد ملفات جرد للزبائن بعد
+                  ماكو ملفات جرد للزبائن بعد
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   اضغط على (+) لإضافة زبون وتجهيز مواد السقف والتمديدات والتشطيب بسرعة.
@@ -1066,7 +1066,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                         <div className="pt-2 border-t border-blue-200/70 dark:border-[#303947] space-y-1.5">
                           <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
                             {savedClientNames.length === 0
-                              ? 'لا توجد أسماء محفوظة — أضف اسماً جديداً للربط به مباشرة:'
+                              ? 'ماكو أسماء محفوظة — ضيف اسم جديد للربط بيه مباشرة:'
                               : 'أو إضافة اسم جديد والربط به مباشرة:'}
                           </span>
                           <div className="flex items-center gap-1.5">
@@ -1153,7 +1153,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   type="text"
                   value={newCustomer}
                   onChange={(e) => setNewCustomer(e.target.value)}
-                  placeholder="اكتب اسم زبون جديد أو اختر من الأسفل..."
+                  placeholder="اكتب اسم زبون جديد أو اختار من جوه..."
                   className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
                 />
                 {savedClientNames.length > 0 && (
@@ -1204,7 +1204,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   حذف ملف الجرد؟
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  هل أنت متأكد من حذف ملف «{deleteTarget.projectName}»؟
+                  متأكد تريد تحذف ملف «{deleteTarget.projectName}»؟
                 </p>
               </div>
               <div className="flex gap-2">
@@ -1533,7 +1533,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3 shadow-sm">
               <Package className="w-10 h-10 text-blue-500/70 mx-auto" />
               <div className="text-sm font-extrabold text-slate-800 dark:text-slate-100">
-                لا توجد مواد في مرحلة {STAGE_META[activeStage].shortLabel} بعد
+                ماكو مواد بمرحلة {STAGE_META[activeStage].shortLabel} بعد
               </div>
               <button
                 type="button"
@@ -1652,7 +1652,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   setShowExitConfirm(false);
                   setScreenMode('list');
                   setActiveProjectId(null);
-                  showToast('تم حفظ ملف الجرد بنجاح');
+                  showToast('انحفظ ملف الجرد بنجاح');
                 }}
                 className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold cursor-pointer"
               >

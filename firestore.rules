@@ -222,7 +222,9 @@ service cloud.firestore {
         && incoming().title is string
         && incoming().title.size() >= 1
         && incoming().title.size() <= 120
-        && incoming().status == 'open';
+        && incoming().status == 'open'
+        && incoming().createdAt is number
+        && (!('expiresAt' in incoming()) || incoming().expiresAt is number);
 
       allow update: if isAdmin() || (
         isSignedIn() && (
@@ -232,7 +234,12 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isAdmin() || (isSignedIn() && existing().fromUid == request.auth.uid);
+      allow delete: if isAdmin() || (
+        isSignedIn() && (
+          existing().fromUid == request.auth.uid ||
+          (existing().createdAt is number && request.time.toMillis() >= existing().createdAt + 1209600000)
+        )
+      );
     }
 
     match /fault_submissions/{submissionId} {

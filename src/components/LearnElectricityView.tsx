@@ -33,6 +33,7 @@ export type LearnViewMode = 'lessons' | 'challenge';
 
 interface LearnElectricityViewProps {
   initialMode: LearnViewMode;
+  challengeOnly?: boolean;
   onExit: () => void;
 }
 
@@ -59,9 +60,10 @@ function loadBestScore(): number {
 
 export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
   initialMode,
+  challengeOnly = false,
   onExit,
 }) => {
-  const [mode, setMode] = useState<LearnViewMode>(initialMode);
+  const [mode, setMode] = useState<LearnViewMode>(challengeOnly ? 'challenge' : initialMode);
   const [activeLessonId, setActiveLessonId] = useState<LearnLessonId | null>(null);
   const [completed, setCompleted] = useState<LearnLessonId[]>(() => loadCompletedLessons());
 
@@ -83,9 +85,9 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
   const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
 
   useEffect(() => {
-    setMode(initialMode);
+    setMode(challengeOnly ? 'challenge' : initialMode);
     setActiveLessonId(null);
-  }, [initialMode]);
+  }, [initialMode, challengeOnly]);
 
   // Load saved lesson photos from IndexedDB
   useEffect(() => {
@@ -247,38 +249,45 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
           <span>رجوع</span>
         </button>
 
-        <div className="flex items-center p-0.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947]">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('lessons');
-              setActiveLessonId(null);
-            }}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
-              mode === 'lessons'
-                ? 'bg-orange-500 text-white'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>الدروس</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('challenge');
-              setActiveLessonId(null);
-            }}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
-              mode === 'challenge'
-                ? 'bg-emerald-600 text-white'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
+        {challengeOnly ? (
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
             <Trophy className="w-3.5 h-3.5" />
-            <span>تحدي الأسطة</span>
-          </button>
-        </div>
+            <span>أعلى رقم: {bestScore}/{USTA_CHALLENGE_QUESTIONS.length}</span>
+          </div>
+        ) : (
+          <div className="flex items-center p-0.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947]">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('lessons');
+                setActiveLessonId(null);
+              }}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                mode === 'lessons'
+                  ? 'bg-orange-500 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>الدروس</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('challenge');
+                setActiveLessonId(null);
+              }}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                mode === 'challenge'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              <span>تحدي الأسطة</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Scrollable Body */}
@@ -526,7 +535,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                   المستوى: {rankTitle}
                 </div>
                 <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  أعلى نتيجة مسجلة على جهازك: {Math.max(bestScore, score)} /{' '}
+                  أعلى رقم مسجل بجهازك: {Math.max(bestScore, score)} /{' '}
                   {USTA_CHALLENGE_QUESTIONS.length}
                 </div>
                 <button
@@ -535,7 +544,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  <span>إعادة التحدي</span>
+                  <span>عيد التحدي</span>
                 </button>
               </div>
             ) : (
@@ -596,7 +605,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                 {selectedOpt !== null && (
                   <div className="space-y-2.5 pt-1">
                     <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 bg-[#f4f8ff] dark:bg-[#191f28] p-3 rounded-xl border border-blue-100 dark:border-[#2a3340] leading-relaxed">
-                      {selectedOpt === currentQ.answerIndex ? 'إجابة صحيحة! ' : 'إجابة خاطئة — '}
+                      {selectedOpt === currentQ.answerIndex ? 'عاشت إيدك! ' : 'مو مشكلة، الصح هو: '}
                       {currentQ.explainAr}
                     </p>
                     <button
@@ -605,8 +614,8 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                       className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
                     >
                       {qIndex + 1 >= USTA_CHALLENGE_QUESTIONS.length
-                        ? 'عرض النتيجة النهائية'
-                        : 'السؤال التالي'}
+                        ? 'شوف النتيجة النهائية'
+                        : 'السؤال الجاي'}
                     </button>
                   </div>
                 )}

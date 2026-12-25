@@ -88,7 +88,7 @@ const ACTION_CATALOG: Record<
   inventory: { defaultLabel: 'جرد المواد', defaultColor: 'emerald', icon: Package },
   clients: { defaultLabel: 'الزبائن', defaultColor: 'violet', icon: Users },
   ceiling: { defaultLabel: 'مخطط السقف', defaultColor: 'cyan', icon: Ruler },
-  panel: { defaultLabel: 'لوحة التوزيع', defaultColor: 'slate', icon: LayoutGrid },
+  panel: { defaultLabel: 'ATS', defaultColor: 'slate', icon: LayoutGrid },
   solar: { defaultLabel: 'الطاقة الشمسية', defaultColor: 'amber', icon: Sun },
   circuits: { defaultLabel: 'تعلم الكهرباء', defaultColor: 'blue', icon: Zap },
   plc: { defaultLabel: 'PLC الصناعي', defaultColor: 'violet', icon: Cpu },

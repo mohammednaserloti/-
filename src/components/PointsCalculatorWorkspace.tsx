@@ -589,7 +589,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     pushEntriesUndo(entries);
     onChangeEntries([]);
     setShowClearConfirm(false);
-    showPointsToast('تم تفريغ الكشف (يمكنك التراجع)');
+    showPointsToast('تفرّغ الكشف (تكدر تتراجع)');
   };
 
   const startEditCatalogItem = (item: PointCatalogItem) => {
@@ -807,7 +807,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
               <FileText className="w-11 h-11 text-blue-500/70 mx-auto" />
               <div className="space-y-1">
                 <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                  لا توجد حسابات نقاط محفوظة بعد
+                  ماكو حسابات نقاط محفوظة بعد
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   اضغط على زر (+) لإنشاء كشف حساب نقاط جديد.
@@ -1057,7 +1057,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                         <div className="pt-2 border-t border-blue-200/70 dark:border-[#303947] space-y-1.5">
                           <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
                             {savedClientNames.length === 0
-                              ? 'لا توجد أسماء محفوظة — أضف اسماً جديداً للربط به مباشرة:'
+                              ? 'ماكو أسماء محفوظة — ضيف اسم جديد للربط بيه مباشرة:'
                               : 'أو إضافة اسم جديد والربط به مباشرة:'}
                           </span>
                           <div className="flex items-center gap-1.5">
@@ -1506,7 +1506,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                           item.altPoints !== undefined && (
                             <div className="p-2.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947]">
                               <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-                                اختر فئة النقاط:
+                                اختار فئة النقاط:
                               </div>
                               <div className="grid grid-cols-2 gap-1.5">
                                 <button
@@ -1808,7 +1808,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                   );
                   setShowExitConfirm(false);
                   setScreenMode('saved_list');
-                  showPointsToast('تم حفظ كشف الحساب بنجاح');
+                  showPointsToast('انحفظ كشف الحساب بنجاح');
                   onRestoreSavedProject?.({
                     id: targetId,
                     nameAr: projectTitle.trim() || 'حساب مشروع كهرباء',
@@ -1860,7 +1860,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                 تفريغ كشف الحساب؟
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                سيتم حذف كل البنود ({entries.length}) من هذا الكشف، ويمكنك استرجاعها بزر التراجع.
+                راح تنحذف كل البنود ({entries.length}) من هذا الكشف، وتكدر ترجعها بزر التراجع.
               </p>
             </div>
             <div className="flex gap-2">

@@ -38,6 +38,7 @@
         "subscriptionExpiresAt": { "type": "number" },
         "ratingAvg": { "type": "number" },
         "ratingCount": { "type": "number" },
+        "coverDataUrl": { "type": "string", "maxLength": 220000 },
         "updatedAt": { "type": "number" }
       },
       "required": ["uid", "displayName", "governorate", "updatedAt"]
@@ -74,7 +75,8 @@
         "targetType": { "type": "string", "enum": ["electrician", "company", "open"] },
         "title": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["open", "seen", "done"] },
-        "createdAt": { "type": "number" }
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" }
       },
       "required": ["id", "fromUid", "targetType", "title", "status", "createdAt"]
     },

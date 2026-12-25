@@ -1,8 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Calculator, Check, Loader2, Send, Wrench } from 'lucide-react';
-import { IRAQI_GOVERNORATES } from '../types/roles';
-import { createServiceRequest } from '../services/firestoreMarketplace';
+import { Calculator, Check, CheckCircle2, Loader2, MapPin, Send, Wrench } from 'lucide-react';
+import {
+  getServiceRequestDaysLeft,
+  IRAQI_GOVERNORATES,
+  SERVICE_REQUEST_TTL_MS,
+  ServiceRequest,
+} from '../types/roles';
+import {
+  createServiceRequest,
+  deleteServiceRequest,
+  listMyServiceRequests,
+} from '../services/firestoreMarketplace';
 import { AppSelect } from './AppSelect';
 
 interface HomeownerToolsWorkspaceProps {
@@ -36,19 +45,47 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
   const [reqDetails, setReqDetails] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [myRequests, setMyRequests] = useState<ServiceRequest[]>([]);
+  const [myReqLoading, setMyReqLoading] = useState(false);
+  const [deletingReqId, setDeletingReqId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'request_electrician' || !authUser) {
+      setMyRequests([]);
+      return;
+    }
+    let cancelled = false;
+    setMyReqLoading(true);
+    listMyServiceRequests(authUser.uid)
+      .then((list) => {
+        if (!cancelled) setMyRequests(list);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setMyReqLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, authUser?.uid]);
 
   const estimate = useMemo(() => {
     const totalArea = Math.max(20, areaM2) * Math.max(1, floors);
-    const estPoints = Math.round(totalArea * (finishLevel === 'eco' ? 0.45 : finishLevel === 'mid' ? 0.65 : 0.85));
-    const laborCost = estPoints * Math.max(0, pointPrice);
-    const materialPerPoint = finishLevel === 'eco' ? 14000 : finishLevel === 'mid' ? 22000 : 35000;
-    const materialsCost = estPoints * materialPerPoint;
+    const ratePer100m2 =
+      finishLevel === 'eco' ? 700000 : finishLevel === 'mid' ? 900000 : 1250000;
+    const estPoints = Math.round(
+      totalArea * (finishLevel === 'eco' ? 0.45 : finishLevel === 'mid' ? 0.6 : 0.78)
+    );
+    const totalCost = Math.round((totalArea / 100) * ratePer100m2);
+    const laborCost = Math.min(totalCost, Math.round(estPoints * Math.max(0, pointPrice)));
+    const materialsCost = Math.max(0, totalCost - laborCost);
     return {
       totalArea,
+      ratePer100m2,
       estPoints,
       laborCost,
       materialsCost,
-      totalCost: laborCost + materialsCost,
+      totalCost,
     };
   }, [areaM2, floors, finishLevel, pointPrice]);
 
@@ -62,8 +99,9 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
     setBusy(true);
     setMsg(null);
     try {
-      await createServiceRequest({
-        id: `req_${Date.now()}`,
+      const now = Date.now();
+      const newReq: ServiceRequest = {
+        id: `req_${now}`,
         fromUid: authUser.uid,
         fromName: reqName.trim() || 'صاحب منزل',
         fromPhone: reqPhone.trim(),
@@ -72,15 +110,32 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
         title: reqTitle.trim(),
         details: reqDetails.trim(),
         status: 'open',
-        createdAt: Date.now(),
-      });
+        createdAt: now,
+        expiresAt: now + SERVICE_REQUEST_TTL_MS,
+      };
+      await createServiceRequest(newReq);
+      setMyRequests((prev) => [newReq, ...prev]);
       setReqTitle('');
       setReqDetails('');
-      setMsg('تم إرسال طلبك بنجاح! سيتواصل وياك الكهربائيين المتاحين بمنطقتك.');
+      setMsg('تم إرسال طلبك بنجاح! ينحذف الطلب تلقائياً بعد أسبوعين أو من تضغط «مكتمل».');
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'تعذر إرسال الطلب');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleMarkCompleted = async (id: string) => {
+    setDeletingReqId(id);
+    setMsg(null);
+    try {
+      await deleteServiceRequest(id);
+      setMyRequests((prev) => prev.filter((r) => r.id !== id));
+      setMsg('تم تحديد الطلب كمكتمل وحذفه من قائمة الكهربائيين.');
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'تعذر حذف الطلب حالياً');
+    } finally {
+      setDeletingReqId(null);
     }
   };
 
@@ -179,6 +234,76 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
             <span>إرسال الطلب للكهربائيين</span>
           </button>
         </form>
+
+        {/* Homeowner's Sent Requests List */}
+        {authUser && (
+          <div className="max-w-lg mx-auto mt-4 space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                طلباتي المرسلة
+              </h3>
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                اضغط «مكتمل» لحذف الطلب بعد إنجازه
+              </span>
+            </div>
+
+            {myReqLoading ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>جاري تحميل طلباتك...</span>
+              </div>
+            ) : myRequests.length === 0 ? (
+              <div className="bg-white dark:bg-[#222831] border border-dashed border-slate-300 dark:border-[#303947] rounded-2xl p-5 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
+                ما عندك طلبات فعّالة حالياً.
+              </div>
+            ) : (
+              myRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-3.5 shadow-xs space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                        {req.title}
+                      </div>
+                      <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-blue-500 shrink-0" />
+                          <span>{req.governorate}</span>
+                        </span>
+                        {req.fromPhone && (
+                          <span className="font-mono-tech">• {req.fromPhone}</span>
+                        )}
+                        <span className="text-amber-600 dark:text-amber-400">
+                          • ينحذف تلقائياً بعد {getServiceRequestDaysLeft(req)} يوم
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={deletingReqId === req.id}
+                      onClick={() => void handleMarkCompleted(req.id)}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      {deletingReqId === req.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>مكتمل</span>
+                    </button>
+                  </div>
+                  {req.details && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {req.details}
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -239,26 +364,29 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
           </label>
 
           <div>
-            <div className="text-slate-600 dark:text-slate-300 mb-1">مستوى المواد</div>
+            <div className="text-slate-600 dark:text-slate-300 mb-1">مستوى المواد (السعر لكل 100 م²)</div>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  ['eco', 'اقتصادي'],
-                  ['mid', 'متوسط'],
-                  ['lux', 'ممتاز'],
+                  ['eco', 'اقتصادي', '700 ألف'],
+                  ['mid', 'متوسط', '900 ألف'],
+                  ['lux', 'ممتاز', '1.25 مليون'],
                 ] as const
-              ).map(([id, label]) => (
+              ).map(([id, label, sub]) => (
                 <button
                   key={id}
                   type="button"
                   onClick={() => setFinishLevel(id)}
-                  className={`py-2 rounded-xl border cursor-pointer ${
+                  className={`py-2 px-1 rounded-xl border cursor-pointer flex flex-col items-center gap-0.5 ${
                     finishLevel === id
                       ? 'bg-blue-600 border-blue-500 text-white'
                       : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  {label}
+                  <span>{label}</span>
+                  <span className={`text-[10px] font-mono-tech ${finishLevel === id ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                    {sub}
+                  </span>
                 </button>
               ))}
             </div>
@@ -266,6 +394,12 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
         </div>
 
         <div className="bg-white dark:bg-[#222831] border border-emerald-200 dark:border-emerald-500/35 rounded-2xl p-4 space-y-2.5">
+          <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
+            <span>السعر المعتمد لكل 100 م²</span>
+            <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white">
+              {estimate.ratePer100m2.toLocaleString()} د.ع
+            </span>
+          </div>
           <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>عدد النقاط التقديري ({estimate.totalArea} م²)</span>
             <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white">
