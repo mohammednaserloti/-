@@ -493,15 +493,20 @@ async function startServer() {
   // =========================================================================
   const FIREBASE_PROJECT_ID = (() => {
     try {
-      const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
-      if (fs.existsSync(cfgPath)) {
-        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
-        if (cfg.projectId) return cfg.projectId;
+      const candidates = [
+        path.resolve(__dirname, 'firebase-applet-config.json'),
+        path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+      ];
+      for (const cfgPath of candidates) {
+        if (fs.existsSync(cfgPath)) {
+          const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+          if (cfg.projectId) return cfg.projectId;
+        }
       }
     } catch {
       // ignore
     }
-    return process.env.FIREBASE_PROJECT_ID || 'banded-deployment-8f6vf';
+    return process.env.FIREBASE_PROJECT_ID || 'kahrabji-1e6d6';
   })();
 
   const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'mohammednaserloti.1@gmail.com').toLowerCase();

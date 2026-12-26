@@ -25,10 +25,14 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { buildApiUrl } from './utils/apiUrl';
+import { buildAuthBridgeUrl } from './utils/apiUrl';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const configuredDbId = (firebaseConfig.firestoreDatabaseId || '').trim();
+export const db =
+  configuredDbId && configuredDbId !== '(default)'
+    ? getFirestore(app, configuredDbId)
+    : getFirestore(app);
 export const auth = getAuth(app);
 auth.languageCode = 'ar';
 export const googleProvider = new GoogleAuthProvider();
@@ -349,11 +353,12 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore connection check: client offline or database not yet reachable.');
     }
   }
 }
@@ -387,7 +392,7 @@ export async function signInWithGoogleViaBrowser(): Promise<void> {
   ensureNativeAuthCallbackListener();
   const nonce = generateSecureNonce();
   savePendingNativeNonce(nonce);
-  const bridgeUrl = buildApiUrl(`/?nativeAuth=1&nonce=${encodeURIComponent(nonce)}`);
+  const bridgeUrl = buildAuthBridgeUrl(`/?nativeAuth=1&nonce=${encodeURIComponent(nonce)}`);
   await NativeGoogleAuth.openAuthUrl({ url: bridgeUrl });
 }
 
@@ -419,8 +424,22 @@ export async function signInWithGoogle(): Promise<User | null> {
   if (Capacitor.isNativePlatform()) {
     ensureNativeAuthCallbackListener();
     const serverClientId = (firebaseConfig.oAuthClientId || '').trim();
+    const projectNumber = String(firebaseConfig.messagingSenderId || '').trim();
     if (!serverClientId) {
-      throw new Error('إعدادات Google OAuth غير مكتملة في التطبيق');
+      const sig = await getNativeAppSignatureInfo();
+      throw new NativeGoogleAuthConfigError(
+        `أضف Web Client ID الخاص بمشروع Firebase الجديد (${firebaseConfig.projectId}) في الحقل oAuthClientId داخل firebase-applet-config.json لتفعيل قائمة الإيميلات، أو استخدم الدخول عبر المتصفح.`,
+        sig?.sha1 || '',
+        sig?.packageName || 'com.mohammedalkhafaji.workshop'
+      );
+    }
+    if (!serverClientId.endsWith('.apps.googleusercontent.com')) {
+      throw new Error('إعدادات Google Web Client ID (oAuthClientId) غير صالحة في ملف إعدادات Firebase');
+    }
+    if (projectNumber && !serverClientId.startsWith(`${projectNumber}-`)) {
+      throw new Error(
+        `تعارض في مشروع Firebase: رقم المشروع (${projectNumber}) لا يطابق Web Client ID (${serverClientId})`
+      );
     }
 
     try {

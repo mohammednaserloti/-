@@ -491,30 +491,29 @@ export default function App() {
         const cloud = await loadUserProfileFromCloud(authUser.uid);
         if (cancelled) return;
         if (cloud) {
-          setWorkshopSettings((prev) => {
-            const merged: WorkshopSettings = {
-              ...prev,
-              ownerDisplayName: cloud.displayName || authUser.displayName || prev.ownerDisplayName,
-              ownerPhone: cloud.phone || prev.ownerPhone,
-              workshopName: cloud.workshopName || prev.workshopName,
-              role: cloud.role || undefined,
-              governorate: cloud.governorate || prev.governorate,
-              defaultPaperSize: cloud.defaultPaperSize || prev.defaultPaperSize,
-              defaultPointPrice:
-                cloud.defaultPointPrice !== undefined
-                  ? cloud.defaultPointPrice
-                  : prev.defaultPointPrice,
-              currencyLabel: cloud.currencyLabel || prev.currencyLabel,
-            };
-            saveWorkshopSettings(merged);
-            if (cloud.role) {
-              setShowRoleModal(false);
-            } else {
-              setShowAccountModal(false);
-              setShowRoleModal(true);
-            }
-            return merged;
-          });
+          const cur = loadWorkshopSettings();
+          const merged: WorkshopSettings = {
+            ...cur,
+            ownerDisplayName: cloud.displayName || authUser.displayName || cur.ownerDisplayName,
+            ownerPhone: cloud.phone || cur.ownerPhone,
+            workshopName: cloud.workshopName || cur.workshopName,
+            role: cloud.role || undefined,
+            governorate: cloud.governorate || cur.governorate,
+            defaultPaperSize: cloud.defaultPaperSize || cur.defaultPaperSize,
+            defaultPointPrice:
+              cloud.defaultPointPrice !== undefined
+                ? cloud.defaultPointPrice
+                : cur.defaultPointPrice,
+            currencyLabel: cloud.currencyLabel || cur.currencyLabel,
+          };
+          saveWorkshopSettings(merged);
+          setWorkshopSettings(merged);
+          if (cloud.role) {
+            setShowRoleModal(false);
+          } else {
+            setShowAccountModal(false);
+            setShowRoleModal(true);
+          }
         } else {
           const cur = loadWorkshopSettings();
           const merged: WorkshopSettings = {

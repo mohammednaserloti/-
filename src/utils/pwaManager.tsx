@@ -299,7 +299,10 @@ async function checkGitHubApkRelease(manual: boolean): Promise<void> {
         setState({
           checking: false,
           lastCheckedAt: nowStr,
-          statusMessage: 'التطبيق محدث إلى أحدث إصدار متاح',
+          statusMessage:
+            res.status === 404
+              ? 'التطبيق محدث إلى أحدث إصدار متاح'
+              : 'تعذر التحقق من التحديثات حالياً — حاول بعد قليل',
         });
       }
       return;

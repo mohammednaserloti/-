@@ -30,6 +30,11 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       - name: Accept Android SDK licenses and install SDK platform
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
@@ -260,6 +265,22 @@ jobs:
         run: |
           chmod +x gradlew
           SIGNING_SHA1=""
+          run_gradle_with_retry() {
+            local task="$1"
+            local attempt=1
+            local max_attempts=3
+            until ./gradlew "$task" --no-daemon; do
+              if [ "$attempt" -ge "$max_attempts" ]; then
+                echo "Gradle $task failed after $max_attempts attempts."
+                return 1
+              fi
+              local delay=$((attempt * 20))
+              echo "Gradle $task failed (attempt $attempt/$max_attempts) — retrying in ${delay}s..."
+              sleep "$delay"
+              attempt=$((attempt + 1))
+            done
+          }
+
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
             echo "Building Release-signed APK with persistent GitHub Secret keystore..."
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
@@ -280,12 +301,12 @@ jobs:
               '        }' \
               '    }' \
               '}' >> app/build.gradle
-            ./gradlew assembleRelease --no-daemon
+            run_gradle_with_retry assembleRelease
             mkdir -p ../apk-output
             cp app/build/outputs/apk/release/app-release.apk ../apk-output/warshat-alkahrabai.apk
           else
             echo "Release secrets not configured — building Debug APK with cached persistent debug.keystore so updates keep the same signature."
-            ./gradlew assembleDebug --no-daemon
+            run_gradle_with_retry assembleDebug
             mkdir -p ../apk-output
             cp app/build/outputs/apk/debug/app-debug.apk ../apk-output/warshat-alkahrabai.apk
           fi

@@ -8,6 +8,7 @@ import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.activity.result.ActivityResult;
@@ -122,6 +123,7 @@ public class NativeGoogleAuthPlugin extends Plugin {
                     .addCredentialOption(googleOption)
                     .build();
 
+            final long requestStartedAt = SystemClock.elapsedRealtime();
             CancellationSignal cancellationSignal = new CancellationSignal();
             credentialManager.getCredentialAsync(
                     activity,
@@ -159,15 +161,17 @@ public class NativeGoogleAuthPlugin extends Plugin {
                             String errType = e.getType() != null ? e.getType() : "";
                             String rawMsg = e.getMessage() != null ? e.getMessage() : "";
                             String lower = rawMsg.toLowerCase();
-                            Log.w(TAG, "Credential Manager error: " + errType + " - " + rawMsg);
+                            long elapsedMs = SystemClock.elapsedRealtime() - requestStartedAt;
+                            Log.w(TAG, "Credential Manager error (" + elapsedMs + "ms): " + errType + " - " + rawMsg);
 
                             // Android Credential Manager sometimes wraps unregistered SHA-1 / reauth
-                            // failures inside GetCredentialCancellationException (e.g., [28436] /
-                            // "Cannot find a matching credential"). Only abort immediately when it
-                            // looks like an unmistakable user dismiss; otherwise try legacy client
-                            // and surface the exact diagnostic code + SHA-1.
+                            // failures inside GetCredentialCancellationException (e.g., [28436],
+                            // "Cannot find a matching credential", or an instant abort under ~1.2s).
+                            // Only abort immediately when it looks like a genuine user dismiss;
+                            // otherwise try legacy GoogleSignInClient to succeed or reveal ApiException 10.
                             boolean looksLikeConfigError =
-                                    lower.contains("28436")
+                                    elapsedMs < 1200L
+                                    || lower.contains("28436")
                                     || lower.contains("28433")
                                     || lower.contains("developer")
                                     || lower.contains("reauth")

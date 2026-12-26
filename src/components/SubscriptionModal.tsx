@@ -189,13 +189,13 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 
         {msg && (
           <div
-            className={`p-2.5 rounded-xl text-xs font-bold space-y-2 ${
+            className={`p-2.5 rounded-xl text-xs font-bold space-y-2 overflow-hidden ${
               msg.type === 'ok'
                 ? 'bg-emerald-600 text-white'
                 : 'bg-rose-600 text-white'
             }`}
           >
-            <div>{msg.text}</div>
+            <div className="leading-relaxed break-words [overflow-wrap:anywhere]">{msg.text}</div>
             {sha1Info && (
               <div className="space-y-1.5">
                 <div dir="ltr" className="font-mono-tech text-[11px] bg-black/25 rounded-lg p-1.5 break-all select-all">
@@ -235,7 +235,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                 هذه الخدمة مخصصة للكهربائيين والمحلات والشركات
               </div>
               <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 leading-relaxed">
-                إذا كنت كهربائياً أو صاحب محل/شركة، غيّر نوع حسابك من «الإعدادات ← إعدادات الحساب» حتى تظهر لك باقة اشتراكك الخاصة.
+                الباقات الشهرية مخصصة لحسابات الكهربائيين والمحلات والشركات.
               </p>
             </div>
           ) : (
