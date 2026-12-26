@@ -1,4 +1,4 @@
-package com.mohammedalkhafaji.workshop;
+package com.lightplus.kahrabji;
 
 import android.app.Activity;
 import android.content.Intent;

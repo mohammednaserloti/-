@@ -2,10 +2,14 @@ import { initializeApp } from 'firebase/app';
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
+  EmailAuthProvider,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithCredential,
@@ -17,12 +21,18 @@ import {
   User,
 } from 'firebase/auth';
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { buildAuthBridgeUrl } from './utils/apiUrl';
@@ -164,6 +174,10 @@ export function formatFirebaseAuthError(err: unknown): string {
       return 'محاولات كثيرة متتالية — انتظر دقيقة وحاول مرة أخرى';
     case 'auth/internal-error':
       return 'حدث خطأ داخلي أثناء الاتصال بخدمة المصادقة — أعد المحاولة';
+    case 'auth/requires-recent-login':
+      return 'انتهت جلسة التحقق الأمنية — أعد إدخال كلمة المرور أو تسجيل الدخول ثم حاول مرة أخرى';
+    case 'auth/user-mismatch':
+      return 'الحساب المختار لا يطابق حسابك الحالي المسجّل';
     default: {
       if (err instanceof Error && err.message && !err.message.startsWith('Firebase:')) {
         return err.message;
@@ -404,7 +418,7 @@ export async function getNativeAppSignatureInfo(): Promise<{
   try {
     const info = await NativeGoogleAuth.getAppSignatureInfo();
     return {
-      packageName: (info?.packageName || 'com.mohammedalkhafaji.workshop').trim(),
+      packageName: (info?.packageName || 'com.lightplus.kahrabji').trim(),
       sha1: (info?.sha1 || '').trim(),
     };
   } catch {
@@ -430,7 +444,7 @@ export async function signInWithGoogle(): Promise<User | null> {
       throw new NativeGoogleAuthConfigError(
         `أضف Web Client ID الخاص بمشروع Firebase الجديد (${firebaseConfig.projectId}) في الحقل oAuthClientId داخل firebase-applet-config.json لتفعيل قائمة الإيميلات، أو استخدم الدخول عبر المتصفح.`,
         sig?.sha1 || '',
-        sig?.packageName || 'com.mohammedalkhafaji.workshop'
+        sig?.packageName || 'com.lightplus.kahrabji'
       );
     }
     if (!serverClientId.endsWith('.apps.googleusercontent.com')) {
@@ -468,7 +482,7 @@ export async function signInWithGoogle(): Promise<User | null> {
       const pkg = (
         pluginErr?.data?.packageName ||
         fallbackSig?.packageName ||
-        'com.mohammedalkhafaji.workshop'
+        'com.lightplus.kahrabji'
       ).trim();
 
       if (code === 'NETWORK_ERROR') {
@@ -651,6 +665,106 @@ export async function sendPasswordReset(email: string): Promise<void> {
 
 export async function signOutAccount(): Promise<void> {
   await signOut(auth);
+}
+
+export function hasPasswordSignInProvider(user: User | null): boolean {
+  if (!user) return false;
+  return user.providerData.some((p) => p.providerId === 'password');
+}
+
+async function deleteUserOwnedCollectionDocs(
+  collectionName: string,
+  ownerField: string,
+  uid: string
+): Promise<void> {
+  try {
+    const q = query(collection(db, collectionName), where(ownerField, '==', uid), limit(100));
+    const snap = await getDocs(q);
+    await Promise.allSettled(snap.docs.map((d) => deleteDoc(doc(db, collectionName, d.id))));
+  } catch {
+    // Best-effort cleanup; never block account deletion
+  }
+}
+
+/**
+ * Re-authenticates the signed-in user (using password for Email/Password accounts,
+ * or Google re-auth for Google-only accounts), deletes all Firestore records owned
+ * by this account (including directory profile & cover photo), and deletes the
+ * Firebase Auth user itself.
+ */
+export async function reauthenticateAndDeleteAccount(options: {
+  password?: string;
+  confirmEmail?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('لا يوجد حساب مسجّل حالياً');
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('لا يوجد اتصال بالإنترنت حالياً — لا يمكن حذف الحساب بدون إنترنت');
+  }
+
+  const usesPassword = hasPasswordSignInProvider(user);
+
+  // 1) Re-authenticate BEFORE deleting any cloud data so wrong password fails safely
+  if (usesPassword) {
+    const password = options.password || '';
+    if (!password) {
+      throw new Error('يرجى إدخال كلمة المرور لتأكيد حذف الحساب');
+    }
+    try {
+      const cred = EmailAuthProvider.credential(user.email, password);
+      await reauthenticateWithCredential(user, cred);
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
+  } else {
+    const typed = (options.confirmEmail || '').trim().toLowerCase();
+    if (!typed || typed !== user.email.trim().toLowerCase()) {
+      throw new Error('يرجى كتابة بريدك الإلكتروني بشكل مطابق لتأكيد حذف الحساب');
+    }
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const serverClientId = (firebaseConfig.oAuthClientId || '').trim();
+        if (!serverClientId) {
+          throw new Error('إعدادات Google OAuth غير مكتملة لتأكيد الهوية');
+        }
+        const res = await NativeGoogleAuth.signIn({ serverClientId });
+        if (!res?.idToken) {
+          throw new Error('لم يكتمل التحقق من حساب Google');
+        }
+        const cred = GoogleAuthProvider.credential(res.idToken);
+        await reauthenticateWithCredential(user, cred);
+      } else {
+        await reauthenticateWithPopup(user, googleProvider);
+      }
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
+  }
+
+  const uid = user.uid;
+
+  // 2) Best-effort deletion of all Firestore data & cover photo tied to this account
+  await Promise.allSettled([
+    deleteDoc(doc(db, 'electrician_profiles', uid)),
+    deleteDoc(doc(db, 'users', uid, 'backups', 'latest')),
+    deleteUserOwnedCollectionDocs('market_listings', 'ownerUid', uid),
+    deleteUserOwnedCollectionDocs('service_requests', 'fromUid', uid),
+    deleteUserOwnedCollectionDocs('fault_submissions', 'submittedByUid', uid),
+  ]);
+  try {
+    await deleteDoc(doc(db, 'users', uid));
+  } catch {
+    // Non-fatal if doc didn't exist or email wasn't verified
+  }
+
+  // 3) Delete the Firebase Auth account permanently
+  try {
+    await deleteUser(user);
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
 }
 
 export async function loadUserProfileFromCloud(

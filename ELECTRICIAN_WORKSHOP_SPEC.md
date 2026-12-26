@@ -4,7 +4,7 @@
 - **App Name:** `ورشة الكهربائي`
 - **Description:** Interactive Arabic RTL educational & field engineering app for electricians (IEC circuits, PLC, Solar, Distribution Panel, Ceiling Plan + 3D/360° viewer, Points Calculator, Electrical/Home Load Calculator, 3-Stage Electrician Inventory, Debt Ledger, Clients, Notes, AI Fault Diagnosis, Math Calculator).
 - **Locale & Direction:** Arabic (`lang="ar" dir="rtl"`), Iraqi residential/field terminology.
-- **Target Platforms:** Web SPA + PWA (`vite-plugin-pwa`, offline-first shell) + Capacitor Android config (`com.mohammedalkhafaji.workshop`; note: `android/` native folder is **not** currently generated in the workspace).
+- **Target Platforms:** Web SPA + PWA (`vite-plugin-pwa`, offline-first shell) + Capacitor Android config (`com.lightplus.kahrabji`; note: `android/` native folder is **not** currently generated in the workspace).
 - **Major Capability:** `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API` (declared in `metadata.json`).
 
 ## 2. Tech Stack & Exact Scripts
@@ -35,7 +35,7 @@
 ├── index.html                  # RTL Arabic entry, Google Fonts, viewport interactive-widget=overlays-content, pre-paint theme script
 ├── metadata.json               # App name, description, MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API
 ├── vite.config.ts              # React + Tailwind + VitePWA (prompt update, CacheFirst Google Fonts, /api/ excluded from fallback)
-├── capacitor.config.ts         # appId: com.mohammedalkhafaji.workshop, webDir: dist, androidScheme: https, bg: #181c22
+├── capacitor.config.ts         # appId: com.lightplus.kahrabji, webDir: dist, androidScheme: https, bg: #181c22
 ├── firebase-blueprint.json     # Firestore schema blueprint (/users/{userId})
 ├── firestore.rules             # Strict owner-only Firestore rules (email_verified required for writes)
 ├── firebase-applet-config.json # Firebase client config (including firestoreDatabaseId)

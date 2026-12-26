@@ -1,4 +1,4 @@
-package com.mohammedalkhafaji.workshop;
+package com.lightplus.kahrabji;
 
 import android.os.SystemClock;
 import android.webkit.WebView;

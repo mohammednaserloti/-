@@ -133,6 +133,7 @@ import {
   saveFavoriteProjectIds,
   saveFavoriteSections,
   saveWorkshopSettings,
+  wipeAllAccountLocalData,
   WorkshopSettings,
 } from './utils/workshopSettings';
 import { initPWAManager, PWAUpdateBanner } from './utils/pwaManager';
@@ -147,6 +148,7 @@ import {
   saveSectionFilterState,
 } from './utils/navStack';
 import { RoleSelectModal } from './components/RoleSelectModal';
+import { SwitchRoleDeleteModal } from './components/SwitchRoleDeleteModal';
 import { SimpleSolarCalculator } from './components/SimpleSolarCalculator';
 import { ElectriciansWorkspace } from './components/ElectriciansWorkspace';
 import { MarketWorkspace } from './components/MarketWorkspace';
@@ -168,6 +170,7 @@ import {
   isAlwaysFreeOwnerEmail,
   isSubscriptionValid,
   SubscriptionRecord,
+  USER_ROLE_LABELS_AR,
   UserRole,
 } from './types/roles';
 import { DEVELOPER_NAME } from './config/branding';
@@ -418,6 +421,8 @@ export default function App() {
   );
 
   const [showRoleModal, setShowRoleModal] = useState(false);
+  const [showSwitchRoleDeleteModal, setShowSwitchRoleDeleteModal] = useState(false);
+  const [accountDeletedBanner, setAccountDeletedBanner] = useState<string | null>(null);
   const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [subscriptionRecord, setSubscriptionRecord] = useState<SubscriptionRecord | null>(null);
@@ -466,11 +471,38 @@ export default function App() {
       setAuthReady(true);
       if (user) {
         setAuthError(null);
+        // If a cover photo belonged to a different account, automatically clear it
+        const curSettings = loadWorkshopSettings();
+        if (
+          curSettings.coverDataUrl &&
+          curSettings.coverOwnerUid &&
+          curSettings.coverOwnerUid !== user.uid
+        ) {
+          const cleared: WorkshopSettings = {
+            ...curSettings,
+            coverDataUrl: '',
+            coverOwnerUid: '',
+          };
+          saveWorkshopSettings(cleared);
+          setWorkshopSettings(cleared);
+        }
       } else {
         verifiedCloudSyncUidRef.current = null;
         setSubscriptionRecord(null);
         setShowRoleModal(false);
+        setShowSwitchRoleDeleteModal(false);
         setInitialVerificationError(null);
+        // Automatically clear any account-linked cover photo when signed out / cancelled
+        const curSettings = loadWorkshopSettings();
+        if (curSettings.coverDataUrl || curSettings.coverOwnerUid) {
+          const cleared: WorkshopSettings = {
+            ...curSettings,
+            coverDataUrl: '',
+            coverOwnerUid: '',
+          };
+          saveWorkshopSettings(cleared);
+          setWorkshopSettings(cleared);
+        }
       }
     });
     return () => {
@@ -3032,6 +3064,9 @@ export default function App() {
           isAdmin={isAdminUser}
           isSubscribed={isSubscriptionValid(effectiveSubscription)}
           onOpenRoleSelect={isFreeOwner ? () => setShowRoleModal(true) : undefined}
+          onOpenSwitchRoleDelete={
+            authUser && !isFreeOwner ? () => setShowSwitchRoleDeleteModal(true) : undefined
+          }
           onOpenSubscription={() => setShowSubscriptionModal(true)}
           onOpenAdmin={() => {
             setActiveWorkName(SECTION_NAMES_AR.admin);
@@ -4829,6 +4864,50 @@ export default function App() {
           onSelectRole={handleSelectRole}
           onClose={() => setShowRoleModal(false)}
         />
+      )}
+
+      {/* Account Role Switch & Permanent Deletion Confirmation Modal */}
+      {showSwitchRoleDeleteModal && authUser && (
+        <SwitchRoleDeleteModal
+          authUser={authUser}
+          currentRole={activeRole}
+          onDeleted={(targetRole) => {
+            setShowSwitchRoleDeleteModal(false);
+            verifiedCloudSyncUidRef.current = null;
+            const cleanSettings = wipeAllAccountLocalData();
+            setWorkshopSettings(cleanSettings);
+            setRecentProjects(loadSavedProjects());
+            setFavoriteSections(loadFavoriteSections());
+            setFavoriteProjectIds(loadFavoriteProjectIds());
+            setAuthUser(null);
+            setEmailVerified(false);
+            setSubscriptionRecord(null);
+            setShowRoleModal(false);
+            setShowStartScreen(true);
+            setAccountDeletedBanner(
+              `تم حذف حسابك السابق وصورة الغلاف وجميع بياناته نهائياً. يمكنك الآن التسجيل من جديد واختيار «${USER_ROLE_LABELS_AR[targetRole]}».`
+            );
+            window.setTimeout(() => setAccountDeletedBanner(null), 9000);
+          }}
+          onClose={() => setShowSwitchRoleDeleteModal(false)}
+        />
+      )}
+
+      {accountDeletedBanner && (
+        <div
+          dir="rtl"
+          className="fixed top-4 inset-x-4 z-[96] max-w-md mx-auto rounded-2xl bg-emerald-600 text-white px-4 py-3 shadow-2xl border border-emerald-400/50 text-xs font-extrabold flex items-center justify-between gap-2"
+        >
+          <span className="leading-relaxed">{accountDeletedBanner}</span>
+          <button
+            type="button"
+            onClick={() => setAccountDeletedBanner(null)}
+            className="shrink-0 text-white/80 hover:text-white cursor-pointer"
+            aria-label="إغلاق"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
 
       {/* Server-Verified Subscription Modal */}

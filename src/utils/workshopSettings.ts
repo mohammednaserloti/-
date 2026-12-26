@@ -16,6 +16,7 @@ export interface WorkshopSettings {
   governorate?: string;
   avatarDataUrl?: string;
   coverDataUrl?: string;
+  coverOwnerUid?: string;
   bio?: string;
   publicContactConsent?: boolean;
   isAvailable?: boolean;
@@ -41,6 +42,7 @@ export const DEFAULT_WORKSHOP_SETTINGS: WorkshopSettings = {
   governorate: 'بغداد',
   avatarDataUrl: '',
   coverDataUrl: '',
+  coverOwnerUid: '',
   bio: '',
   publicContactConsent: false,
   isAvailable: true,
@@ -177,3 +179,27 @@ export function importAllWorkshopBackup(file: File): Promise<number> {
     reader.readAsText(file);
   });
 }
+
+/**
+ * Permanently wipes all local account-bound data (profile, cover photo, avatar,
+ * role, saved projects, notes, clients, inventory, favorites, recents) while
+ * keeping UI display theme untouched.
+ */
+export function wipeAllAccountLocalData(): WorkshopSettings {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('electrician_') && k !== 'electrician_theme_v1') {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+  const clean: WorkshopSettings = { ...DEFAULT_WORKSHOP_SETTINGS };
+  saveWorkshopSettings(clean);
+  return clean;
+}
+

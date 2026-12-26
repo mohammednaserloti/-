@@ -156,6 +156,7 @@ interface StartScreenProps {
   isAdmin?: boolean;
   isSubscribed?: boolean;
   onOpenRoleSelect?: () => void;
+  onOpenSwitchRoleDelete?: () => void;
   onOpenSubscription?: () => void;
   onOpenAdmin?: () => void;
 }
@@ -481,6 +482,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   isAdmin = false,
   isSubscribed = false,
   onOpenRoleSelect,
+  onOpenSwitchRoleDelete,
   onOpenSubscription,
   onOpenAdmin,
 }) => {
@@ -960,19 +962,19 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     const kind = cropModal.kind;
     const next: WorkshopSettings =
       kind === 'cover'
-        ? { ...draftSettings, coverDataUrl: croppedDataUrl }
+        ? { ...draftSettings, coverDataUrl: croppedDataUrl, coverOwnerUid: authUser?.uid || '' }
         : { ...draftSettings, avatarDataUrl: croppedDataUrl };
     setDraftSettings(next);
     onUpdateSettings(next);
     setCropModal(null);
-    setSettingsMsg(kind === 'cover' ? 'تم تحديث صورة الغلاف' : 'تم تحديث الصورة الشخصية');
+    setSettingsMsg(kind === 'cover' ? 'تم تحديث صورة الغلاف وربطها بحسابك' : 'تم تحديث الصورة الشخصية');
     window.setTimeout(() => setSettingsMsg(null), 2400);
   };
 
   const handleRemoveProfileImage = (kind: 'cover' | 'avatar') => {
     const next: WorkshopSettings =
       kind === 'cover'
-        ? { ...draftSettings, coverDataUrl: '' }
+        ? { ...draftSettings, coverDataUrl: '', coverOwnerUid: '' }
         : { ...draftSettings, avatarDataUrl: '' };
     setDraftSettings(next);
     onUpdateSettings(next);
@@ -2925,15 +2927,15 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
                   <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200">
                     نوع الحساب الحالي:{' '}
                     <span className="text-blue-600 dark:text-blue-400">
                       {USER_ROLE_LABELS_AR[userRole]}
                     </span>
                     {!isAlwaysFreeOwnerEmail(authUser?.email) && (
-                      <span className="block text-[10px] font-semibold text-slate-400 mt-0.5">
-                        اختيار دائم لمرة واحدة — لا يمكن التغيير
+                      <span className="block text-[10px] font-semibold text-amber-600 dark:text-amber-400 mt-0.5">
+                        تحويل نوع الحساب يحذف الحساب الحالي وصوره وبياناته بعد تأكيد كلمة السر
                       </span>
                     )}
                   </div>
@@ -2944,6 +2946,16 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       variant="primary"
                       onClick={onOpenRoleSelect}
                     />
+                  )}
+                  {onOpenSwitchRoleDelete && authUser && !isAlwaysFreeOwnerEmail(authUser.email) && (
+                    <button
+                      type="button"
+                      onClick={onOpenSwitchRoleDelete}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-300 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-extrabold transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>تحويل نوع الحساب</span>
+                    </button>
                   )}
                 </div>
 

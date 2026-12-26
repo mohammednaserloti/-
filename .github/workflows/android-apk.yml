@@ -320,12 +320,15 @@ jobs:
           if [ -z "$SIGNING_SHA1" ]; then
             SIGNING_SHA1="$(keytool -printcert -jarfile ../apk-output/warshat-alkahrabai.apk 2>/dev/null | grep -i 'SHA1:' | head -n1 | awk '{print $NF}' || true)"
           fi
+          FB_PROJECT_ID="$(python3 -c "import json; print(json.load(open('../firebase-applet-config.json')).get('projectId',''))" 2>/dev/null || true)"
           echo "=== APK Signing Fingerprint (for Firebase Android App) ==="
-          echo "Package Name: com.mohammedalkhafaji.workshop"
+          echo "Package Name: com.lightplus.kahrabji"
+          echo "Firebase Project: ${FB_PROJECT_ID:-unknown}"
           echo "SHA-1: ${SIGNING_SHA1:-unavailable}"
           {
             echo "### بصمة توقيع APK لربط تسجيل الدخول في Firebase"
-            echo "- **Package Name:** \`com.mohammedalkhafaji.workshop\`"
+            echo "- **Firebase Project:** \`${FB_PROJECT_ID:-unknown}\`"
+            echo "- **Package Name:** \`com.lightplus.kahrabji\`"
             echo "- **SHA-1:** \`${SIGNING_SHA1:-unavailable}\`"
           } >> "$GITHUB_STEP_SUMMARY" || true
 
