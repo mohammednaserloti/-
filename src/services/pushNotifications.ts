@@ -1,5 +1,11 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import {
+  PushNotifications,
+  type ActionPerformed,
+  type PushNotificationSchema,
+  type Token,
+} from '@capacitor/push-notifications';
+import {
   deleteDoc,
   doc,
   getDoc,
@@ -21,28 +27,30 @@ import { playNotificationChime, showSystemNotification } from '../utils/notifica
 export const FCM_VAPID_KEY =
   'BDj40kADLF03WkXQMC2oIz4zx-kTj8s3FDwJs4y5p9-OtQrl74bQBoW4G47KVqaA4FYRnM7_T2XpqgWuoaaJUlM';
 
+export const ANDROID_NOTIFICATION_CHANNEL_ID = 'kahrabji_alerts';
+const ANDROID_NOTIFICATION_CHANNEL_NAME = 'كهربجي';
+
 const LOCAL_TOKEN_STORAGE_KEY = 'kahrabji_fcm_current_token_v1';
 const LOCAL_TOKEN_DOC_ID_KEY = 'kahrabji_fcm_current_doc_id_v1';
 const LOCAL_PROMPT_SEEN_PREFIX = 'kahrabji_fcm_prompt_seen_v1_';
 const FCM_SW_URL = '/firebase-messaging-sw.js';
 const FCM_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
 
-interface NativePushPluginInterface {
+// Lightweight helper plugin used only to check whether google-services.json initialized Firebase natively
+interface NativePushHelperInterface {
   checkPermission(): Promise<{ permission: 'granted' | 'denied' | 'prompt'; firebaseConfigured: boolean }>;
-  requestPermission(): Promise<{ permission: 'granted' | 'denied' | 'prompt' }>;
-  getToken(): Promise<{ token: string }>;
   deleteToken(): Promise<{ deleted: boolean }>;
-  addListener(
-    eventName: 'tokenRefresh',
-    listenerFunc: (event: { token: string }) => void
-  ): Promise<PluginListenerHandle>;
 }
 
-const NativePush = registerPlugin<NativePushPluginInterface>('NativePush');
+const NativePushHelper = registerPlugin<NativePushHelperInterface>('NativePush');
 
 let cachedMessaging: Messaging | null = null;
 let foregroundBound = false;
-let nativeRefreshListenerBound = false;
+let nativeListenersBound = false;
+let nativeChannelCreated = false;
+let nativePendingTokenResolver: ((token: string) => void) | null = null;
+let nativePendingTokenRejecter: ((err: Error) => void) | null = null;
+let nativeListenerHandles: PluginListenerHandle[] = [];
 let onForegroundBanner: ((payload: { title: string; body: string }) => void) | null = null;
 
 export function setForegroundPushHandler(
@@ -163,9 +171,9 @@ export async function getCurrentPushPermissionState(): Promise<
 > {
   if (isNativeAndroidRuntime()) {
     try {
-      const res = await NativePush.checkPermission();
-      if (res.permission === 'granted') return 'granted';
-      if (res.permission === 'denied') return 'denied';
+      const res = await PushNotifications.checkPermissions();
+      if (res.receive === 'granted') return 'granted';
+      if (res.receive === 'denied') return 'denied';
       return 'default';
     } catch {
       return 'unsupported';
@@ -175,6 +183,37 @@ export async function getCurrentPushPermissionState(): Promise<
     return 'unsupported';
   }
   return Notification.permission;
+}
+
+async function ensureNativeAndroidChannel(): Promise<void> {
+  if (!isNativeAndroidRuntime() || nativeChannelCreated) return;
+  try {
+    await PushNotifications.createChannel({
+      id: ANDROID_NOTIFICATION_CHANNEL_ID,
+      name: ANDROID_NOTIFICATION_CHANNEL_NAME,
+      description: 'تنبيهات الطلبات والتحديثات والإشعارات الفورية لتطبيق كهربجي',
+      importance: 5, // IMPORTANCE_HIGH
+      visibility: 1, // VISIBILITY_PUBLIC
+      sound: 'default',
+      vibration: true,
+      lights: true,
+      lightColor: '#06b6d4',
+    });
+    nativeChannelCreated = true;
+  } catch {
+    // non-fatal on older Android versions or if channel already exists
+  }
+}
+
+async function isNativeFirebaseConfigured(): Promise<boolean> {
+  if (!isNativeAndroidRuntime()) return false;
+  try {
+    const res = await NativePushHelper.checkPermission();
+    return Boolean(res?.firebaseConfigured);
+  } catch {
+    // If custom helper isn't registered, let PushNotifications.register() decide
+    return true;
+  }
 }
 
 async function getWebMessagingInstance(): Promise<Messaging | null> {
@@ -254,22 +293,75 @@ export async function bindPushForegroundListeners(uid: string): Promise<void> {
   if (!uid) return;
 
   if (isNativeAndroidRuntime()) {
-    if (!nativeRefreshListenerBound) {
-      nativeRefreshListenerBound = true;
-      try {
-        await NativePush.addListener('tokenRefresh', (event) => {
-          const activeUser = auth.currentUser;
-          if (activeUser && activeUser.emailVerified && event?.token) {
-            void saveTokenDocForUser(activeUser.uid, event.token).catch(() => undefined);
+    await ensureNativeAndroidChannel();
+    if (nativeListenersBound) return;
+    nativeListenersBound = true;
+    try {
+      const regHandle = await PushNotifications.addListener(
+        'registration',
+        (token: Token) => {
+          const clean = (token?.value || '').trim();
+          if (clean && nativePendingTokenResolver) {
+            const resolve = nativePendingTokenResolver;
+            nativePendingTokenResolver = null;
+            nativePendingTokenRejecter = null;
+            resolve(clean);
           }
-        });
-      } catch {
-        nativeRefreshListenerBound = false;
-      }
+          const activeUser = auth.currentUser;
+          if (activeUser && activeUser.emailVerified && clean) {
+            void saveTokenDocForUser(activeUser.uid, clean).catch(() => undefined);
+          }
+        }
+      );
+
+      const errHandle = await PushNotifications.addListener(
+        'registrationError',
+        (error: { error?: string }) => {
+          const msg = error?.error || 'تعذر تسجيل رمز إشعارات الأندرويد (FCM)';
+          if (nativePendingTokenRejecter) {
+            const reject = nativePendingTokenRejecter;
+            nativePendingTokenResolver = null;
+            nativePendingTokenRejecter = null;
+            reject(new Error(msg));
+          }
+        }
+      );
+
+      const rxHandle = await PushNotifications.addListener(
+        'pushNotificationReceived',
+        (notification: PushNotificationSchema) => {
+          const title =
+            notification.title ||
+            (typeof notification.data?.title === 'string' ? notification.data.title : 'كهربجي');
+          const body =
+            notification.body ||
+            (typeof notification.data?.body === 'string'
+              ? notification.data.body
+              : 'لديك إشعار جديد');
+          playNotificationChime();
+          onForegroundBanner?.({ title, body });
+        }
+      );
+
+      const actionHandle = await PushNotifications.addListener(
+        'pushNotificationActionPerformed',
+        (event: ActionPerformed) => {
+          const title = event.notification?.title;
+          const body = event.notification?.body;
+          if (title && body) {
+            onForegroundBanner?.({ title, body });
+          }
+        }
+      );
+
+      nativeListenerHandles = [regHandle, errHandle, rxHandle, actionHandle];
+    } catch {
+      nativeListenersBound = false;
     }
     return;
   }
 
+  // Strictly Web/PWA — never called inside Capacitor native WebView
   if (foregroundBound) return;
   const messaging = await getWebMessagingInstance();
   if (!messaging) return;
@@ -314,37 +406,72 @@ export async function enableAndRegisterPushForUser(
 
   if (isNativeAndroidRuntime()) {
     try {
-      let permState = await NativePush.checkPermission();
-      if (permState.permission !== 'granted' && shouldAsk) {
-        const requested = await NativePush.requestPermission();
-        permState = { ...permState, permission: requested.permission };
+      await ensureNativeAndroidChannel();
+      let permState = await PushNotifications.checkPermissions();
+      if (permState.receive !== 'granted' && shouldAsk) {
+        permState = await PushNotifications.requestPermissions();
       }
-      if (permState.permission !== 'granted') {
+      if (permState.receive !== 'granted') {
         return {
           ok: false,
-          permission: permState.permission === 'denied' ? 'denied' : 'default',
+          permission: permState.receive === 'denied' ? 'denied' : 'default',
           message:
-            permState.permission === 'denied'
+            permState.receive === 'denied'
               ? 'إذن الإشعارات مرفوض — فعّله من إعدادات التطبيق في الهاتف'
               : 'لم يتم منح إذن الإشعارات بعد',
         };
       }
-      if (!permState.firebaseConfigured) {
+
+      const firebaseReady = await isNativeFirebaseConfigured();
+      if (!firebaseReady) {
         return {
           ok: false,
           permission: 'granted',
           message:
-            'تم منح إذن الإشعارات على الهاتف — أضف google-services.json في GitHub Secret باسم GOOGLE_SERVICES_JSON وأعد بناء APK لتفعيل FCM على الأندرويد.',
+            'تم منح إذن الإشعارات على الهاتف — أضف google-services.json لمشروع kahrabji-1e6d6 (حزمة com.lightplus.kahrabji) في GitHub Secret باسم GOOGLE_SERVICES_JSON وأعد بناء APK لتفعيل إشعارات التطبيق الأصلية.',
         };
       }
-      const { token } = await NativePush.getToken();
-      await saveTokenDocForUser(uid, token);
+
       await bindPushForegroundListeners(uid);
+
+      const token = await new Promise<string>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          if (nativePendingTokenRejecter === wrappedReject) {
+            nativePendingTokenResolver = null;
+            nativePendingTokenRejecter = null;
+            reject(
+              new Error(
+                'انتهت مهلة تسجيل جهاز الأندرويد في FCM — تأكد من الإنترنت وصحة ملف google-services.json'
+              )
+            );
+          }
+        }, 15000);
+
+        const wrappedResolve = (t: string) => {
+          window.clearTimeout(timer);
+          resolve(t);
+        };
+        const wrappedReject = (err: Error) => {
+          window.clearTimeout(timer);
+          reject(err);
+        };
+
+        nativePendingTokenResolver = wrappedResolve;
+        nativePendingTokenRejecter = wrappedReject;
+
+        void PushNotifications.register().catch((err: unknown) => {
+          wrappedReject(
+            err instanceof Error ? err : new Error('تعذر تسجيل خدمة الإشعارات الأصلية')
+          );
+        });
+      });
+
+      await saveTokenDocForUser(uid, token);
       return {
         ok: true,
         permission: 'granted',
         token,
-        message: 'تم تفعيل الإشعارات الفورية وحفظ رمز هذا الجهاز ✓',
+        message: 'تم تفعيل الإشعارات الأصلية للتطبيق وحفظ رمز هذا الجهاز ✓',
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر تسجيل رمز إشعارات الأندرويد';
@@ -441,10 +568,24 @@ export async function removeCurrentDevicePushToken(uid?: string | null): Promise
 
   if (isNativeAndroidRuntime()) {
     try {
-      await NativePush.deleteToken();
+      await PushNotifications.unregister();
     } catch {
       // ignore
     }
+    try {
+      await NativePushHelper.deleteToken();
+    } catch {
+      // ignore
+    }
+    try {
+      for (const h of nativeListenerHandles) {
+        await h.remove();
+      }
+    } catch {
+      // ignore
+    }
+    nativeListenerHandles = [];
+    nativeListenersBound = false;
   } else {
     try {
       const messaging = await getWebMessagingInstance();

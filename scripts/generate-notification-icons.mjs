@@ -15,6 +15,14 @@ const OUT_ANDROID_VECTOR = path.join(
   'drawable',
   'ic_stat_kahrabji.xml'
 );
+const OUT_ANDROID_PNG = path.join(
+  ROOT,
+  'capacitor-plugins',
+  'android',
+  'res',
+  'drawable',
+  'ic_stat_notification.png'
+);
 
 const rawSvg = fs.readFileSync(SVG_PATH, 'utf8');
 
@@ -104,6 +112,11 @@ async function main() {
     .png({ compressionLevel: 9 })
     .toFile(OUT_BADGE_96);
 
+  await sharp(Buffer.from(badgeSvg), { density: 144 })
+    .resize(96, 96)
+    .png({ compressionLevel: 9 })
+    .toFile(OUT_ANDROID_PNG);
+
   await sharp(Buffer.from(coloredSvg), { density: 144 })
     .resize(192, 192)
     .png({ compressionLevel: 9 })
@@ -116,7 +129,7 @@ async function main() {
 
   fs.writeFileSync(OUT_ANDROID_VECTOR, androidVectorXml, 'utf8');
 
-  for (const file of [OUT_BADGE_96, OUT_ICON_192, OUT_ICON_512, OUT_ANDROID_VECTOR]) {
+  for (const file of [OUT_BADGE_96, OUT_ANDROID_PNG, OUT_ICON_192, OUT_ICON_512, OUT_ANDROID_VECTOR]) {
     const stat = fs.statSync(file);
     console.log(`Generated ${path.relative(ROOT, file)} (${stat.size} bytes)`);
   }

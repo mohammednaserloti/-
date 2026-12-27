@@ -1112,7 +1112,14 @@ async function startServer() {
       .get();
 
     const entries = tokensSnap.docs
-      .map((d) => ({ id: d.id, token: String(d.data()?.token || '').trim() }))
+      .map((d) => {
+        const data = d.data() || {};
+        return {
+          id: d.id,
+          token: String(data.token || '').trim(),
+          platform: String(data.platform || 'web').trim().toLowerCase(),
+        };
+      })
       .filter((item) => item.token.length >= 10);
 
     if (entries.length === 0) {
@@ -1140,71 +1147,94 @@ async function startServer() {
       }
     }
 
-    const resp = await services.messaging.sendEachForMulticast({
-      tokens: entries.map((e) => e.token),
-      notification: {
-        title: cleanTitle,
-        body: cleanBody,
-      },
-      data: {
-        ...extraData,
-        title: cleanTitle,
-        body: cleanBody,
-        url: safeUrl,
-        tag: cleanTag,
-      },
-      android: {
-        priority: 'high',
-        notification: {
-          channelId: 'kahrabji_alerts',
-          icon: 'ic_stat_kahrabji',
-          color: '#06b6d4',
-          sound: 'default',
-          defaultVibrateTimings: true,
-        },
-      },
-      webpush: {
-        headers: {
-          Urgency: 'high',
-        },
-        notification: {
-          title: cleanTitle,
-          body: cleanBody,
-          icon: '/icon-192.png',
-          badge: '/notification-badge-96.png',
-          dir: 'rtl',
-          lang: 'ar',
-          tag: cleanTag,
-        },
-        fcmOptions: {
-          link: safeUrl,
-        },
-      },
-    });
+    const androidEntries = entries.filter((e) => e.platform === 'android');
+    const webEntries = entries.filter((e) => e.platform !== 'android');
+    const sharedData = {
+      ...extraData,
+      title: cleanTitle,
+      body: cleanBody,
+      url: safeUrl,
+      tag: cleanTag,
+    };
 
+    let sentCount = 0;
+    let failedCount = 0;
     const staleDeletes: Promise<unknown>[] = [];
-    resp.responses.forEach((r, idx) => {
-      if (!r.success && r.error) {
-        const code = r.error.code || '';
-        if (
-          code === 'messaging/registration-token-not-registered' ||
-          code === 'messaging/invalid-registration-token'
-        ) {
-          const entry = entries[idx];
-          if (entry) {
-            staleDeletes.push(
-              services.db
-                .collection('users')
-                .doc(safeUid)
-                .collection('fcmTokens')
-                .doc(entry.id)
-                .delete()
-                .catch(() => undefined)
-            );
+
+    const collectInvalid = (
+      group: typeof entries,
+      responses: Array<{ success: boolean; error?: { code?: string } }>
+    ) => {
+      responses.forEach((r, idx) => {
+        if (!r.success && r.error) {
+          const code = r.error.code || '';
+          if (
+            code === 'messaging/registration-token-not-registered' ||
+            code === 'messaging/invalid-registration-token' ||
+            code === 'messaging/invalid-argument'
+          ) {
+            const entry = group[idx];
+            if (entry) {
+              staleDeletes.push(
+                services.db
+                  .collection('users')
+                  .doc(safeUid)
+                  .collection('fcmTokens')
+                  .doc(entry.id)
+                  .delete()
+                  .catch(() => undefined)
+              );
+            }
           }
         }
-      }
-    });
+      });
+    };
+
+    if (androidEntries.length > 0) {
+      const resp = await services.messaging.sendEachForMulticast({
+        tokens: androidEntries.map((e) => e.token),
+        notification: { title: cleanTitle, body: cleanBody },
+        data: sharedData,
+        android: {
+          priority: 'high',
+          notification: {
+            icon: 'ic_stat_notification',
+            color: '#06b6d4',
+            channelId: 'kahrabji_alerts',
+            sound: 'default',
+            defaultVibrateTimings: true,
+          },
+        },
+      });
+      sentCount += resp.successCount;
+      failedCount += resp.failureCount;
+      collectInvalid(androidEntries, resp.responses);
+    }
+
+    if (webEntries.length > 0) {
+      const resp = await services.messaging.sendEachForMulticast({
+        tokens: webEntries.map((e) => e.token),
+        notification: { title: cleanTitle, body: cleanBody },
+        data: sharedData,
+        webpush: {
+          headers: { Urgency: 'high' },
+          notification: {
+            title: cleanTitle,
+            body: cleanBody,
+            icon: '/icon-192.png',
+            badge: '/notification-badge-96.png',
+            dir: 'rtl',
+            lang: 'ar',
+            tag: cleanTag,
+          },
+          fcmOptions: { link: safeUrl },
+        },
+      });
+      sentCount += resp.successCount;
+      failedCount += resp.failureCount;
+      collectInvalid(webEntries, resp.responses);
+    }
+
     if (staleDeletes.length > 0) {
       await Promise.allSettled(staleDeletes);
     }
@@ -1212,8 +1242,8 @@ async function startServer() {
     return {
       configured: true,
       totalTokens: entries.length,
-      sentCount: resp.successCount,
-      failedCount: resp.failureCount,
+      sentCount,
+      failedCount,
       removedCount: staleDeletes.length,
     };
   }
@@ -1374,6 +1404,7 @@ async function startServer() {
     uid: string;
     tokenId: string;
     token: string;
+    platform: string;
   }
 
   async function resolveBroadcastTargets(
@@ -1412,11 +1443,15 @@ async function startServer() {
             .limit(10)
             .get();
           const userTokens = tokSnap.docs
-            .map((td) => ({
-              uid,
-              tokenId: td.id,
-              token: String(td.data()?.token || '').trim(),
-            }))
+            .map((td) => {
+              const tdData = td.data() || {};
+              return {
+                uid,
+                tokenId: td.id,
+                token: String(tdData.token || '').trim(),
+                platform: String(tdData.platform || 'web').trim().toLowerCase(),
+              };
+            })
             .filter((t) => t.token.length >= 10);
           return userTokens;
         })
@@ -1585,45 +1620,14 @@ async function startServer() {
       const tag = `kahrabji-admin-${Date.now()}`;
       const fcmBatchSize = 500;
 
-      for (let i = 0; i < targets.tokens.length; i += fcmBatchSize) {
-        const batch = targets.tokens.slice(i, i + fcmBatchSize);
-        const resp = await services.messaging.sendEachForMulticast({
-          tokens: batch.map((b) => b.token),
-          notification: { title, body },
-          data: {
-            title,
-            body,
-            url: '/',
-            tag,
-          },
-          android: {
-            priority: 'high',
-            notification: {
-              channelId: 'kahrabji_alerts',
-              icon: 'ic_stat_kahrabji',
-              color: '#06b6d4',
-              sound: 'default',
-              defaultVibrateTimings: true,
-            },
-          },
-          webpush: {
-            headers: { Urgency: 'high' },
-            notification: {
-              title,
-              body,
-              icon: '/icon-192.png',
-              badge: '/notification-badge-96.png',
-              dir: 'rtl',
-              lang: 'ar',
-              tag,
-            },
-            fcmOptions: { link: '/' },
-          },
-        });
-        sentCount += resp.successCount;
-        failedCount += resp.failureCount;
+      const androidTokens = targets.tokens.filter((t) => t.platform === 'android');
+      const webTokens = targets.tokens.filter((t) => t.platform !== 'android');
 
-        resp.responses.forEach((r, idx) => {
+      const collectBroadcastInvalid = (
+        batch: BroadcastTokenTarget[],
+        responses: Array<{ success: boolean; error?: { code?: string } }>
+      ) => {
+        responses.forEach((r, idx) => {
           if (!r.success && r.error) {
             const code = r.error.code || '';
             if (
@@ -1646,6 +1650,53 @@ async function startServer() {
             }
           }
         });
+      };
+
+      for (let i = 0; i < androidTokens.length; i += fcmBatchSize) {
+        const batch = androidTokens.slice(i, i + fcmBatchSize);
+        const resp = await services.messaging.sendEachForMulticast({
+          tokens: batch.map((b) => b.token),
+          notification: { title, body },
+          data: { title, body, url: '/', tag },
+          android: {
+            priority: 'high',
+            notification: {
+              icon: 'ic_stat_notification',
+              color: '#06b6d4',
+              channelId: 'kahrabji_alerts',
+              sound: 'default',
+              defaultVibrateTimings: true,
+            },
+          },
+        });
+        sentCount += resp.successCount;
+        failedCount += resp.failureCount;
+        collectBroadcastInvalid(batch, resp.responses);
+      }
+
+      for (let i = 0; i < webTokens.length; i += fcmBatchSize) {
+        const batch = webTokens.slice(i, i + fcmBatchSize);
+        const resp = await services.messaging.sendEachForMulticast({
+          tokens: batch.map((b) => b.token),
+          notification: { title, body },
+          data: { title, body, url: '/', tag },
+          webpush: {
+            headers: { Urgency: 'high' },
+            notification: {
+              title,
+              body,
+              icon: '/icon-192.png',
+              badge: '/notification-badge-96.png',
+              dir: 'rtl',
+              lang: 'ar',
+              tag,
+            },
+            fcmOptions: { link: '/' },
+          },
+        });
+        sentCount += resp.successCount;
+        failedCount += resp.failureCount;
+        collectBroadcastInvalid(batch, resp.responses);
       }
 
       if (staleDeletes.length > 0) {

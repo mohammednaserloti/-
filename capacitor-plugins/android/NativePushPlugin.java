@@ -55,7 +55,7 @@ public class NativePushPlugin extends Plugin {
         if (nm.getNotificationChannel(CHANNEL_ID) != null) return;
         NotificationChannel channel = new NotificationChannel(
             CHANNEL_ID,
-            "إشعارات كهربجي",
+            "كهربجي",
             NotificationManager.IMPORTANCE_HIGH
         );
         channel.setDescription("تنبيهات الطلبات والتحديثات والإشعارات الفورية لتطبيق كهربجي");
