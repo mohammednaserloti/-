@@ -5,6 +5,9 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { cert, getApp, getApps, initializeApp, type App as FirebaseAdminApp, type ServiceAccount } from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getMessaging, type Messaging } from 'firebase-admin/messaging';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -249,6 +252,7 @@ async function startServer() {
     res.json({
       ok: true,
       aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      pushConfigured: Boolean((process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim()),
       model: FAULT_AI_MODEL,
       ceilingModel: CEILING_AI_MODEL,
     });
@@ -853,6 +857,464 @@ async function startServer() {
     store[targetUid] = next;
     saveSubsStore(store);
     res.json({ record: next });
+  });
+
+  // =========================================================================
+  // 4) Firebase Admin SDK Push Notifications (FCM)
+  // =========================================================================
+  const FIREBASE_DB_ID = (() => {
+    try {
+      const candidates = [
+        path.resolve(__dirname, 'firebase-applet-config.json'),
+        path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+      ];
+      for (const cfgPath of candidates) {
+        if (fs.existsSync(cfgPath)) {
+          const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { firestoreDatabaseId?: string };
+          if (cfg.firestoreDatabaseId) return cfg.firestoreDatabaseId.trim();
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return '(default)';
+  })();
+
+  function escapeLiteralControlCharsInJsonStrings(input: string): string {
+    let out = '';
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < input.length; i += 1) {
+      const ch = input[i];
+      if (!inString) {
+        if (ch === '"') inString = true;
+        out += ch;
+        continue;
+      }
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+        out += ch;
+        continue;
+      }
+      if (ch === '\n') {
+        out += '\\n';
+      } else if (ch === '\r') {
+        out += '\\r';
+      } else if (ch === '\t') {
+        out += '\\t';
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+
+  function tryParseServiceAccountString(
+    input: string
+  ): (ServiceAccount & { project_id?: string; client_email?: string; private_key?: string }) | null {
+    const normalizeAndReturn = (val: unknown) => {
+      if (typeof val === 'string') {
+        const inner = JSON.parse(val);
+        return inner && typeof inner === 'object' && !Array.isArray(inner) ? inner : null;
+      }
+      return val && typeof val === 'object' && !Array.isArray(val) ? val : null;
+    };
+
+    try {
+      return normalizeAndReturn(JSON.parse(input));
+    } catch {
+      // try escaping literal control chars inside string literals
+    }
+    try {
+      return normalizeAndReturn(JSON.parse(escapeLiteralControlCharsInJsonStrings(input)));
+    } catch {
+      return null;
+    }
+  }
+
+  function parseServiceAccountJson(
+    rawInput: string
+  ): (ServiceAccount & { project_id?: string; client_email?: string; private_key?: string }) {
+    let candidate = rawInput.replace(/^\uFEFF/, '').trim();
+    // Normalize accidental curly/smart quotes from mobile/document copy-paste
+    candidate = candidate.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
+
+    // 1) Direct parse (covers normal JSON and double-encoded JSON string)
+    let parsed = tryParseServiceAccountString(candidate);
+    if (parsed) return parsed;
+
+    // 2) Strip accidental wrapping quotes ('{...}' or "{...}")
+    if (
+      (candidate.startsWith('"') && candidate.endsWith('"')) ||
+      (candidate.startsWith("'") && candidate.endsWith("'"))
+    ) {
+      const unwrapped = candidate.slice(1, -1).trim();
+      parsed = tryParseServiceAccountString(unwrapped);
+      if (parsed) return parsed;
+      // Handle shell-escaped quotes inside wrapped string (\"type\": ...)
+      if (unwrapped.includes('\\"')) {
+        parsed = tryParseServiceAccountString(unwrapped.replace(/\\"/g, '"'));
+        if (parsed) return parsed;
+      }
+    }
+
+    // 3) Handle backslash-escaped JSON pasted without outer quotes ({\"type\":...})
+    if (candidate.startsWith('{\\"') || (candidate.includes('\\"type\\"') && !candidate.includes('"type"'))) {
+      const unescaped = candidate.replace(/\\"/g, '"').replace(/\\\\n/g, '\\n');
+      parsed = tryParseServiceAccountString(unescaped);
+      if (parsed) return parsed;
+    }
+
+    // 4) Handle trailing commas or missing outer braces fallback not safe — check Base64
+    if (!candidate.startsWith('{') && /^[A-Za-z0-9+/=\s_-]+$/.test(candidate) && candidate.length > 100) {
+      try {
+        const decoded = Buffer.from(candidate.replace(/\s+/g, ''), 'base64').toString('utf8').trim();
+        if (decoded.startsWith('{')) {
+          parsed = tryParseServiceAccountString(decoded);
+          if (parsed) return parsed;
+        }
+      } catch {
+        // ignore base64 decode failure
+      }
+    }
+
+    // 5) Final attempt: throw descriptive non-secret JSON error
+    throw new Error(
+      `Invalid FIREBASE_SERVICE_ACCOUNT_JSON format (length=${candidate.length}, startsWithBrace=${candidate.startsWith('{')}, endsWithBrace=${candidate.endsWith('}')})`
+    );
+  }
+
+  let cachedAdminServices: {
+    app: FirebaseAdminApp;
+    db: Firestore;
+    messaging: Messaging;
+  } | null = null;
+  let adminInitError: string | null = null;
+  let lastLoggedAdminErrorKey: string | null = null;
+
+  function getFirebaseAdminServices(): {
+    app: FirebaseAdminApp;
+    db: Firestore;
+    messaging: Messaging;
+  } | null {
+    if (cachedAdminServices) return cachedAdminServices;
+    const raw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+    if (!raw) {
+      adminInitError = 'MISSING_ENV';
+      return null;
+    }
+    try {
+      const parsed = parseServiceAccountJson(raw);
+      const projectId = (parsed.projectId || parsed.project_id || FIREBASE_PROJECT_ID || '').trim();
+      const clientEmail = (parsed.clientEmail || parsed.client_email || '').trim();
+      const rawKey = parsed.privateKey || parsed.private_key || '';
+      const privateKey = typeof rawKey === 'string' ? rawKey.replace(/\\n/g, '\n') : '';
+
+      if (!projectId || !clientEmail || !privateKey) {
+        adminInitError = 'INCOMPLETE_SERVICE_ACCOUNT';
+        return null;
+      }
+
+      const app = getApps().length
+        ? getApp()
+        : initializeApp({
+            credential: cert({
+              projectId,
+              clientEmail,
+              privateKey,
+            }),
+            projectId,
+          });
+      const db =
+        FIREBASE_DB_ID && FIREBASE_DB_ID !== '(default)'
+          ? getFirestore(app, FIREBASE_DB_ID)
+          : getFirestore(app);
+      const messaging = getMessaging(app);
+      adminInitError = null;
+      lastLoggedAdminErrorKey = null;
+      cachedAdminServices = { app, db, messaging };
+      return cachedAdminServices;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'INIT_ERROR';
+      adminInitError = msg;
+      const errKey = `${raw.length}:${msg}`;
+      if (lastLoggedAdminErrorKey !== errKey) {
+        lastLoggedAdminErrorKey = errKey;
+        console.error('[FCM] Failed to initialize Firebase Admin SDK:', msg.slice(0, 200));
+      }
+      return null;
+    }
+  }
+
+  interface SendPushOptions {
+    title: string;
+    body: string;
+    url?: string;
+    tag?: string;
+    data?: Record<string, string>;
+  }
+
+  async function sendPushNotificationToUser(
+    targetUid: string,
+    opts: SendPushOptions
+  ): Promise<{
+    configured: boolean;
+    totalTokens: number;
+    sentCount: number;
+    failedCount: number;
+    removedCount: number;
+    error?: string;
+  }> {
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      return {
+        configured: false,
+        totalTokens: 0,
+        sentCount: 0,
+        failedCount: 0,
+        removedCount: 0,
+        error:
+          adminInitError === 'MISSING_ENV'
+            ? 'متغير البيئة FIREBASE_SERVICE_ACCOUNT_JSON غير مضبوط على السيرفر.'
+            : 'تعذر قراءة مفتاح حساب الخدمة FIREBASE_SERVICE_ACCOUNT_JSON — تأكد من نسخ محتوى JSON كاملاً بشكل صحيح.',
+      };
+    }
+
+    const safeUid = targetUid.trim();
+    if (!safeUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(safeUid)) {
+      return {
+        configured: true,
+        totalTokens: 0,
+        sentCount: 0,
+        failedCount: 0,
+        removedCount: 0,
+        error: 'معرّف المستخدم غير صالح.',
+      };
+    }
+
+    const tokensSnap = await services.db
+      .collection('users')
+      .doc(safeUid)
+      .collection('fcmTokens')
+      .limit(25)
+      .get();
+
+    const entries = tokensSnap.docs
+      .map((d) => ({ id: d.id, token: String(d.data()?.token || '').trim() }))
+      .filter((item) => item.token.length >= 10);
+
+    if (entries.length === 0) {
+      return {
+        configured: true,
+        totalTokens: 0,
+        sentCount: 0,
+        failedCount: 0,
+        removedCount: 0,
+      };
+    }
+
+    const safeUrl =
+      typeof opts.url === 'string' && opts.url.startsWith('/') ? opts.url : '/';
+    const cleanTitle = opts.title.trim().slice(0, 120) || 'كهربجي';
+    const cleanBody = opts.body.trim().slice(0, 400) || 'لديك إشعار جديد';
+    const cleanTag = (opts.tag || 'kahrabji-push').trim().slice(0, 64);
+
+    const extraData: Record<string, string> = {};
+    if (opts.data) {
+      for (const [k, v] of Object.entries(opts.data)) {
+        if (typeof v === 'string') {
+          extraData[k.slice(0, 40)] = v.slice(0, 200);
+        }
+      }
+    }
+
+    const resp = await services.messaging.sendEachForMulticast({
+      tokens: entries.map((e) => e.token),
+      notification: {
+        title: cleanTitle,
+        body: cleanBody,
+      },
+      data: {
+        ...extraData,
+        title: cleanTitle,
+        body: cleanBody,
+        url: safeUrl,
+        tag: cleanTag,
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'kahrabji_alerts',
+          sound: 'default',
+          defaultVibrateTimings: true,
+        },
+      },
+      webpush: {
+        headers: {
+          Urgency: 'high',
+        },
+        notification: {
+          title: cleanTitle,
+          body: cleanBody,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          dir: 'rtl',
+          lang: 'ar',
+          tag: cleanTag,
+        },
+        fcmOptions: {
+          link: safeUrl,
+        },
+      },
+    });
+
+    const staleDeletes: Promise<unknown>[] = [];
+    resp.responses.forEach((r, idx) => {
+      if (!r.success && r.error) {
+        const code = r.error.code || '';
+        if (
+          code === 'messaging/registration-token-not-registered' ||
+          code === 'messaging/invalid-registration-token'
+        ) {
+          const entry = entries[idx];
+          if (entry) {
+            staleDeletes.push(
+              services.db
+                .collection('users')
+                .doc(safeUid)
+                .collection('fcmTokens')
+                .doc(entry.id)
+                .delete()
+                .catch(() => undefined)
+            );
+          }
+        }
+      }
+    });
+    if (staleDeletes.length > 0) {
+      await Promise.allSettled(staleDeletes);
+    }
+
+    return {
+      configured: true,
+      totalTokens: entries.length,
+      sentCount: resp.successCount,
+      failedCount: resp.failureCount,
+      removedCount: staleDeletes.length,
+    };
+  }
+
+  app.get('/api/notifications/status', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً.' });
+      return;
+    }
+    const configured = Boolean(getFirebaseAdminServices());
+    res.json({
+      configured,
+      reason: configured ? null : adminInitError,
+    });
+  });
+
+  app.post('/api/notifications/test-self', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً لإرسال إشعار تجريبي.' });
+      return;
+    }
+    try {
+      const result = await sendPushNotificationToUser(user.uid, {
+        title: 'كهربجي — إشعار تجريبي',
+        body: 'الإشعارات الفورية شغالة بنجاح على جهازك ✓',
+        url: '/',
+        tag: `kahrabji-test-${Date.now()}`,
+      });
+      if (!result.configured) {
+        res.status(503).json({
+          ok: false,
+          code: 'PUSH_NOT_CONFIGURED',
+          error:
+            result.error ||
+            'مفتاح حساب الخدمة (FIREBASE_SERVICE_ACCOUNT_JSON) غير مضبوط على السيرفر.',
+        });
+        return;
+      }
+      if (result.totalTokens === 0) {
+        res.status(404).json({
+          ok: false,
+          code: 'NO_TOKENS',
+          error: 'ماكو أي جهاز مسجّل لحسابك بعد — فعّل مفتاح الإشعارات أولاً ثم جرّب مرة ثانية.',
+        });
+        return;
+      }
+      if (result.sentCount === 0) {
+        res.status(502).json({
+          ok: false,
+          code: 'SEND_FAILED',
+          sentCount: 0,
+          failedCount: result.failedCount,
+          removedCount: result.removedCount,
+          error: 'تعذر تسليم الإشعار للأجهزة المسجّلة — أعد تفعيل الإشعارات على جهازك وحاول مجدداً.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        sentCount: result.sentCount,
+        failedCount: result.failedCount,
+        removedCount: result.removedCount,
+        message: `تم إرسال الإشعار التجريبي إلى ${result.sentCount} جهاز ✓`,
+      });
+    } catch (err) {
+      console.error('[FCM:test-self]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({
+        ok: false,
+        error: 'حدث خطأ أثناء إرسال الإشعار التجريبي من السيرفر.',
+      });
+    }
+  });
+
+  app.post('/api/notifications/send-user', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
+      res.status(403).json({ error: 'غير مصرح بإرسال إشعارات لمستخدمين آخرين.' });
+      return;
+    }
+    const targetUid = typeof req.body?.targetUid === 'string' ? req.body.targetUid.trim() : '';
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '/';
+    if (!targetUid || !title || !body) {
+      res.status(400).json({ error: 'البيانات غير مكتملة (targetUid, title, body).' });
+      return;
+    }
+    try {
+      const result = await sendPushNotificationToUser(targetUid, {
+        title,
+        body,
+        url,
+        tag: typeof req.body?.tag === 'string' ? req.body.tag : undefined,
+      });
+      if (!result.configured) {
+        res.status(503).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      console.error('[FCM:send-user]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ ok: false, error: 'تعذر إرسال الإشعار للمستخدم.' });
+    }
   });
 
   if (!IS_PROD) {

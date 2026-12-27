@@ -30,6 +30,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Star,
@@ -538,6 +539,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const [cloudBusy, setCloudBusy] = useState(false);
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
   const [settingsMsgIsError, setSettingsMsgIsError] = useState(false);
+  const [sendingTestPush, setSendingTestPush] = useState(false);
+  const [pushToggleBusy, setPushToggleBusy] = useState(false);
   const [pendingSha1Config, setPendingSha1Config] = useState<{
     sha1: string;
     packageName: string;
@@ -3106,7 +3109,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Notifications Toggle */}
+                {/* Notifications Toggle + Icon-Only Test Push Button */}
                 <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
@@ -3119,33 +3122,106 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       تنبيه فوري عند وصول طلبات أصحاب المنازل أو تحديثات الاشتراك
                     </div>
                   </div>
-                  <IconActionButton
-                    icon={draftSettings.notificationsEnabled !== false ? <Check className="w-5 h-5" /> : <X className="w-5 h-5" />}
-                    label={draftSettings.notificationsEnabled !== false ? 'إيقاف الإشعارات' : 'تفعيل الإشعارات'}
-                    variant={draftSettings.notificationsEnabled !== false ? 'save' : 'neutral'}
-                    onClick={async () => {
-                      const nextVal = !(draftSettings.notificationsEnabled ?? true);
-                      if (nextVal) {
-                        const mod = await import('../utils/notifications');
-                        const perm = await mod.requestAppNotificationPermission();
-                        if (perm === 'granted') {
-                          mod.playNotificationChime();
-                          setSettingsMsg('تم تفعيل إشعارات البرنامج بنجاح');
-                          setSettingsMsgIsError(false);
-                        } else if (perm === 'denied') {
-                          setSettingsMsg('اسمح بالإشعارات من إعدادات المتصفح/الهاتف — التنبيهات داخل البرنامج تبقى شغالة');
-                          setSettingsMsgIsError(false);
-                        } else {
-                          setSettingsMsg('تم تفعيل التنبيهات داخل البرنامج');
-                          setSettingsMsgIsError(false);
-                        }
-                        window.setTimeout(() => setSettingsMsg(null), 3200);
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <IconActionButton
+                      icon={
+                        sendingTestPush ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )
                       }
-                      const updated = { ...draftSettings, notificationsEnabled: nextVal };
-                      setDraftSettings(updated);
-                      onUpdateSettings(updated);
-                    }}
-                  />
+                      label="إشعار تجريبي لنفسي"
+                      variant="primary"
+                      disabled={sendingTestPush || !authUser}
+                      onClick={async () => {
+                        if (!authUser) {
+                          setSettingsMsg('سجّل الدخول أولاً لإرسال إشعار تجريبي');
+                          setSettingsMsgIsError(true);
+                          window.setTimeout(() => setSettingsMsg(null), 3500);
+                          return;
+                        }
+                        setSendingTestPush(true);
+                        try {
+                          const pushMod = await import('../services/pushNotifications');
+                          const res = await pushMod.sendTestPushToSelf();
+                          setSettingsMsg(res.message);
+                          setSettingsMsgIsError(!res.ok);
+                          if (res.ok) {
+                            const notifMod = await import('../utils/notifications');
+                            notifMod.playNotificationChime();
+                          }
+                        } catch {
+                          setSettingsMsg('تعذر إرسال الإشعار التجريبي حالياً');
+                          setSettingsMsgIsError(true);
+                        } finally {
+                          setSendingTestPush(false);
+                          window.setTimeout(() => setSettingsMsg(null), 5000);
+                        }
+                      }}
+                    />
+                    <IconActionButton
+                      icon={
+                        pushToggleBusy ? (
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                        ) : draftSettings.notificationsEnabled !== false ? (
+                          <Check className="w-5 h-5" />
+                        ) : (
+                          <X className="w-5 h-5" />
+                        )
+                      }
+                      label={draftSettings.notificationsEnabled !== false ? 'إيقاف الإشعارات' : 'تفعيل الإشعارات'}
+                      variant={draftSettings.notificationsEnabled !== false ? 'save' : 'neutral'}
+                      disabled={pushToggleBusy}
+                      onClick={async () => {
+                        const nextVal = !(draftSettings.notificationsEnabled ?? true);
+                        setPushToggleBusy(true);
+                        try {
+                          if (nextVal) {
+                            if (authUser && emailVerified) {
+                              const pushMod = await import('../services/pushNotifications');
+                              const res = await pushMod.enableAndRegisterPushForUser(authUser.uid);
+                              setSettingsMsg(res.message);
+                              setSettingsMsgIsError(!res.ok && res.permission === 'denied');
+                              if (res.ok) {
+                                const notifMod = await import('../utils/notifications');
+                                notifMod.playNotificationChime();
+                              }
+                            } else {
+                              const mod = await import('../utils/notifications');
+                              const perm = await mod.requestAppNotificationPermission();
+                              if (perm === 'granted') {
+                                mod.playNotificationChime();
+                                setSettingsMsg(
+                                  authUser
+                                    ? 'تم تفعيل الإشعارات محلياً — فعّل بريدك الإلكتروني لحفظ رمز الجهاز سحابياً'
+                                    : 'تم تفعيل الإشعارات بنجاح — سجّل الدخول لوصول الإشعارات الفورية'
+                                );
+                                setSettingsMsgIsError(false);
+                              } else if (perm === 'denied') {
+                                setSettingsMsg('اسمح بالإشعارات من إعدادات المتصفح/الهاتف — التنبيهات داخل البرنامج تبقى شغالة');
+                                setSettingsMsgIsError(false);
+                              } else {
+                                setSettingsMsg('تم تفعيل التنبيهات داخل البرنامج');
+                                setSettingsMsgIsError(false);
+                              }
+                            }
+                          } else {
+                            const pushMod = await import('../services/pushNotifications');
+                            await pushMod.removeCurrentDevicePushToken(authUser?.uid);
+                            setSettingsMsg('تم إيقاف الإشعارات الفورية وحذف رمز هذا الجهاز');
+                            setSettingsMsgIsError(false);
+                          }
+                          const updated = { ...draftSettings, notificationsEnabled: nextVal };
+                          setDraftSettings(updated);
+                          onUpdateSettings(updated);
+                        } finally {
+                          setPushToggleBusy(false);
+                          window.setTimeout(() => setSettingsMsg(null), 4500);
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
 
                 {/* Paper Size & Quick FAB */}

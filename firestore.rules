@@ -30,7 +30,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn()
-        && request.auth.token.email == 'mohammednaserloti.1@gmail.com'
+        && request.auth.token.email in ['mohammednaserloti.1@gmail.com', 'mohammednaserloti@gmail.com']
         && request.auth.token.email_verified == true;
     }
 
@@ -92,6 +92,22 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidFcmToken(data, userId) {
+      return data.keys().hasAll(['uid', 'token', 'platform', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'token', 'platform', 'deviceLabel', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.token is string
+        && data.token.size() >= 10
+        && data.token.size() <= 512
+        && data.platform in ['web', 'pwa', 'android']
+        && (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
     match /users/{userId} {
       allow get: if (isVerifiedOwner(userId) && isValidId(userId)) || isAdmin();
       allow list: if isAdmin();
@@ -142,6 +158,32 @@ service cloud.firestore {
             || ('createdAt' in existing() && incoming().createdAt == existing().createdAt));
 
         allow delete: if isVerifiedOwner(userId) && isValidId(backupId);
+      }
+
+      match /fcmTokens/{tokenId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(tokenId);
+        allow list: if isVerifiedOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && isValidFcmToken(incoming(), userId)
+          && incoming().createdAt == request.time;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && isValidFcmToken(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'token',
+            'platform',
+            'deviceLabel',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(tokenId);
       }
     }
 

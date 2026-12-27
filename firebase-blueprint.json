@@ -121,6 +121,20 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "version", "createdAtMs", "itemCount", "payloadJson", "updatedAt"]
+    },
+    "DevicePushToken": {
+      "title": "DevicePushToken",
+      "description": "FCM push notification device token stored privately per authenticated user (supports multiple devices).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "token": { "type": "string", "minLength": 10, "maxLength": 512 },
+        "platform": { "type": "string", "enum": ["web", "pwa", "android"] },
+        "deviceLabel": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "token", "platform", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -131,6 +145,10 @@
     "/users/{userId}/backups/{backupId}": {
       "schema": { "$ref": "#/entities/CloudBackup" },
       "description": "Private owner-only cloud backup snapshot for automatic weekly backup and restore."
+    },
+    "/users/{userId}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/DevicePushToken" },
+      "description": "Private owner-only FCM device tokens for push notifications (readable/writable only by the owning user)."
     },
     "/electrician_profiles/{uid}": {
       "schema": { "$ref": "#/entities/ElectricianProfile" },

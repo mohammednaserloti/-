@@ -149,6 +149,15 @@ import {
 } from './utils/navStack';
 import { RoleSelectModal } from './components/RoleSelectModal';
 import { SwitchRoleDeleteModal } from './components/SwitchRoleDeleteModal';
+import { PushPermissionModal } from './components/PushPermissionModal';
+import {
+  bindPushForegroundListeners,
+  enableAndRegisterPushForUser,
+  getCurrentPushPermissionState,
+  hasSeenPushPromptForUser,
+  markPushPromptSeenForUser,
+  setForegroundPushHandler,
+} from './services/pushNotifications';
 import { SimpleSolarCalculator } from './components/SimpleSolarCalculator';
 import { ElectriciansWorkspace } from './components/ElectriciansWorkspace';
 import { MarketWorkspace } from './components/MarketWorkspace';
@@ -422,6 +431,7 @@ export default function App() {
 
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [showSwitchRoleDeleteModal, setShowSwitchRoleDeleteModal] = useState(false);
+  const [showPushPromptModal, setShowPushPromptModal] = useState(false);
   const [accountDeletedBanner, setAccountDeletedBanner] = useState<string | null>(null);
   const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
@@ -491,6 +501,7 @@ export default function App() {
         setSubscriptionRecord(null);
         setShowRoleModal(false);
         setShowSwitchRoleDeleteModal(false);
+        setShowPushPromptModal(false);
         setInitialVerificationError(null);
         // Automatically clear any account-linked cover photo when signed out / cancelled
         const curSettings = loadWorkshopSettings();
@@ -568,6 +579,26 @@ export default function App() {
         })
         .catch(() => undefined);
       void maybeRunWeeklyAutoBackup(authUser.uid);
+
+      // FCM Push Notifications: sync token silently if already granted, or show explanatory modal once
+      const curPrefs = loadWorkshopSettings();
+      if (curPrefs.notificationsEnabled !== false) {
+        void getCurrentPushPermissionState()
+          .then((perm) => {
+            if (cancelled) return;
+            if (perm === 'granted') {
+              void enableAndRegisterPushForUser(authUser.uid, { requestPermission: false }).catch(
+                () => undefined
+              );
+              void bindPushForegroundListeners(authUser.uid);
+            } else if (perm === 'default' && !hasSeenPushPromptForUser(authUser.uid)) {
+              window.setTimeout(() => {
+                if (!cancelled) setShowPushPromptModal(true);
+              }, 1200);
+            }
+          })
+          .catch(() => undefined);
+      }
     };
 
     void runVerifiedSync();
@@ -575,6 +606,20 @@ export default function App() {
       cancelled = true;
     };
   }, [authUser, emailVerified]);
+
+  useEffect(() => {
+    setForegroundPushHandler(({ title, body }) => {
+      setLiveNotifBanner({
+        title,
+        body,
+        target: activeRole === 'company' ? 'orders_inbox' : 'electricians',
+      });
+      window.setTimeout(() => setLiveNotifBanner(null), 6500);
+    });
+    return () => {
+      setForegroundPushHandler(null);
+    };
+  }, [activeRole]);
 
   // Live real-time notifications for electricians (open homeowner requests) & companies (direct orders)
   useEffect(() => {
@@ -4890,6 +4935,27 @@ export default function App() {
             window.setTimeout(() => setAccountDeletedBanner(null), 9000);
           }}
           onClose={() => setShowSwitchRoleDeleteModal(false)}
+        />
+      )}
+
+      {showPushPromptModal && authUser && (
+        <PushPermissionModal
+          onAccept={async () => {
+            markPushPromptSeenForUser(authUser.uid);
+            const res = await enableAndRegisterPushForUser(authUser.uid, {
+              requestPermission: true,
+            });
+            if (res.ok) {
+              const updated = { ...loadWorkshopSettings(), notificationsEnabled: true };
+              saveWorkshopSettings(updated);
+              setWorkshopSettings(updated);
+            }
+            return { ok: res.ok, message: res.message };
+          }}
+          onLater={() => {
+            markPushPromptSeenForUser(authUser.uid);
+            setShowPushPromptModal(false);
+          }}
         />
       )}
 

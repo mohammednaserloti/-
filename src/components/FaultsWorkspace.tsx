@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   AlertTriangle,
   ArrowRight,
@@ -105,6 +106,94 @@ const EMPTY_FORM: FaultFormState = {
   projectName: '',
   location: '',
 };
+
+const ARABIC_SEARCH_STOPWORDS = new Set([
+  'شنو',
+  'شلون',
+  'ليش',
+  'سبب',
+  'اسباب',
+  'اكو',
+  'عندي',
+  'من',
+  'في',
+  'على',
+  'عن',
+  'هذا',
+  'هذه',
+  'هيج',
+  'لو',
+  'بس',
+  'ما',
+  'مو',
+  'اذا',
+  'شسوي',
+  'كيف',
+  'اي',
+  'او',
+  'يا',
+  'هل',
+  'صار',
+  'جاي',
+  'قاعد',
+  'كل',
+  'شوي',
+  'الي',
+  'اللي',
+  'بيه',
+  'بيها',
+  'عطل',
+]);
+
+const FAULT_SYNONYM_GROUPS: string[][] = [
+  ['قاطع', 'جوزه', 'جوزات', 'سيركت', 'بريكر', 'رئيسي', 'فرعي', 'rcd', 'elcb', 'mcb'],
+  ['تنزل', 'ينزل', 'نزول', 'يطق', 'تطق', 'يفصل', 'تفصل', 'فصل', 'يطفي', 'تطفي', 'يقطع', 'تقطع', 'يكطع', 'يضرب', 'يوكع', 'توكع', 'يقع', 'تقع'],
+  ['شورت', 'قصر', 'تماس', 'شراره', 'حرق', 'ذوب', 'تذوب', 'يذوب', 'سخن', 'يسخن', 'تسخن', 'حراره', 'دخان', 'ريحه'],
+  ['بلك', 'بريزه', 'بريزة', 'فيشه', 'سوكيت', 'مأخذ', 'نقطه', 'كهرباء'],
+  ['لمبه', 'لمبات', 'مصباح', 'اضاءه', 'اناره', 'لايت', 'led', 'تومض', 'ترمش', 'تضعف', 'تقوى', 'تنحرق'],
+  ['سبلت', 'مكيف', 'تبريد', 'كومبريسر', 'ضاغط', 'يبرد'],
+  ['محرك', 'ماطور', 'ماتور', 'مضخه', 'دينمو', 'مروحه', 'بنكه', 'تدور', 'تسحب'],
+  ['كونتكتر', 'كونتاكتور', 'ريليه', 'تشنج', 'اوفرلود', 'تحويل', 'ats', 'يطن', 'يمسك'],
+  ['وطنيه', 'مولده', 'مولد', 'سحب', 'امبير', 'حمل'],
+  ['انفرتر', 'عاكس', 'شمسي', 'شمسيه', 'الواح', 'لوح', 'بطاريه', 'بطاريات', 'سولار', 'تفرغ'],
+  ['نتله', 'ضربه', 'صعقه', 'تكهرب', 'تاريض', 'ارضي', 'ايرث', 'تسريب', 'معدن'],
+  ['كاميرا', 'كاميرات', 'cctv', 'انترنت', 'راوتر', 'وايفاي', 'شبكه'],
+  ['بنل', 'لوحه', 'بورد', 'توزيع', 'مجمع'],
+];
+
+function normalizeArabicText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/گ/g, 'ك')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripLeadingAl(word: string): string {
+  if (word.length > 3 && word.startsWith('ال')) {
+    return word.slice(2);
+  }
+  return word;
+}
+
+function expandSearchToken(token: string): string[] {
+  const base = stripLeadingAl(token);
+  const forms = new Set<string>([token, base]);
+  for (const group of FAULT_SYNONYM_GROUPS) {
+    const normalizedGroup = group.map(normalizeArabicText);
+    if (normalizedGroup.some((g) => g === token || g === base || (base.length >= 3 && g.includes(base)))) {
+      normalizedGroup.forEach((g) => forms.add(g));
+    }
+  }
+  return Array.from(forms).filter((t) => t.length >= 2);
+}
 
 export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
   customFaults,
@@ -301,7 +390,9 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
         return;
       }
       setAiFaultError({
-        message: 'تعذّر الاتصال بالخادم — تحقق من الإنترنت أو جرّب إعادة المحاولة.',
+        message: Capacitor.isNativePlatform()
+          ? 'تعذّر الوصول لخادم الذكاء الاصطناعي — تأكد من نشر التطبيق (Publish) ومن الاتصال بالإنترنت، أو استخدم البحث في الدليل المحلي بالأسفل.'
+          : 'تعذّر الاتصال بالخادم — تحقق من الإنترنت أو جرّب إعادة المحاولة.',
         code: 'NETWORK_ERROR',
         retryable: true,
       });
@@ -355,13 +446,26 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
   }, [allFaults]);
 
   const filteredFaults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = allFaults.filter((f) => {
-      if (activeCategory !== 'all' && f.category !== activeCategory) return false;
-      if (q) {
-        const hay = [
-          f.name ?? '',
-          FAULT_CATEGORY_MAP[f.category]?.label ?? 'عام',
+    const normQ = normalizeArabicText(searchQuery);
+    const rawTokens = normQ ? normQ.split(' ').filter((t) => t.length >= 2) : [];
+    const meaningfulTokens = rawTokens.filter(
+      (t) => !ARABIC_SEARCH_STOPWORDS.has(t) && !ARABIC_SEARCH_STOPWORDS.has(stripLeadingAl(t))
+    );
+    const activeTokens = meaningfulTokens.length > 0 ? meaningfulTokens : rawTokens;
+
+    const scored: { fault: ElectricalFaultItem; score: number }[] = [];
+
+    for (const f of allFaults) {
+      if (activeCategory !== 'all' && f.category !== activeCategory) continue;
+      if (activeTokens.length === 0) {
+        scored.push({ fault: f, score: 0 });
+        continue;
+      }
+
+      const normName = normalizeArabicText(f.name ?? '');
+      const normCat = normalizeArabicText(FAULT_CATEGORY_MAP[f.category]?.label ?? 'عام');
+      const normBody = normalizeArabicText(
+        [
           f.symptoms ?? '',
           ...(Array.isArray(f.causes) ? f.causes : []),
           ...(Array.isArray(f.inspectionSteps) ? f.inspectionSteps : []),
@@ -370,14 +474,56 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
           f.preventionTip ?? '',
           f.projectName ?? '',
           f.location ?? '',
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+        ].join(' ')
+      );
 
+      let score = 0;
+      let matchedTokens = 0;
+
+      if (normName.includes(normQ) || normBody.includes(normQ)) {
+        score += 10;
+      }
+
+      for (const tok of activeTokens) {
+        const variants = expandSearchToken(tok);
+        let hitName = false;
+        let hitCat = false;
+        let hitBody = false;
+
+        for (const v of variants) {
+          if (!hitName && normName.includes(v)) hitName = true;
+          if (!hitCat && normCat.includes(v)) hitCat = true;
+          if (!hitBody && normBody.includes(v)) hitBody = true;
+        }
+
+        if (hitName || hitCat || hitBody) {
+          matchedTokens += 1;
+          if (hitName) score += 3;
+          if (hitCat) score += 2;
+          if (hitBody) score += 1;
+        }
+      }
+
+      if (matchedTokens > 0) {
+        if (matchedTokens === activeTokens.length) score += 4;
+        scored.push({ fault: f, score });
+      }
+    }
+
+    if (activeTokens.length > 0) {
+      scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (sortByMostUsed) {
+          const ca = usageMap[a.fault.id]?.count ?? 0;
+          const cb = usageMap[b.fault.id]?.count ?? 0;
+          if (cb !== ca) return cb - ca;
+        }
+        return (b.fault.isCustom ? 1 : 0) - (a.fault.isCustom ? 1 : 0);
+      });
+      return scored.map((s) => s.fault);
+    }
+
+    const list = scored.map((s) => s.fault);
     if (sortByMostUsed) {
       return [...list].sort((a, b) => {
         const ca = usageMap[a.id]?.count ?? 0;

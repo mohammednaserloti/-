@@ -61,6 +61,7 @@ export default defineConfig(() => {
             '**/assets/panel-parts/**',
             '**/assets/panel-parts-360/**',
             '**/assets/aistudio/**',
+            '**/firebase-messaging-sw.js',
           ],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           cleanupOutdatedCaches: true,

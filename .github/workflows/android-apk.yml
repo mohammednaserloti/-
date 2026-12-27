@@ -54,9 +54,18 @@ jobs:
         run: npm run build
 
       - name: Generate Android project and apply full-bleed launcher icons
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           rm -rf android
           npx cap add android
+
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Injecting android/app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON..."
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          else
+            echo "GOOGLE_SERVICES_JSON secret not set — APK will still build cleanly; add the secret to enable Android FCM push notifications."
+          fi
 
           ICON_SRC="public/assets/aistudio/1797796549756_7b55820f.jpg"
 
@@ -109,7 +118,14 @@ jobs:
               raise SystemExit("Could not detect package name in MainActivity.java")
           pkg = pkg_match.group(1)
 
-          for plugin_file in ["InAppUpdaterPlugin.java", "NativeGoogleAuthPlugin.java", "NativeBackButtonPlugin.java", "NativeFileSharePlugin.java"]:
+          for plugin_file in [
+              "InAppUpdaterPlugin.java",
+              "NativeGoogleAuthPlugin.java",
+              "NativeBackButtonPlugin.java",
+              "NativeFileSharePlugin.java",
+              "NativePushPlugin.java",
+              "KahrabjiMessagingService.java",
+          ]:
               with open(f"capacitor-plugins/android/{plugin_file}", "r", encoding="utf-8") as f:
                   plugin_src = f.read()
               plugin_src = re.sub(r"^\s*package\s+[\w.]+\s*;", f"package {pkg};", plugin_src, count=1, flags=re.MULTILINE)
@@ -126,6 +142,8 @@ jobs:
               register_snippet += "registerPlugin(NativeBackButtonPlugin.class);\n        "
           if "registerPlugin(NativeFileSharePlugin.class)" not in main_src:
               register_snippet += "registerPlugin(NativeFileSharePlugin.class);\n        "
+          if "registerPlugin(NativePushPlugin.class)" not in main_src:
+              register_snippet += "registerPlugin(NativePushPlugin.class);\n        "
           if register_snippet:
               if "super.onCreate(savedInstanceState);" not in main_src:
                   raise SystemExit("super.onCreate(savedInstanceState) not found in MainActivity.java")
@@ -179,6 +197,10 @@ jobs:
                   raise SystemExit("</manifest> not found in AndroidManifest.xml")
               manifest_src = manifest_src.replace("</manifest>", f"    {perm_line}\n</manifest>", 1)
 
+          notif_perm = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
+          if 'android.permission.POST_NOTIFICATIONS' not in manifest_src:
+              manifest_src = manifest_src.replace("</manifest>", f"    {notif_perm}\n</manifest>", 1)
+
           legacy_storage_perm = '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />'
           if 'android.permission.WRITE_EXTERNAL_STORAGE' not in manifest_src:
               manifest_src = manifest_src.replace("</manifest>", f"    {legacy_storage_perm}\n</manifest>", 1)
@@ -208,6 +230,21 @@ jobs:
                   raise SystemExit("</activity> not found in AndroidManifest.xml")
               manifest_src = manifest_src.replace("</activity>", f"{auth_filter}\n        </activity>", 1)
 
+          fcm_service_block = '''        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="kahrabji_alerts" />
+        <service
+            android:name=".KahrabjiMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>'''
+          if 'KahrabjiMessagingService' not in manifest_src:
+              if "</application>" not in manifest_src:
+                  raise SystemExit("</application> not found in AndroidManifest.xml")
+              manifest_src = manifest_src.replace("</application>", f"{fcm_service_block}\n    </application>", 1)
+
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(manifest_src)
 
@@ -224,7 +261,7 @@ jobs:
               with open(paths_path, "w", encoding="utf-8") as f:
                   f.write(paths_src)
 
-          # Add native Android Credential Manager + Google Sign-In dependencies for in-app email picker
+          # Add native Android Credential Manager, Google Sign-In, and Firebase Messaging dependencies
           app_gradle_path = "android/app/build.gradle"
           with open(app_gradle_path, "r", encoding="utf-8") as f:
               gradle_src = f.read()
@@ -233,6 +270,7 @@ jobs:
               '    implementation "androidx.credentials:credentials-play-services-auth:1.3.0"',
               '    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"',
               '    implementation "com.google.android.gms:play-services-auth:21.3.0"',
+              '    implementation "com.google.firebase:firebase-messaging:24.1.0"',
           ]
           missing_deps = [d for d in auth_deps if d.strip() not in gradle_src]
           if missing_deps:
@@ -244,7 +282,7 @@ jobs:
               with open(app_gradle_path, "w", encoding="utf-8") as f:
                   f.write(gradle_src)
 
-          print(f"Configured InAppUpdaterPlugin, NativeGoogleAuthPlugin, and Auth deps in package {pkg}")
+          print(f"Configured InAppUpdaterPlugin, NativeGoogleAuthPlugin, NativePushPlugin, and FCM in package {pkg}")
           PYEOF
 
           npx cap sync android

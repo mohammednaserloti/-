@@ -664,6 +664,13 @@ export async function sendPasswordReset(email: string): Promise<void> {
 }
 
 export async function signOutAccount(): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  try {
+    const pushMod = await import('./services/pushNotifications');
+    await pushMod.removeCurrentDevicePushToken(uid);
+  } catch {
+    // Non-fatal: sign-out must always proceed
+  }
   await signOut(auth);
 }
 
@@ -757,6 +764,14 @@ export async function reauthenticateAndDeleteAccount(options: {
     await deleteDoc(doc(db, 'users', uid));
   } catch {
     // Non-fatal if doc didn't exist or email wasn't verified
+  }
+
+  // 2.5) Remove this device's push notification token before deleting account
+  try {
+    const pushMod = await import('./services/pushNotifications');
+    await pushMod.removeCurrentDevicePushToken(uid);
+  } catch {
+    // non-fatal
   }
 
   // 3) Delete the Firebase Auth account permanently
