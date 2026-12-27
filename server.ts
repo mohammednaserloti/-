@@ -26,6 +26,7 @@ const ALLOWED_ORIGINS = new Set<string>([
   'ionic://localhost',
   'http://localhost',
   'https://localhost',
+  'https://kahrabji-app.ai.studio',
 ]);
 
 if (process.env.APP_URL) {
@@ -236,8 +237,9 @@ async function startServer() {
     if (isAllowedOrigin(origin) && origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Max-Age', '86400');
     }
     if (req.method === 'OPTIONS') {
       res.status(204).end();

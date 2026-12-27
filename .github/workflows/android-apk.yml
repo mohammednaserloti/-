@@ -51,6 +51,7 @@ jobs:
       - name: Build web app bundle
         env:
           VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://kahrabji-app.ai.studio' }}
         run: npm run build
 
       - name: Generate Android project and apply full-bleed launcher icons
@@ -200,6 +201,12 @@ jobs:
               )
           else:
               raise SystemExit("<application not found in AndroidManifest.xml")
+
+          internet_perm = '<uses-permission android:name="android.permission.INTERNET" />'
+          if 'android.permission.INTERNET' not in manifest_src:
+              if "</manifest>" not in manifest_src:
+                  raise SystemExit("</manifest> not found in AndroidManifest.xml")
+              manifest_src = manifest_src.replace("</manifest>", f"    {internet_perm}\n</manifest>", 1)
 
           perm_line = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'
           if perm_line not in manifest_src:

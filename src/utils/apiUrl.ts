@@ -1,9 +1,10 @@
+import { Capacitor } from '@capacitor/core';
+
 /**
  * Resolves backend API URLs for both web hosting (relative `/api/*`)
  * and Capacitor Android/iOS builds (which load assets from localhost inside WebView).
  */
-const DEFAULT_PUBLISHED_ORIGIN =
-  'https://ais-pre-qiajsfotmhhwkh5q4yis6u-818938679502.europe-west2.run.app';
+const DEFAULT_PUBLISHED_ORIGIN = 'https://kahrabji-app.ai.studio';
 
 function normalizeOrigin(raw: string | undefined): string {
   const trimmed = (raw || '').trim().replace(/\/+$/, '');
@@ -26,6 +27,11 @@ function isPreviewDevOrigin(origin: string): boolean {
 }
 
 function isCapacitorNativeRuntime(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // Fallback to location/global inspection below
+  }
   if (typeof window === 'undefined') return false;
   const { protocol, hostname } = window.location;
   return (
@@ -42,17 +48,23 @@ function isCapacitorNativeRuntime(): boolean {
   );
 }
 
-export function buildApiUrl(path: string): string {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+export function getApiBaseOrigin(): string {
   const envBase = normalizeOrigin(import.meta.env.VITE_API_BASE_URL as string | undefined);
   if (envBase && (!isCapacitorNativeRuntime() || !isPreviewDevOrigin(envBase))) {
-    return `${envBase}${normalizedPath}`;
+    return envBase;
   }
-
   if (isCapacitorNativeRuntime()) {
-    return `${DEFAULT_PUBLISHED_ORIGIN}${normalizedPath}`;
+    return DEFAULT_PUBLISHED_ORIGIN;
   }
+  return '';
+}
 
+export function buildApiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const baseOrigin = getApiBaseOrigin();
+  if (baseOrigin) {
+    return `${baseOrigin}${normalizedPath}`;
+  }
   return normalizedPath;
 }
 
