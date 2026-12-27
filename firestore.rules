@@ -308,5 +308,11 @@ service cloud.firestore {
         && incoming().targetType in ['market_listing', 'fault', 'electrician'];
       allow update, delete: if isAdmin();
     }
+
+    match /notification_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
   }
 }

@@ -6,7 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { cert, getApp, getApps, initializeApp, type App as FirebaseAdminApp, type ServiceAccount } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { getMessaging, type Messaging } from 'firebase-admin/messaging';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1155,6 +1155,8 @@ async function startServer() {
         priority: 'high',
         notification: {
           channelId: 'kahrabji_alerts',
+          icon: 'ic_stat_kahrabji',
+          color: '#06b6d4',
           sound: 'default',
           defaultVibrateTimings: true,
         },
@@ -1166,8 +1168,8 @@ async function startServer() {
         notification: {
           title: cleanTitle,
           body: cleanBody,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: '/icon-192.png',
+          badge: '/notification-badge-96.png',
           dir: 'rtl',
           lang: 'ar',
           tag: cleanTag,
@@ -1314,6 +1316,378 @@ async function startServer() {
     } catch (err) {
       console.error('[FCM:send-user]', err instanceof Error ? err.message : String(err));
       res.status(500).json({ ok: false, error: 'تعذر إرسال الإشعار للمستخدم.' });
+    }
+  });
+
+  // Admin Broadcast Notifications with hourly spam limit & Firestore logging
+  const MAX_BROADCASTS_PER_HOUR = (() => {
+    const n = Number(process.env.NOTIFICATION_MAX_PER_HOUR);
+    if (Number.isFinite(n) && n >= 1 && n <= 30) return Math.floor(n);
+    return 5;
+  })();
+  const ONE_HOUR_MS = 60 * 60 * 1000;
+  const VALID_BROADCAST_TARGETS = new Set([
+    'all',
+    'electrician',
+    'company',
+    'homeowner',
+    'governorate',
+  ]);
+  const ROLE_TARGET_LABELS_AR: Record<string, string> = {
+    all: 'الكل',
+    electrician: 'الكهربائيون',
+    company: 'الشركات',
+    homeowner: 'أصحاب البيوت',
+  };
+
+  function getTargetLabelAr(targetType: string, governorate: string): string {
+    if (targetType === 'governorate') return `محافظة ${governorate}`;
+    return ROLE_TARGET_LABELS_AR[targetType] || 'الكل';
+  }
+
+  async function getHourlyBroadcastUsage(db: Firestore): Promise<{
+    used: number;
+    limit: number;
+    remaining: number;
+    retryAfterMinutes: number;
+  }> {
+    const sinceMs = Date.now() - ONE_HOUR_MS;
+    const snap = await db
+      .collection('notification_logs')
+      .where('createdAtMs', '>=', sinceMs)
+      .orderBy('createdAtMs', 'asc')
+      .limit(MAX_BROADCASTS_PER_HOUR + 5)
+      .get();
+    const used = snap.size;
+    const remaining = Math.max(0, MAX_BROADCASTS_PER_HOUR - used);
+    let retryAfterMinutes = 0;
+    if (remaining === 0 && snap.docs.length > 0) {
+      const oldestMs = Number(snap.docs[0].data()?.createdAtMs || Date.now());
+      retryAfterMinutes = Math.max(1, Math.ceil((oldestMs + ONE_HOUR_MS - Date.now()) / 60000));
+    }
+    return { used, limit: MAX_BROADCASTS_PER_HOUR, remaining, retryAfterMinutes };
+  }
+
+  interface BroadcastTokenTarget {
+    uid: string;
+    tokenId: string;
+    token: string;
+  }
+
+  async function resolveBroadcastTargets(
+    db: Firestore,
+    targetType: string,
+    governorate: string
+  ): Promise<{
+    matchedUserCount: number;
+    recipientUserCount: number;
+    tokens: BroadcastTokenTarget[];
+  }> {
+    const usersSnap = await db.collection('users').limit(500).get();
+    const cleanGov = governorate.trim();
+    const matchedUids = usersSnap.docs
+      .filter((docSnap) => {
+        const data = docSnap.data() || {};
+        if (targetType === 'all') return true;
+        if (targetType === 'governorate') {
+          return String(data.governorate || '').trim() === cleanGov;
+        }
+        return String(data.role || '').trim() === targetType;
+      })
+      .map((docSnap) => docSnap.id);
+
+    const tokens: BroadcastTokenTarget[] = [];
+    let recipientUserCount = 0;
+    const chunkSize = 15;
+    for (let i = 0; i < matchedUids.length; i += chunkSize) {
+      const slice = matchedUids.slice(i, i + chunkSize);
+      const results = await Promise.all(
+        slice.map(async (uid) => {
+          const tokSnap = await db
+            .collection('users')
+            .doc(uid)
+            .collection('fcmTokens')
+            .limit(10)
+            .get();
+          const userTokens = tokSnap.docs
+            .map((td) => ({
+              uid,
+              tokenId: td.id,
+              token: String(td.data()?.token || '').trim(),
+            }))
+            .filter((t) => t.token.length >= 10);
+          return userTokens;
+        })
+      );
+      for (const userTokens of results) {
+        if (userTokens.length > 0) {
+          recipientUserCount += 1;
+          tokens.push(...userTokens);
+        }
+      }
+    }
+
+    return {
+      matchedUserCount: matchedUids.length,
+      recipientUserCount,
+      tokens,
+    };
+  }
+
+  app.get('/api/notifications/logs', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
+      res.status(403).json({ error: 'غير مصرح — هذه الشاشة للمشرفين فقط.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({
+        error:
+          adminInitError === 'MISSING_ENV'
+            ? 'متغير البيئة FIREBASE_SERVICE_ACCOUNT_JSON غير مضبوط على السيرفر.'
+            : 'تعذر قراءة مفتاح حساب الخدمة FIREBASE_SERVICE_ACCOUNT_JSON.',
+      });
+      return;
+    }
+    try {
+      const [logsSnap, quota] = await Promise.all([
+        services.db
+          .collection('notification_logs')
+          .orderBy('createdAtMs', 'desc')
+          .limit(30)
+          .get(),
+        getHourlyBroadcastUsage(services.db),
+      ]);
+      const items = logsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      res.json({ items, quota });
+    } catch (err) {
+      console.error('[FCM:logs]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'تعذر تحميل سجل الإشعارات المرسلة.' });
+    }
+  });
+
+  app.post('/api/notifications/broadcast-preview', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
+      res.status(403).json({ error: 'غير مصرح — هذه الشاشة للمشرفين فقط.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({
+        error:
+          adminInitError === 'MISSING_ENV'
+            ? 'متغير البيئة FIREBASE_SERVICE_ACCOUNT_JSON غير مضبوط على السيرفر.'
+            : 'تعذر قراءة مفتاح حساب الخدمة FIREBASE_SERVICE_ACCOUNT_JSON.',
+      });
+      return;
+    }
+
+    const targetType = typeof req.body?.targetType === 'string' ? req.body.targetType.trim() : '';
+    const governorate =
+      typeof req.body?.governorate === 'string' ? req.body.governorate.trim().slice(0, 40) : '';
+    if (!VALID_BROADCAST_TARGETS.has(targetType)) {
+      res.status(400).json({ error: 'الفئة المستهدفة غير صالحة.' });
+      return;
+    }
+    if (targetType === 'governorate' && !governorate) {
+      res.status(400).json({ error: 'اختر المحافظة المستهدفة أولاً.' });
+      return;
+    }
+
+    try {
+      const [targets, quota] = await Promise.all([
+        resolveBroadcastTargets(services.db, targetType, governorate),
+        getHourlyBroadcastUsage(services.db),
+      ]);
+      res.json({
+        targetType,
+        governorate: targetType === 'governorate' ? governorate : '',
+        targetLabelAr: getTargetLabelAr(targetType, governorate),
+        matchedUserCount: targets.matchedUserCount,
+        recipientUserCount: targets.recipientUserCount,
+        tokenCount: targets.tokens.length,
+        quota,
+      });
+    } catch (err) {
+      console.error('[FCM:broadcast-preview]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'تعذر حساب عدد المستلمين حالياً.' });
+    }
+  });
+
+  app.post('/api/notifications/broadcast-send', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
+      res.status(403).json({ error: 'غير مصرح — هذه الشاشة للمشرفين فقط.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({
+        error:
+          adminInitError === 'MISSING_ENV'
+            ? 'متغير البيئة FIREBASE_SERVICE_ACCOUNT_JSON غير مضبوط على السيرفر.'
+            : 'تعذر قراءة مفتاح حساب الخدمة FIREBASE_SERVICE_ACCOUNT_JSON.',
+      });
+      return;
+    }
+
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 400) : '';
+    const targetType = typeof req.body?.targetType === 'string' ? req.body.targetType.trim() : '';
+    const governorate =
+      typeof req.body?.governorate === 'string' ? req.body.governorate.trim().slice(0, 40) : '';
+
+    if (!title || title.length < 2) {
+      res.status(400).json({ error: 'اكتب عنواناً واضحاً للإشعار (حرفين على الأقل).' });
+      return;
+    }
+    if (!body || body.length < 2) {
+      res.status(400).json({ error: 'اكتب نص الإشعار قبل الإرسال.' });
+      return;
+    }
+    if (!VALID_BROADCAST_TARGETS.has(targetType)) {
+      res.status(400).json({ error: 'الفئة المستهدفة غير صالحة.' });
+      return;
+    }
+    if (targetType === 'governorate' && !governorate) {
+      res.status(400).json({ error: 'اختر المحافظة المستهدفة أولاً.' });
+      return;
+    }
+
+    try {
+      const quota = await getHourlyBroadcastUsage(services.db);
+      if (quota.remaining <= 0) {
+        res.status(429).json({
+          code: 'RATE_LIMITED',
+          quota,
+          error: `وصلت للحد الأقصى (${quota.limit} إشعارات في الساعة) — حاول مرة أخرى بعد ${quota.retryAfterMinutes} دقيقة لتجنب الإزعاج.`,
+        });
+        return;
+      }
+
+      const targets = await resolveBroadcastTargets(services.db, targetType, governorate);
+      if (targets.tokens.length === 0) {
+        res.status(404).json({
+          code: 'NO_RECIPIENTS',
+          error: 'لا يوجد أي مستخدم مفعّل للإشعارات ضمن هذه الفئة حالياً.',
+          quota,
+        });
+        return;
+      }
+
+      let sentCount = 0;
+      let failedCount = 0;
+      const staleDeletes: Promise<unknown>[] = [];
+      const tag = `kahrabji-admin-${Date.now()}`;
+      const fcmBatchSize = 500;
+
+      for (let i = 0; i < targets.tokens.length; i += fcmBatchSize) {
+        const batch = targets.tokens.slice(i, i + fcmBatchSize);
+        const resp = await services.messaging.sendEachForMulticast({
+          tokens: batch.map((b) => b.token),
+          notification: { title, body },
+          data: {
+            title,
+            body,
+            url: '/',
+            tag,
+          },
+          android: {
+            priority: 'high',
+            notification: {
+              channelId: 'kahrabji_alerts',
+              icon: 'ic_stat_kahrabji',
+              color: '#06b6d4',
+              sound: 'default',
+              defaultVibrateTimings: true,
+            },
+          },
+          webpush: {
+            headers: { Urgency: 'high' },
+            notification: {
+              title,
+              body,
+              icon: '/icon-192.png',
+              badge: '/notification-badge-96.png',
+              dir: 'rtl',
+              lang: 'ar',
+              tag,
+            },
+            fcmOptions: { link: '/' },
+          },
+        });
+        sentCount += resp.successCount;
+        failedCount += resp.failureCount;
+
+        resp.responses.forEach((r, idx) => {
+          if (!r.success && r.error) {
+            const code = r.error.code || '';
+            if (
+              code === 'messaging/registration-token-not-registered' ||
+              code === 'messaging/invalid-registration-token' ||
+              code === 'messaging/invalid-argument'
+            ) {
+              const bad = batch[idx];
+              if (bad) {
+                staleDeletes.push(
+                  services.db
+                    .collection('users')
+                    .doc(bad.uid)
+                    .collection('fcmTokens')
+                    .doc(bad.tokenId)
+                    .delete()
+                    .catch(() => undefined)
+                );
+              }
+            }
+          }
+        });
+      }
+
+      if (staleDeletes.length > 0) {
+        await Promise.allSettled(staleDeletes);
+      }
+
+      const targetLabelAr = getTargetLabelAr(targetType, governorate);
+      const createdAtMs = Date.now();
+      const logData = {
+        title,
+        body,
+        targetType,
+        governorate: targetType === 'governorate' ? governorate : '',
+        targetLabelAr,
+        recipientUserCount: targets.recipientUserCount,
+        targetTokenCount: targets.tokens.length,
+        sentCount,
+        failedCount,
+        removedInvalidCount: staleDeletes.length,
+        sentByUid: user.uid,
+        sentByEmail: user.email,
+        createdAtMs,
+        createdAt: FieldValue.serverTimestamp(),
+      };
+      const logRef = await services.db.collection('notification_logs').add(logData);
+      const nextQuota = {
+        used: quota.used + 1,
+        limit: quota.limit,
+        remaining: Math.max(0, quota.limit - (quota.used + 1)),
+        retryAfterMinutes:
+          quota.limit - (quota.used + 1) <= 0 ? 60 : 0,
+      };
+
+      res.json({
+        ok: true,
+        log: { id: logRef.id, ...logData, createdAt: undefined },
+        quota: nextQuota,
+        message: `تم إرسال الإشعار إلى ${targets.recipientUserCount} مستخدم (${sentCount} جهاز بنجاح${
+          staleDeletes.length > 0 ? `، وحُذف ${staleDeletes.length} رمز غير صالح` : ''
+        }).`,
+      });
+    } catch (err) {
+      console.error('[FCM:broadcast-send]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'حدث خطأ أثناء إرسال الإشعار الجماعي.' });
     }
   });
 

@@ -63,8 +63,8 @@ export async function showSystemNotification(
       if (reg && 'showNotification' in reg) {
         await reg.showNotification(title, {
           body,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: '/icon-192.png',
+          badge: '/notification-badge-96.png',
           tag: tag || `kahrabji_${Date.now()}`,
           dir: 'rtl',
           lang: 'ar',
@@ -74,7 +74,7 @@ export async function showSystemNotification(
     }
     new Notification(title, {
       body,
-      icon: '/pwa-192x192.png',
+      icon: '/icon-192.png',
       tag: tag || `kahrabji_${Date.now()}`,
       dir: 'rtl',
       lang: 'ar',

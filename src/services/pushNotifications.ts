@@ -516,3 +516,197 @@ export async function sendTestPushToSelf(): Promise<{
     };
   }
 }
+
+export type BroadcastTargetType =
+  | 'all'
+  | 'electrician'
+  | 'company'
+  | 'homeowner'
+  | 'governorate';
+
+export interface BroadcastQuota {
+  used: number;
+  limit: number;
+  remaining: number;
+  retryAfterMinutes: number;
+}
+
+export interface BroadcastLogItem {
+  id: string;
+  title: string;
+  body: string;
+  targetType: BroadcastTargetType;
+  governorate: string;
+  targetLabelAr: string;
+  recipientUserCount: number;
+  targetTokenCount: number;
+  sentCount: number;
+  failedCount: number;
+  removedInvalidCount: number;
+  sentByUid: string;
+  sentByEmail: string;
+  createdAtMs: number;
+}
+
+export interface BroadcastPreviewResponse {
+  targetType: BroadcastTargetType;
+  governorate: string;
+  targetLabelAr: string;
+  matchedUserCount: number;
+  recipientUserCount: number;
+  tokenCount: number;
+  quota: BroadcastQuota;
+}
+
+async function getAdminAuthHeaders(): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('سجّل الدخول بحساب المشرف أولاً.');
+  }
+  const idToken = await user.getIdToken();
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${idToken}`,
+  };
+}
+
+export async function fetchAdminNotificationLogs(): Promise<{
+  items: BroadcastLogItem[];
+  quota: BroadcastQuota | null;
+  error?: string;
+}> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { items: [], quota: null, error: 'لا يوجد اتصال بالإنترنت حالياً.' };
+  }
+  try {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch(buildApiUrl('/api/notifications/logs'), {
+      method: 'GET',
+      headers,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      items?: BroadcastLogItem[];
+      quota?: BroadcastQuota;
+      error?: string;
+    };
+    if (!res.ok) {
+      return {
+        items: [],
+        quota: null,
+        error: data.error || `تعذر تحميل سجل الإشعارات (${res.status})`,
+      };
+    }
+    return {
+      items: Array.isArray(data.items) ? data.items : [],
+      quota: data.quota ?? null,
+    };
+  } catch (err) {
+    return {
+      items: [],
+      quota: null,
+      error:
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر الوصول إلى السيرفر لتحميل سجل الإشعارات.',
+    };
+  }
+}
+
+export async function previewAdminBroadcast(params: {
+  targetType: BroadcastTargetType;
+  governorate?: string;
+}): Promise<{ ok: true; data: BroadcastPreviewResponse } | { ok: false; error: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, error: 'لا يوجد اتصال بالإنترنت حالياً.' };
+  }
+  try {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch(buildApiUrl('/api/notifications/broadcast-preview'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        targetType: params.targetType,
+        governorate: params.targetType === 'governorate' ? params.governorate || '' : '',
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<BroadcastPreviewResponse> & {
+      error?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data.error || `تعذر حساب عدد المستلمين (${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      data: data as BroadcastPreviewResponse,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر الوصول إلى السيرفر لحساب عدد المستلمين.',
+    };
+  }
+}
+
+export async function sendAdminBroadcast(params: {
+  title: string;
+  body: string;
+  targetType: BroadcastTargetType;
+  governorate?: string;
+}): Promise<
+  | { ok: true; log: BroadcastLogItem; quota: BroadcastQuota; message: string }
+  | { ok: false; error: string; quota?: BroadcastQuota; code?: string }
+> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, error: 'لا يوجد اتصال بالإنترنت حالياً.' };
+  }
+  try {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch(buildApiUrl('/api/notifications/broadcast-send'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        title: params.title.trim(),
+        body: params.body.trim(),
+        targetType: params.targetType,
+        governorate: params.targetType === 'governorate' ? params.governorate || '' : '',
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      log?: BroadcastLogItem;
+      quota?: BroadcastQuota;
+      message?: string;
+      error?: string;
+      code?: string;
+    };
+    if (!res.ok || !data.ok || !data.log || !data.quota) {
+      return {
+        ok: false,
+        error: data.error || `تعذر إرسال الإشعار الجماعي (${res.status})`,
+        quota: data.quota,
+        code: data.code,
+      };
+    }
+    return {
+      ok: true,
+      log: data.log,
+      quota: data.quota,
+      message: data.message || 'تم إرسال الإشعار بنجاح ✓',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر الوصول إلى السيرفر لإرسال الإشعار.',
+    };
+  }
+}
+

@@ -98,6 +98,16 @@ jobs:
           gen_density xxhdpi 144 324
           gen_density xxxhdpi 192 432
 
+          # Install monochrome white transparent FCM notification icon & #06b6d4 accent color
+          mkdir -p android/app/src/main/res/drawable
+          cp capacitor-plugins/android/res/drawable/ic_stat_kahrabji.xml android/app/src/main/res/drawable/ic_stat_kahrabji.xml
+          cat > android/app/src/main/res/values/notification_colors.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="notification_accent">#06b6d4</color>
+          </resources>
+          EOF
+
           # Bump versionCode & versionName so APK updates preserve saved local data
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
           sed -i "s/versionName \"1.0\"/versionName \"2.5.${{ github.run_number }}\"/" android/app/build.gradle
@@ -233,6 +243,12 @@ jobs:
           fcm_service_block = '''        <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="kahrabji_alerts" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_kahrabji" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/notification_accent" />
         <service
             android:name=".KahrabjiMessagingService"
             android:exported="false">
@@ -244,6 +260,19 @@ jobs:
               if "</application>" not in manifest_src:
                   raise SystemExit("</application> not found in AndroidManifest.xml")
               manifest_src = manifest_src.replace("</application>", f"{fcm_service_block}\n    </application>", 1)
+          else:
+              if 'default_notification_icon' not in manifest_src:
+                  manifest_src = manifest_src.replace(
+                      "</application>",
+                      '        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_kahrabji" />\n    </application>',
+                      1,
+                  )
+              if 'default_notification_color' not in manifest_src:
+                  manifest_src = manifest_src.replace(
+                      "</application>",
+                      '        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/notification_accent" />\n    </application>',
+                      1,
+                  )
 
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(manifest_src)

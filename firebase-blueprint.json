@@ -135,6 +135,28 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "token", "platform", "createdAt", "updatedAt"]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Server-recorded audit log of admin broadcast push notifications sent via FCM (admin read-only, server write-only).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "targetType": { "type": "string", "enum": ["all", "electrician", "company", "homeowner", "governorate"] },
+        "governorate": { "type": "string", "maxLength": 40 },
+        "targetLabelAr": { "type": "string", "maxLength": 80 },
+        "recipientUserCount": { "type": "number" },
+        "targetTokenCount": { "type": "number" },
+        "sentCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "removedInvalidCount": { "type": "number" },
+        "sentByUid": { "type": "string", "maxLength": 128 },
+        "sentByEmail": { "type": "string", "maxLength": 160 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "targetType", "recipientUserCount", "sentCount", "createdAtMs"]
     }
   },
   "firestore": {
@@ -149,6 +171,10 @@
     "/users/{userId}/fcmTokens/{tokenId}": {
       "schema": { "$ref": "#/entities/DevicePushToken" },
       "description": "Private owner-only FCM device tokens for push notifications (readable/writable only by the owning user)."
+    },
+    "/notification_logs/{logId}": {
+      "schema": { "$ref": "#/entities/NotificationLog" },
+      "description": "Audit log of admin broadcast notifications written exclusively by the server and readable only by admins."
     },
     "/electrician_profiles/{uid}": {
       "schema": { "$ref": "#/entities/ElectricianProfile" },

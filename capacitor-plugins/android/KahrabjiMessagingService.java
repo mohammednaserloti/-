@@ -4,6 +4,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Build;
 
 import androidx.annotation.NonNull;
@@ -60,9 +61,11 @@ public class KahrabjiMessagingService extends FirebaseMessagingService {
         }
         PendingIntent pendingIntent = PendingIntent.getActivity(this, (int) System.currentTimeMillis(), intent, flags);
 
-        int smallIcon = getApplicationInfo().icon;
+        int statIconId = getResources().getIdentifier("ic_stat_kahrabji", "drawable", getPackageName());
+        int smallIcon = statIconId != 0 ? statIconId : getApplicationInfo().icon;
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, NativePushPlugin.CHANNEL_ID)
             .setSmallIcon(smallIcon != 0 ? smallIcon : android.R.drawable.ic_dialog_info)
+            .setColor(Color.parseColor("#06b6d4"))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))

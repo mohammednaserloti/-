@@ -34,8 +34,8 @@ if (typeof firebase !== 'undefined' && firebase.initializeApp && firebase.messag
 
       self.registration.showNotification(title, {
         body,
-        icon: notif.icon || '/pwa-192x192.png',
-        badge: '/pwa-192x192.png',
+        icon: notif.icon || '/icon-192.png',
+        badge: '/notification-badge-96.png',
         dir: 'rtl',
         lang: 'ar',
         tag: data.tag || 'kahrabji-push',
