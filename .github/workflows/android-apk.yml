@@ -240,22 +240,24 @@ jobs:
                   raise SystemExit("</activity> not found in AndroidManifest.xml")
               manifest_src = manifest_src.replace("</activity>", f"{auth_filter}\n        </activity>", 1)
 
-          fcm_service_block = '''        <meta-data
-            android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="kahrabji_alerts" />
-        <meta-data
-            android:name="com.google.firebase.messaging.default_notification_icon"
-            android:resource="@drawable/ic_stat_kahrabji" />
-        <meta-data
-            android:name="com.google.firebase.messaging.default_notification_color"
-            android:resource="@color/notification_accent" />
-        <service
-            android:name=".KahrabjiMessagingService"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.google.firebase.MESSAGING_EVENT" />
-            </intent-filter>
-        </service>'''
+          fcm_service_block = "\n".join([
+              '        <meta-data',
+              '            android:name="com.google.firebase.messaging.default_notification_channel_id"',
+              '            android:value="kahrabji_alerts" />',
+              '        <meta-data',
+              '            android:name="com.google.firebase.messaging.default_notification_icon"',
+              '            android:resource="@drawable/ic_stat_kahrabji" />',
+              '        <meta-data',
+              '            android:name="com.google.firebase.messaging.default_notification_color"',
+              '            android:resource="@color/notification_accent" />',
+              '        <service',
+              '            android:name=".KahrabjiMessagingService"',
+              '            android:exported="false">',
+              '            <intent-filter>',
+              '                <action android:name="com.google.firebase.MESSAGING_EVENT" />',
+              '            </intent-filter>',
+              '        </service>',
+          ])
           if 'KahrabjiMessagingService' not in manifest_src:
               if "</application>" not in manifest_src:
                   raise SystemExit("</application> not found in AndroidManifest.xml")
