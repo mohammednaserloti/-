@@ -1,18 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Calculator, Check, CheckCircle2, Loader2, MapPin, Send, Wrench } from 'lucide-react';
+import { Calculator, Check, CheckCircle2, Loader2, MapPin, MessageCircle, Phone, Send, Star, Wrench } from 'lucide-react';
 import {
   getServiceRequestDaysLeft,
   IRAQI_GOVERNORATES,
+  sanitizeIraqPhoneForWa,
   SERVICE_REQUEST_TTL_MS,
-  ServiceRequest,
+  type ElectricianProfile,
+  type ServiceRequest,
 } from '../types/roles';
 import {
   createServiceRequest,
   deleteServiceRequest,
+  listElectricianProfiles,
   listMyServiceRequests,
 } from '../services/firestoreMarketplace';
 import { AppSelect } from './AppSelect';
+import { InlineCalcInput } from './InlineCalcInput';
 
 interface HomeownerToolsWorkspaceProps {
   mode: 'cost_estimator' | 'request_electrician';
@@ -32,10 +36,13 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
   defaultPointPrice,
 }) => {
   // Cost Estimator state
-  const [areaM2, setAreaM2] = useState(150);
-  const [floors, setFloors] = useState(1);
+  const [roomsCount, setRoomsCount] = useState(4);
+  const [pointsCount, setPointsCount] = useState(48);
   const [finishLevel, setFinishLevel] = useState<'eco' | 'mid' | 'lux'>('mid');
   const [pointPrice, setPointPrice] = useState(defaultPointPrice || 5000);
+  const [targetRating, setTargetRating] = useState<number>(4);
+  const [electricians, setElectricians] = useState<ElectricianProfile[]>([]);
+  const [elecLoading, setElecLoading] = useState(false);
 
   // Request Electrician state
   const [reqName, setReqName] = useState(defaultName || authUser?.displayName || '');
@@ -48,6 +55,23 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
   const [myRequests, setMyRequests] = useState<ServiceRequest[]>([]);
   const [myReqLoading, setMyReqLoading] = useState(false);
   const [deletingReqId, setDeletingReqId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'cost_estimator') return;
+    let cancelled = false;
+    setElecLoading(true);
+    listElectricianProfiles(80)
+      .then((list) => {
+        if (!cancelled) setElectricians(list);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setElecLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
 
   useEffect(() => {
     if (mode !== 'request_electrician' || !authUser) {
@@ -70,24 +94,42 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
   }, [mode, authUser?.uid]);
 
   const estimate = useMemo(() => {
-    const totalArea = Math.max(20, areaM2) * Math.max(1, floors);
-    const ratePer100m2 =
-      finishLevel === 'eco' ? 700000 : finishLevel === 'mid' ? 900000 : 1250000;
-    const estPoints = Math.round(
-      totalArea * (finishLevel === 'eco' ? 0.45 : finishLevel === 'mid' ? 0.6 : 0.78)
-    );
-    const totalCost = Math.round((totalArea / 100) * ratePer100m2);
-    const laborCost = Math.min(totalCost, Math.round(estPoints * Math.max(0, pointPrice)));
-    const materialsCost = Math.max(0, totalCost - laborCost);
+    const safeRooms = Math.max(1, roomsCount);
+    const safePoints = Math.max(1, pointsCount);
+    const safePrice = Math.max(0, pointPrice);
+    const matPerPoint = finishLevel === 'eco' ? 12000 : finishLevel === 'mid' ? 18000 : 28000;
+    const laborCost = Math.round(safePoints * safePrice);
+    const materialsCost = Math.round(safePoints * matPerPoint);
+    const totalCost = laborCost + materialsCost;
     return {
-      totalArea,
-      ratePer100m2,
-      estPoints,
+      safeRooms,
+      safePoints,
+      matPerPoint,
       laborCost,
       materialsCost,
       totalCost,
     };
-  }, [areaM2, floors, finishLevel, pointPrice]);
+  }, [roomsCount, pointsCount, finishLevel, pointPrice]);
+
+  const matchingElectricians = useMemo(() => {
+    const targetP = Math.max(0, pointPrice);
+    return [...electricians]
+      .filter((e) => {
+        const rating = Number(e.ratingAvg) || 0;
+        const ePrice = Number(e.pointPrice) || 0;
+        const ratingOk = rating === 0 ? targetRating <= 3 : rating >= Math.max(1, targetRating - 0.8);
+        const priceOk = targetP === 0 || ePrice === 0 || Math.abs(ePrice - targetP) <= Math.max(3000, targetP * 0.5);
+        return ratingOk && priceOk;
+      })
+      .sort((a, b) => {
+        const rDiffA = Math.abs((Number(a.ratingAvg) || 0) - targetRating);
+        const rDiffB = Math.abs((Number(b.ratingAvg) || 0) - targetRating);
+        const pDiffA = Math.abs((Number(a.pointPrice) || targetP) - targetP) / 5000;
+        const pDiffB = Math.abs((Number(b.pointPrice) || targetP) - targetP) / 5000;
+        return rDiffA + pDiffA - (rDiffB + pDiffB);
+      })
+      .slice(0, 8);
+  }, [electricians, targetRating, pointPrice]);
 
   const handleSendRequest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,7 +186,7 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
       <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 py-4 pb-24">
         <form
           onSubmit={handleSendRequest}
-          className="max-w-lg mx-auto bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-3xl p-4 sm:p-5 shadow-xs space-y-3"
+          className="max-w-lg mx-auto bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-3xl p-4 sm:p-5 shadow-xs space-y-3"
         >
           <div className="flex items-center gap-2.5">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center shrink-0">
@@ -175,7 +217,7 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
                 required
                 value={reqName}
                 onChange={(e) => setReqName(e.target.value)}
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white"
+                className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white"
               />
             </label>
             <label className="block text-slate-600 dark:text-slate-300">
@@ -186,7 +228,7 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
                 value={reqPhone}
                 onChange={(e) => setReqPhone(e.target.value)}
                 placeholder="077..."
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech"
+                className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
               />
             </label>
           </div>
@@ -210,7 +252,7 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
               value={reqTitle}
               onChange={(e) => setReqTitle(e.target.value)}
               placeholder="مثال: تصليح قاطع رئيسي / تأسيس شقة جديدة..."
-              className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white"
+              className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white"
             />
           </label>
 
@@ -221,7 +263,7 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
               value={reqDetails}
               onChange={(e) => setReqDetails(e.target.value)}
               placeholder="اكتب أي تفاصيل تساعد الكهربائي..."
-              className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white"
+              className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white"
             />
           </label>
 
@@ -253,14 +295,14 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
                 <span>جاري تحميل طلباتك...</span>
               </div>
             ) : myRequests.length === 0 ? (
-              <div className="bg-white dark:bg-[#222831] border border-dashed border-slate-300 dark:border-[#303947] rounded-2xl p-5 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
+              <div className="bg-white dark:bg-[#121215] border border-dashed border-slate-300 dark:border-[#26262b] rounded-2xl p-5 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
                 ما عندك طلبات فعّالة حالياً.
               </div>
             ) : (
               myRequests.map((req) => (
                 <div
                   key={req.id}
-                  className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-3.5 shadow-xs space-y-2"
+                  className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-3.5 shadow-xs space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -317,60 +359,85 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
           </div>
           <div>
             <h2 className="font-display text-base font-extrabold">
-              حاسبة تقدير تكلفة كهربائيات البيت
+              تقدير الحسابات واختيار الكهربائي
             </h2>
             <p className="text-xs text-blue-100 mt-0.5">
-              تقدير تقريبي لعدد النقاط وأجرة العمل والمواد حسب مساحة بيتك.
+              حدد عدد الغرف والنقاط وسعر النقطة والتقييم المطلوب لعرض الكلفة التقريبية وأقرب الكهربائيين.
             </p>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 text-xs font-bold">
+        <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-4 space-y-3 text-xs font-bold">
           <div className="grid grid-cols-2 gap-2.5">
             <label className="block text-slate-600 dark:text-slate-300">
-              مساحة الطابق (م²)
-              <input
-                type="number"
-                min={20}
-                max={2000}
-                value={areaM2}
-                onChange={(e) => setAreaM2(Number(e.target.value) || 0)}
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech"
+              عدد الغرف
+              <InlineCalcInput
+                min={1}
+                max={40}
+                value={roomsCount}
+                onChangeValue={(v) => {
+                  const r = Math.max(1, Number(v) || 1);
+                  setRoomsCount(r);
+                  setPointsCount(r * 12);
+                }}
+                className="mt-1"
+                inputClassName="pr-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
               />
             </label>
             <label className="block text-slate-600 dark:text-slate-300">
-              عدد الطوابق
-              <input
-                type="number"
+              عدد النقاط
+              <InlineCalcInput
                 min={1}
-                max={6}
-                value={floors}
-                onChange={(e) => setFloors(Math.max(1, Number(e.target.value) || 1))}
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech"
+                max={1000}
+                value={pointsCount}
+                onChangeValue={(v) => setPointsCount(Math.max(1, Number(v) || 1))}
+                className="mt-1"
+                inputClassName="pr-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
               />
             </label>
           </div>
 
           <label className="block text-slate-600 dark:text-slate-300">
-            سعر النقطة التقديري (د.ع)
-            <input
-              type="number"
+            سعر النقطة المطلوب (د.ع)
+            <InlineCalcInput
               min={0}
               step={500}
               value={pointPrice}
-              onChange={(e) => setPointPrice(Math.max(0, Number(e.target.value) || 0))}
-              className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech"
+              onChangeValue={(v) => setPointPrice(Math.max(0, Number(v) || 0))}
+              className="mt-1"
+              inputClassName="pr-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
             />
           </label>
 
           <div>
-            <div className="text-slate-600 dark:text-slate-300 mb-1">مستوى المواد (السعر لكل 100 م²)</div>
+            <div className="text-slate-600 dark:text-slate-300 mb-1.5">التقييم المطلوب للكهربائي</div>
+            <div className="flex items-center gap-1.5">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setTargetRating(star)}
+                  className={`flex-1 py-2 rounded-xl border cursor-pointer flex items-center justify-center gap-1 font-mono-tech font-extrabold ${
+                    targetRating === star
+                      ? 'bg-amber-500 border-amber-400 text-white'
+                      : 'bg-slate-50 dark:bg-[#000000] border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <Star className={`w-3.5 h-3.5 ${targetRating === star ? 'fill-white' : 'text-amber-500 fill-amber-500'}`} />
+                  <span>{star}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-slate-600 dark:text-slate-300 mb-1">جودة المواد التقريبية للنقطة</div>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  ['eco', 'اقتصادي', '700 ألف'],
-                  ['mid', 'متوسط', '900 ألف'],
-                  ['lux', 'ممتاز', '1.25 مليون'],
+                  ['eco', 'اقتصادي', '12 ألف/نقطة'],
+                  ['mid', 'متوسط', '18 ألف/نقطة'],
+                  ['lux', 'ممتاز', '28 ألف/نقطة'],
                 ] as const
               ).map(([id, label, sub]) => (
                 <button
@@ -380,7 +447,7 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
                   className={`py-2 px-1 rounded-xl border cursor-pointer flex flex-col items-center gap-0.5 ${
                     finishLevel === id
                       ? 'bg-blue-600 border-blue-500 text-white'
-                      : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
+                      : 'bg-slate-50 dark:bg-[#000000] border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <span>{label}</span>
@@ -393,17 +460,11 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#222831] border border-emerald-200 dark:border-emerald-500/35 rounded-2xl p-4 space-y-2.5">
+        <div className="bg-white dark:bg-[#121215] border border-emerald-200 dark:border-emerald-500/35 rounded-2xl p-4 space-y-2.5">
           <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
-            <span>السعر المعتمد لكل 100 م²</span>
+            <span>عدد الغرف / النقاط</span>
             <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white">
-              {estimate.ratePer100m2.toLocaleString()} د.ع
-            </span>
-          </div>
-          <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
-            <span>عدد النقاط التقديري ({estimate.totalArea} م²)</span>
-            <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white">
-              ~{estimate.estPoints} نقطة
+              {estimate.safeRooms} غرف · {estimate.safePoints} نقطة
             </span>
           </div>
           <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -418,7 +479,7 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
               {estimate.materialsCost.toLocaleString()} د.ع
             </span>
           </div>
-          <div className="pt-2 border-t border-slate-200 dark:border-[#2f3744] flex justify-between items-center">
+          <div className="pt-2 border-t border-slate-200 dark:border-[#26262b] flex justify-between items-center">
             <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
               المجموع التقديري الكلي
             </span>
@@ -426,6 +487,88 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
               {estimate.totalCost.toLocaleString()} د.ع
             </span>
           </div>
+        </div>
+
+        {/* Matching Electricians */}
+        <div className="space-y-2">
+          <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white px-1">
+            كهربائيون قريبون من تقييم {targetRating}★ وسعر {pointPrice.toLocaleString()} د.ع
+          </h3>
+          {elecLoading ? (
+            <div className="py-6 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>جاري البحث عن كهربائيين...</span>
+            </div>
+          ) : matchingElectricians.length === 0 ? (
+            <div className="bg-white dark:bg-[#121215] border border-dashed border-slate-300 dark:border-[#26262b] rounded-2xl p-5 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
+              لا يوجد كهربائيون مطابقون تماماً حالياً — جرّب تعديل التقييم أو سعر النقطة.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {matchingElectricians.map((e) => {
+                const wa = sanitizeIraqPhoneForWa(e.phone || '');
+                return (
+                  <div
+                    key={e.uid}
+                    className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {e.photoDataUrl ? (
+                        <img
+                          src={e.photoDataUrl}
+                          alt={e.displayName}
+                          className="w-10 h-10 rounded-full object-cover border border-blue-300 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-indigo-600/15 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-extrabold shrink-0">
+                          {(e.displayName || 'ك').slice(0, 1)}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {e.displayName}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 text-[10.5px] font-bold text-slate-500 dark:text-zinc-400">
+                          <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-mono-tech">
+                            <Star className="w-3 h-3 fill-amber-500" />
+                            {Number(e.ratingAvg || 0).toFixed(1)}
+                          </span>
+                          <span>{e.governorate}</span>
+                          <span className="font-mono-tech text-emerald-700 dark:text-emerald-400">
+                            {Number(e.pointPrice || 0).toLocaleString()} د.ع/نقطة
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    {e.phone && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={`tel:${e.phone}`}
+                          title="اتصال"
+                          aria-label="اتصال"
+                          className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center"
+                        >
+                          <Phone className="w-4 h-4" />
+                        </a>
+                        {wa && (
+                          <a
+                            href={`https://wa.me/${wa}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="واتساب"
+                            aria-label="واتساب"
+                            className="w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

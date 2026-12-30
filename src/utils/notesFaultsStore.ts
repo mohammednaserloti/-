@@ -13,8 +13,8 @@ import type {
   FieldNote,
   NoteDraft,
 } from '../types/notes';
+import { getBrandingFooterText } from '../config/branding';
 import {
-  APP_OFFICIAL_FOOTER,
   NOTE_COLOR_META,
   NOTE_TYPE_LABELS,
 } from '../types/notes';
@@ -211,7 +211,7 @@ export function formatNoteShareText(note: FieldNote): string {
   }
 
   lines.push('');
-  lines.push(APP_OFFICIAL_FOOTER);
+  lines.push(getBrandingFooterText());
   return lines.join('\n');
 }
 
@@ -245,7 +245,7 @@ export function formatFaultShareText(fault: ElectricalFaultItem): string {
     lines.push(`نصيحة وقاية: ${fault.preventionTip}`);
   }
   lines.push('');
-  lines.push(APP_OFFICIAL_FOOTER);
+  lines.push(getBrandingFooterText());
   return lines.join('\n');
 }
 
@@ -349,7 +349,7 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
     targetCtx.fillStyle = '#ffffff';
     targetCtx.font = 'bold 20px Cairo, Readex Pro, Tahoma, Arial';
     targetCtx.textAlign = 'center';
-    targetCtx.fillText(APP_OFFICIAL_FOOTER, PAGE_W / 2, PAGE_H - 26);
+    targetCtx.fillText(getBrandingFooterText(), PAGE_W / 2, PAGE_H - 26);
   };
 
   const colorHex: Record<string, string> = {

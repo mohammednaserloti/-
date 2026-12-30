@@ -494,6 +494,130 @@ async function startServer() {
     }
   });
 
+  // 2b) Interactive multi-turn AI troubleshooting chat (asks diagnostic follow-up questions until solved)
+  app.post('/api/ai-troubleshoot', async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          code: 'MISSING_KEY',
+          retryable: false,
+          error: 'مفتاح الذكاء الاصطناعي غير مضبوط على السيرفر — أضفه في Settings > Secrets.',
+        });
+        return;
+      }
+
+      const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+      const history: Array<{ role: 'user' | 'assistant'; text: string }> = rawMessages
+        .filter((m: unknown) => m && typeof m === 'object')
+        .map((m: { role?: unknown; text?: unknown }) => ({
+          role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+          text: typeof m.text === 'string' ? m.text.trim().slice(0, 1200) : '',
+        }))
+        .filter((m: { role: 'user' | 'assistant'; text: string }) => m.text.length > 0)
+        .slice(-16);
+
+      if (history.length === 0 || history[history.length - 1].role !== 'user') {
+        res.status(400).json({
+          code: 'INVALID_MESSAGES',
+          retryable: false,
+          error: 'اكتب وصف المشكلة أو إجابتك للمتابعة.',
+        });
+        return;
+      }
+
+      const transcript = history
+        .map((m) => `${m.role === 'user' ? 'المستخدم' : 'المهندس الذكي'}: ${m.text}`)
+        .join('\n\n');
+
+      const parsed = await withGeminiRetry(async () => {
+        const interaction = await geminiClient.interactions.create({
+          model: CEILING_AI_MODEL,
+          store: false,
+          system_instruction:
+            'أنت مهندس كهربائي عراقي خبير تساعد المستخدم في تشخيص الأعطال الكهربائية خطوة بخطوة عبر محادثة تفاعلية باللهجة العراقية المهنية الواضحة والبسيطة.\n' +
+            'القواعد الأساسية:\n' +
+            '1. لا تعطِ قائمة طويلة من الاحتمالات دفعة واحدة ما لم تتأكد من السبب. بعد كل إجابة من المستخدم، اسأله سؤالاً تشخيصياً واحداً واضحاً ومحدداً (أو أعطه 2-3 خيارات قصيرة في followUpOptions) لتضييق السبب خطوة بخطوة.\n' +
+            '2. إذا لاحظت خطراً فورياً (صعقة، رائحة حرق، دخان، شرارة، سلك منصهر)، نبّه المستخدم لإطفاء القاطع الرئيسي فوراً بأمان.\n' +
+            '3. عند الوصول إلى السبب المرجح والحل العملي الكامل (عادة بعد 2 إلى 5 أسئلة، أو عندما يؤكد المستخدم أن المشكلة انحلت)، اجعل solved = true واملأ كائن faultSummary بالكامل بعربية واضحة (الاسم، القسم، الخطورة، الأعراض، الأسباب، خطوات الفحص، العلاج والحل، الأدوات، نصيحة الوقاية).\n' +
+            '4. استخدم لقسم category أحد القيم فقط: breakers_panel, lighting, sockets_switches, ac_heaters.',
+          input: `سجل المحادثة حتى الآن:\n${transcript}\n\nأجب كمهندس ذكي بناءً على آخر رسالة من المستخدم بصيغة JSON مطابقة للمخطط.`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                reply: { type: 'string' },
+                solved: { type: 'boolean' },
+                followUpOptions: { type: 'array', items: { type: 'string' } },
+                faultSummary: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    category: { type: 'string' },
+                    severity: { type: 'string' },
+                    hasHazard: { type: 'boolean' },
+                    symptoms: { type: 'string' },
+                    causes: { type: 'array', items: { type: 'string' } },
+                    inspectionSteps: { type: 'array', items: { type: 'string' } },
+                    treatment: { type: 'array', items: { type: 'string' } },
+                    tools: { type: 'array', items: { type: 'string' } },
+                    preventionTip: { type: 'string' },
+                  },
+                },
+              },
+              required: ['reply', 'solved'],
+            },
+          },
+        });
+        return extractJsonObject(interaction.output_text || '');
+      });
+
+      const reply =
+        typeof parsed.reply === 'string' && parsed.reply.trim()
+          ? parsed.reply.trim().slice(0, 1800)
+          : 'ممكن توضح أكثر متى يظهر العطل بالضبط؟';
+      const solved = Boolean(parsed.solved);
+      const followUpOptions = cleanStringArray(parsed.followUpOptions, 4, 80);
+
+      let faultSummary: Record<string, unknown> | undefined;
+      if (solved && parsed.faultSummary && typeof parsed.faultSummary === 'object') {
+        const fsObj = parsed.faultSummary as Record<string, unknown>;
+        const rawCat = typeof fsObj.category === 'string' ? fsObj.category.trim() : 'breakers_panel';
+        const allowedCats = new Set(['breakers_panel', 'lighting', 'sockets_switches', 'ac_heaters']);
+        const rawSev = typeof fsObj.severity === 'string' ? fsObj.severity.trim() : 'medium';
+        faultSummary = {
+          name:
+            typeof fsObj.name === 'string' && fsObj.name.trim()
+              ? fsObj.name.trim().slice(0, 120)
+              : 'عطل كهربائي تم تشخيصه',
+          category: allowedCats.has(rawCat) ? rawCat : 'breakers_panel',
+          severity: rawSev === 'high' || rawSev === 'low' ? rawSev : 'medium',
+          hasHazard: Boolean(fsObj.hasHazard) || rawSev === 'high',
+          symptoms:
+            typeof fsObj.symptoms === 'string' && fsObj.symptoms.trim()
+              ? fsObj.symptoms.trim().slice(0, 500)
+              : history[0].text.slice(0, 300),
+          causes: cleanStringArray(fsObj.causes, 6, 200),
+          inspectionSteps: cleanStringArray(fsObj.inspectionSteps, 7, 220),
+          treatment: cleanStringArray(fsObj.treatment, 8, 240),
+          tools: cleanStringArray(fsObj.tools, 8, 60),
+          preventionTip:
+            typeof fsObj.preventionTip === 'string' ? fsObj.preventionTip.trim().slice(0, 260) : '',
+        };
+      }
+
+      res.json({ reply, solved, followUpOptions, faultSummary });
+    } catch (err) {
+      const info = getFriendlyGeminiError(err, 'ai-troubleshoot', CEILING_AI_MODEL);
+      res.status(info.status).json({
+        error: info.message,
+        code: info.code,
+        retryable: info.retryable,
+      });
+    }
+  });
+
   // =========================================================================
   // 3) Server-side Subscription Verification & QiCard Payment Adapter Routes
   // =========================================================================
@@ -554,6 +678,42 @@ async function startServer() {
       fs.writeFileSync(SUBS_FILE, JSON.stringify(store, null, 2), 'utf8');
     } catch (e) {
       console.error('Failed to persist subscriptions store:', e);
+    }
+  }
+
+  const SUBS_PRICING_FILE = path.join(SUBS_DATA_DIR, 'subscription-pricing.json');
+  interface ServerPricingConfig {
+    electrician_pro: number;
+    company_monthly: number;
+    updatedAt: number;
+  }
+  function loadPricingConfig(): ServerPricingConfig {
+    try {
+      if (!fs.existsSync(SUBS_PRICING_FILE)) {
+        return { electrician_pro: 2000, company_monthly: 10000, updatedAt: 0 };
+      }
+      const parsed = JSON.parse(fs.readFileSync(SUBS_PRICING_FILE, 'utf8')) as Partial<ServerPricingConfig>;
+      return {
+        electrician_pro:
+          typeof parsed.electrician_pro === 'number' && parsed.electrician_pro >= 0
+            ? Math.round(parsed.electrician_pro)
+            : 2000,
+        company_monthly:
+          typeof parsed.company_monthly === 'number' && parsed.company_monthly >= 0
+            ? Math.round(parsed.company_monthly)
+            : 10000,
+        updatedAt: Number(parsed.updatedAt) || 0,
+      };
+    } catch {
+      return { electrician_pro: 2000, company_monthly: 10000, updatedAt: 0 };
+    }
+  }
+  function savePricingConfig(cfg: ServerPricingConfig): void {
+    try {
+      if (!fs.existsSync(SUBS_DATA_DIR)) fs.mkdirSync(SUBS_DATA_DIR, { recursive: true });
+      fs.writeFileSync(SUBS_PRICING_FILE, JSON.stringify(cfg, null, 2), 'utf8');
+    } catch (e) {
+      console.error('Failed to persist subscription pricing:', e);
     }
   }
 
@@ -704,6 +864,31 @@ async function startServer() {
     res.json({ record: rec });
   });
 
+  app.get('/api/subscriptions/pricing', (_req: Request, res: Response) => {
+    res.json(loadPricingConfig());
+  });
+
+  app.post('/api/subscriptions/pricing', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const elec = Number(req.body?.electrician_pro);
+    const comp = Number(req.body?.company_monthly);
+    if (!Number.isFinite(elec) || elec < 0 || !Number.isFinite(comp) || comp < 0) {
+      res.status(400).json({ error: 'قيم الأسعار غير صالحة.' });
+      return;
+    }
+    const next: ServerPricingConfig = {
+      electrician_pro: Math.min(10000000, Math.round(elec)),
+      company_monthly: Math.min(10000000, Math.round(comp)),
+      updatedAt: Date.now(),
+    };
+    savePricingConfig(next);
+    res.json(next);
+  });
+
   app.post('/api/subscriptions/checkout', async (req: Request, res: Response) => {
     const user = await verifyFirebaseBearerToken(req);
     if (!user) {
@@ -712,9 +897,10 @@ async function startServer() {
     }
     const planId = req.body?.planId;
     const role = req.body?.role;
+    const livePricing = loadPricingConfig();
     const PLAN_PRICES_IQD: Record<string, number> = {
-      electrician_pro: 2000,
-      company_monthly: 10000,
+      electrician_pro: livePricing.electrician_pro,
+      company_monthly: livePricing.company_monthly,
     };
     if (
       (planId !== 'electrician_pro' && planId !== 'company_monthly') ||
@@ -838,22 +1024,48 @@ async function startServer() {
     }
     const targetUid = typeof req.body?.uid === 'string' ? req.body.uid : '';
     const action = req.body?.action;
-    if (!targetUid || (action !== 'activate_30d' && action !== 'expire' && action !== 'reject')) {
+    const monthsRaw = Number(req.body?.months);
+    const months =
+      Number.isFinite(monthsRaw) && monthsRaw >= 1 && monthsRaw <= 12
+        ? Math.round(monthsRaw)
+        : 1;
+    if (
+      !targetUid ||
+      (action !== 'activate_30d' &&
+        action !== 'grant_months' &&
+        action !== 'expire' &&
+        action !== 'reject')
+    ) {
       res.status(400).json({ error: 'طلب غير صالح.' });
       return;
     }
     const store = loadSubsStore();
-    const prev = store[targetUid];
-    if (!prev) {
+    const prev = store[targetUid] || {
+      uid: targetUid,
+      email: '',
+      displayName: 'فائز تحدي الأسطة',
+      role: 'electrician' as const,
+      planId: 'electrician_pro' as const,
+      status: 'none' as const,
+      startedAt: Date.now(),
+      expiresAt: 0,
+      trialUsed: false,
+      provider: 'manual' as const,
+      updatedAt: Date.now(),
+    };
+    if (!store[targetUid] && action !== 'grant_months') {
       res.status(404).json({ error: 'المستخدم غير موجود.' });
       return;
     }
     const now = Date.now();
+    const grantDays = action === 'grant_months' ? months * 30 : 30;
     const next: ServerSubscriptionRecord = {
       ...prev,
-      status: action === 'activate_30d' ? 'active' : 'expired',
+      status: action === 'activate_30d' || action === 'grant_months' ? 'active' : 'expired',
       expiresAt:
-        action === 'activate_30d' ? Math.max(now, prev.expiresAt || 0) + 30 * 86400000 : 0,
+        action === 'activate_30d' || action === 'grant_months'
+          ? Math.max(now, prev.expiresAt || 0) + grantDays * 86400000
+          : 0,
       updatedAt: now,
     };
     store[targetUid] = next;
@@ -1741,6 +1953,723 @@ async function startServer() {
     } catch (err) {
       console.error('[FCM:broadcast-send]', err instanceof Error ? err.message : String(err));
       res.status(500).json({ error: 'حدث خطأ أثناء إرسال الإشعار الجماعي.' });
+    }
+  });
+
+  // =========================================================================
+  // Homeowner Market AI Advisor ("شنو أشتري؟")
+  // =========================================================================
+  app.post('/api/home-ai-buy', async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          code: 'MISSING_KEY',
+          error: 'خدمة المساعد الذكي غير مضبوطة حالياً على السيرفر.',
+        });
+        return;
+      }
+      const rawQuestion = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+      if (rawQuestion.length < 3 || rawQuestion.length > 500) {
+        res.status(400).json({ error: 'اكتب سؤالك (من 3 إلى 500 حرف).' });
+        return;
+      }
+
+      const parsed = await withGeminiRetry(async () => {
+        const interaction = await geminiClient.interactions.create({
+          model: FAULT_AI_MODEL,
+          store: false,
+          generation_config: { thinking_level: 'minimal' },
+          system_instruction:
+            'أنت مستشار كهرباء عراقي تساعد صاحب بيت غير مختص يختار المواد الكهربائية المناسبة من السوق (قاطع/جوزة، سلك، منظم فولتية/أوفر لود، إيرث لكج، سويج، بلك، سبوت لايت). ' +
+            'أجب بلغة عربية عراقية بسيطة وواضحة ومباشرة بدون تعقيد هندسي. ' +
+            'اذكر المواصفات العملية (مثل قياس السلك 4 ملم أو جوزة 20 أمبير) ونصيحة سلامة واحدة مهمة، واقترح كلمات بحث قصيرة (searchKeywords) وتصنيفات مناسبة للبحث بالسوق مثل: قواطع، أسلاك وكابلات، منظمات جهد، مفاتيح وأفياش، إنارة، حماية وتأريض، طاقة شمسية.',
+          input: `سؤال صاحب البيت: ${rawQuestion}`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                advice: { type: 'string' },
+                specsSummary: { type: 'string' },
+                safetyTip: { type: 'string' },
+                searchKeywords: { type: 'array', items: { type: 'string' } },
+                suggestedCategories: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['advice', 'specsSummary', 'safetyTip', 'searchKeywords', 'suggestedCategories'],
+            },
+          },
+        });
+        return extractJsonObject(interaction.output_text || '');
+      });
+
+      res.json({
+        advice: typeof parsed.advice === 'string' ? parsed.advice.trim().slice(0, 700) : '',
+        specsSummary: typeof parsed.specsSummary === 'string' ? parsed.specsSummary.trim().slice(0, 220) : '',
+        safetyTip: typeof parsed.safetyTip === 'string' ? parsed.safetyTip.trim().slice(0, 240) : '',
+        searchKeywords: cleanStringArray(parsed.searchKeywords, 6, 40),
+        suggestedCategories: cleanStringArray(parsed.suggestedCategories, 4, 40),
+      });
+    } catch (err) {
+      const info = getFriendlyGeminiError(err, 'home-ai-buy', FAULT_AI_MODEL);
+      res.status(info.status).json({ error: info.message, code: info.code });
+    }
+  });
+
+  // =========================================================================
+  // Client <-> Homeowner Linking ("ربط الزبون بصاحب البيت") — Server-Authoritative
+  // =========================================================================
+  const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const INVITE_TTL_MS = 48 * 60 * 60 * 1000;
+  const MAX_FAILED_INVITE_ATTEMPTS = 5;
+  const INVITE_LOCKOUT_MS = 15 * 60 * 1000;
+  const SHARED_ITEM_TYPES = new Set(['work', 'photo', 'materials', 'invoice', 'warranty', 'plan']);
+  const inviteAttemptsMem = new Map<string, { count: number; lockedUntil: number }>();
+
+  function generateInviteCode(): string {
+    let out = '';
+    for (let i = 0; i < 6; i += 1) {
+      out += INVITE_ALPHABET[crypto.randomInt(0, INVITE_ALPHABET.length)];
+    }
+    return out;
+  }
+
+  function hashInviteCode(code: string): string {
+    return crypto.createHash('sha256').update(code.trim().toUpperCase()).digest('hex');
+  }
+
+  function normalizeInviteCodeInput(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  }
+
+  function safeShortString(val: unknown, maxLen: number): string {
+    return typeof val === 'string' ? val.trim().slice(0, maxLen) : '';
+  }
+
+  function safeSafeImageDataUrl(val: unknown): string | undefined {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.length > 360000) return undefined;
+    if (
+      trimmed.startsWith('data:image/jpeg;base64,') ||
+      trimmed.startsWith('data:image/webp;base64,') ||
+      trimmed.startsWith('data:image/png;base64,') ||
+      trimmed.startsWith('https://')
+    ) {
+      return trimmed;
+    }
+    return undefined;
+  }
+
+  async function checkAndRecordInviteAttempt(
+    db: Firestore,
+    uid: string,
+    failed: boolean
+  ): Promise<{ locked: boolean; remaining: number; lockedUntil: number }> {
+    const now = Date.now();
+    const mem = inviteAttemptsMem.get(uid) || { count: 0, lockedUntil: 0 };
+    if (mem.lockedUntil > now) {
+      return { locked: true, remaining: 0, lockedUntil: mem.lockedUntil };
+    }
+    const ref = db.collection('link_rate_limits').doc(uid);
+    let currentCount = mem.count;
+    let lockedUntil = mem.lockedUntil > now ? mem.lockedUntil : 0;
+    try {
+      const snap = await ref.get();
+      if (snap.exists) {
+        const d = snap.data() || {};
+        const dbLocked = Number(d.lockedUntil) || 0;
+        if (dbLocked > now) {
+          inviteAttemptsMem.set(uid, { count: MAX_FAILED_INVITE_ATTEMPTS, lockedUntil: dbLocked });
+          return { locked: true, remaining: 0, lockedUntil: dbLocked };
+        }
+        currentCount = Number(d.failedCount) || 0;
+        if (Number(d.lastFailedAt || 0) < now - INVITE_LOCKOUT_MS) {
+          currentCount = 0;
+        }
+      }
+    } catch {
+      // fall back to in-memory counter if needed
+    }
+
+    if (!failed) {
+      inviteAttemptsMem.delete(uid);
+      ref.delete().catch(() => undefined);
+      return { locked: false, remaining: MAX_FAILED_INVITE_ATTEMPTS, lockedUntil: 0 };
+    }
+
+    const nextCount = currentCount + 1;
+    if (nextCount >= MAX_FAILED_INVITE_ATTEMPTS) {
+      lockedUntil = now + INVITE_LOCKOUT_MS;
+      inviteAttemptsMem.set(uid, { count: nextCount, lockedUntil });
+      await ref.set({ failedCount: nextCount, lockedUntil, lastFailedAt: now }).catch(() => undefined);
+      return { locked: true, remaining: 0, lockedUntil };
+    }
+    inviteAttemptsMem.set(uid, { count: nextCount, lockedUntil: 0 });
+    await ref.set({ failedCount: nextCount, lockedUntil: 0, lastFailedAt: now }).catch(() => undefined);
+    return {
+      locked: false,
+      remaining: Math.max(0, MAX_FAILED_INVITE_ATTEMPTS - nextCount),
+      lockedUntil: 0,
+    };
+  }
+
+  function buildSanitizedSharedSnapshot(opts: {
+    linkId: string;
+    itemId: string;
+    electricianUid: string;
+    homeownerUid: string;
+    itemType: string;
+    includePriceOrDebt: boolean;
+    payload: Record<string, unknown>;
+    existingCreatedAt?: number;
+    existingHidden?: boolean;
+  }): Record<string, unknown> {
+    const now = Date.now();
+    const p = opts.payload || {};
+    const snap: Record<string, unknown> = {
+      id: opts.itemId,
+      linkId: opts.linkId,
+      electricianUid: opts.electricianUid,
+      homeownerUid: opts.homeownerUid,
+      itemType: opts.itemType,
+      title: safeShortString(p.title, 120) || 'عنصر مشترك',
+      summary: safeShortString(p.summary, 800),
+      includePriceOrDebt: opts.includePriceOrDebt,
+      hiddenByHomeowner: Boolean(opts.existingHidden),
+      createdAt: opts.existingCreatedAt || now,
+      updatedAt: now,
+    };
+
+    const dateStr = safeShortString(p.date, 40);
+    if (dateStr) snap.date = dateStr;
+
+    if (opts.itemType === 'photo' || opts.itemType === 'plan') {
+      const safeImg = safeSafeImageDataUrl(p.imageDataUrl);
+      if (safeImg) snap.imageDataUrl = safeImg;
+    }
+
+    if (opts.itemType === 'materials' && Array.isArray(p.lines)) {
+      snap.lines = p.lines
+        .filter((ln): ln is Record<string, unknown> => Boolean(ln && typeof ln === 'object'))
+        .slice(0, 80)
+        .map((ln) => ({
+          name: safeShortString(ln.name, 100) || 'مادة',
+          qty: Math.max(0, Number(ln.qty) || 0),
+          unit: safeShortString(ln.unit, 24) || 'قطعة',
+        }));
+    }
+
+    if (opts.itemType === 'warranty') {
+      const months = Number(p.warrantyMonths);
+      if (Number.isFinite(months) && months > 0 && months <= 120) {
+        snap.warrantyMonths = Math.round(months);
+      }
+      const until = safeShortString(p.warrantyUntil, 40);
+      if (until) snap.warrantyUntil = until;
+    }
+
+    // Strict privacy rule: NEVER share prices, totals, or debts unless explicitly opted in.
+    if (opts.includePriceOrDebt) {
+      if (Number.isFinite(Number(p.amountIqd)) && Number(p.amountIqd) >= 0) {
+        snap.amountIqd = Math.round(Number(p.amountIqd));
+      }
+      if (Number.isFinite(Number(p.paidAmountIqd)) && Number(p.paidAmountIqd) >= 0) {
+        snap.paidAmountIqd = Math.round(Number(p.paidAmountIqd));
+      }
+      if (Number.isFinite(Number(p.remainingAmountIqd)) && Number(p.remainingAmountIqd) >= 0) {
+        snap.remainingAmountIqd = Math.round(Number(p.remainingAmountIqd));
+      }
+    }
+
+    return snap;
+  }
+
+  function handleAdminUnavailable(res: Response): void {
+    res.status(503).json({
+      code: 'ADMIN_UNAVAILABLE',
+      error: 'خدمة الربط على السيرفر تتطلب تفعيل مفتاح FIREBASE_SERVICE_ACCOUNT_JSON.',
+    });
+  }
+
+  app.post('/api/links/create-invite', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً لإنشاء رمز الربط.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      handleAdminUnavailable(res);
+      return;
+    }
+    try {
+      const clientKey = safeShortString(req.body?.clientKey, 120);
+      const clientName = safeShortString(req.body?.clientName, 80);
+      if (!clientKey || !clientName) {
+        res.status(400).json({ error: 'بيانات الزبون غير مكتملة.' });
+        return;
+      }
+
+      const electricianName =
+        safeShortString(req.body?.electricianName, 80) || user.email.split('@')[0] || 'كهربائي';
+      const electricianPhoto = safeSafeImageDataUrl(req.body?.electricianPhoto) || '';
+      const electricianPhone = safeShortString(req.body?.electricianPhone, 32);
+      const governorate = safeShortString(req.body?.governorate, 40) || 'بغداد';
+
+      const now = Date.now();
+      const expiresAt = now + INVITE_TTL_MS;
+
+      // Ensure unique code hash
+      let code = '';
+      let codeHash = '';
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const candidate = generateInviteCode();
+        const candidateHash = hashInviteCode(candidate);
+        const existingSnap = await services.db.collection('link_invites').doc(candidateHash).get();
+        if (!existingSnap.exists) {
+          code = candidate;
+          codeHash = candidateHash;
+          break;
+        }
+      }
+      if (!code || !codeHash) {
+        res.status(500).json({ error: 'تعذر توليد رمز دعوة فريد، حاول مجدداً.' });
+        return;
+      }
+
+      const linkIdSafeKey = crypto
+        .createHash('sha1')
+        .update(`${user.uid}::${clientKey}`)
+        .digest('hex')
+        .slice(0, 16);
+      const linkId = `lnk_${user.uid.slice(0, 12)}_${linkIdSafeKey}`;
+      const linkRef = services.db.collection('links').doc(linkId);
+      const existingLink = await linkRef.get();
+      const existingData = existingLink.exists ? existingLink.data() || {} : {};
+
+      const batch = services.db.batch();
+      batch.set(
+        linkRef,
+        {
+          id: linkId,
+          electricianUid: user.uid,
+          electricianName,
+          electricianPhoto,
+          electricianPhone,
+          governorate,
+          clientKey,
+          clientName,
+          homeownerUid: existingData.status === 'linked' ? existingData.homeownerUid || null : null,
+          homeownerName: existingData.status === 'linked' ? existingData.homeownerName || '' : '',
+          status: existingData.status === 'linked' ? 'linked' : 'pending',
+          createdAt: Number(existingData.createdAt) || now,
+          expiresAt,
+          rcdIntervalMonths: Number(existingData.rcdIntervalMonths) || 6,
+          rcdNextDueAt: existingData.rcdNextDueAt || null,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      batch.set(services.db.collection('link_invites').doc(codeHash), {
+        linkId,
+        electricianUid: user.uid,
+        electricianName,
+        electricianPhoto,
+        governorate,
+        used: false,
+        createdAt: now,
+        expiresAt,
+      });
+      await batch.commit();
+
+      res.json({
+        ok: true,
+        linkId,
+        code,
+        expiresAt,
+        status: existingData.status === 'linked' ? 'linked' : 'pending',
+      });
+    } catch (err) {
+      console.error('[links:create-invite]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'تعذر إنشاء رمز الدعوة حالياً.' });
+    }
+  });
+
+  app.post('/api/links/lookup', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      handleAdminUnavailable(res);
+      return;
+    }
+    try {
+      const preCheck = await services.db.collection('link_rate_limits').doc(user.uid).get().catch(() => null);
+      const now = Date.now();
+      const mem = inviteAttemptsMem.get(user.uid);
+      if (
+        (mem && mem.lockedUntil > now) ||
+        (preCheck?.exists && Number(preCheck.data()?.lockedUntil || 0) > now)
+      ) {
+        const until = Math.max(
+          mem?.lockedUntil || 0,
+          Number(preCheck?.data()?.lockedUntil || 0)
+        );
+        const mins = Math.max(1, Math.ceil((until - now) / 60000));
+        res.status(429).json({
+          error: `تجاوزت 5 محاولات خاطئة. حاول بعد ${mins} دقيقة.`,
+          lockedUntil: until,
+        });
+        return;
+      }
+
+      const code = normalizeInviteCodeInput(req.body?.code);
+      if (code.length !== 6) {
+        const attempt = await checkAndRecordInviteAttempt(services.db, user.uid, true);
+        res.status(400).json({
+          error: attempt.locked
+            ? 'تجاوزت 5 محاولات خاطئة. تم إيقاف الإدخال مؤقتاً لمدة 15 دقيقة.'
+            : `الرمز غير صالح (متبقي ${attempt.remaining} محاولات).`,
+          remainingAttempts: attempt.remaining,
+        });
+        return;
+      }
+
+      const codeHash = hashInviteCode(code);
+      const inviteSnap = await services.db.collection('link_invites').doc(codeHash).get();
+      if (!inviteSnap.exists) {
+        const attempt = await checkAndRecordInviteAttempt(services.db, user.uid, true);
+        res.status(404).json({
+          error: attempt.locked
+            ? 'تجاوزت 5 محاولات خاطئة. تم إيقاف الإدخال مؤقتاً لمدة 15 دقيقة.'
+            : `رمز الدعوة غير صحيح (متبقي ${attempt.remaining} محاولات).`,
+          remainingAttempts: attempt.remaining,
+        });
+        return;
+      }
+
+      const inv = inviteSnap.data() || {};
+      if (inv.used || Number(inv.expiresAt || 0) <= now) {
+        res.status(410).json({
+          error: inv.used ? 'هذا الرمز استُخدم مسبقاً (لمرة واحدة فقط).' : 'انتهت صلاحية هذا الرمز (48 ساعة).',
+        });
+        return;
+      }
+      if (inv.electricianUid === user.uid) {
+        res.status(400).json({ error: 'لا يمكنك ربط حسابك بنفسك.' });
+        return;
+      }
+
+      await checkAndRecordInviteAttempt(services.db, user.uid, false);
+
+      res.json({
+        ok: true,
+        preview: {
+          linkId: String(inv.linkId || ''),
+          electricianName: safeShortString(inv.electricianName, 80) || 'كهربائي',
+          electricianPhoto: safeSafeImageDataUrl(inv.electricianPhoto) || '',
+          governorate: safeShortString(inv.governorate, 40) || '',
+          expiresAt: Number(inv.expiresAt) || 0,
+        },
+      });
+    } catch (err) {
+      console.error('[links:lookup]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'تعذر التحقق من رمز الدعوة حالياً.' });
+    }
+  });
+
+  app.post('/api/links/respond', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      handleAdminUnavailable(res);
+      return;
+    }
+    try {
+      const code = normalizeInviteCodeInput(req.body?.code);
+      const decision = req.body?.decision === 'approve' ? 'approve' : req.body?.decision === 'reject' ? 'reject' : '';
+      const homeownerName =
+        safeShortString(req.body?.homeownerName, 80) || user.email.split('@')[0] || 'صاحب بيت';
+
+      if (code.length !== 6 || !decision) {
+        res.status(400).json({ error: 'بيانات الطلب غير مكتملة.' });
+        return;
+      }
+
+      const codeHash = hashInviteCode(code);
+      const inviteRef = services.db.collection('link_invites').doc(codeHash);
+      const now = Date.now();
+
+      const txResult = await services.db.runTransaction(async (tx) => {
+        const invSnap = await tx.get(inviteRef);
+        if (!invSnap.exists) {
+          throw new Error('NOT_FOUND');
+        }
+        const inv = invSnap.data() || {};
+        if (inv.used) throw new Error('ALREADY_USED');
+        if (Number(inv.expiresAt || 0) <= now) throw new Error('EXPIRED');
+        if (inv.electricianUid === user.uid) throw new Error('SELF_LINK');
+
+        const linkRef = services.db.collection('links').doc(String(inv.linkId));
+        const linkSnap = await tx.get(linkRef);
+        if (!linkSnap.exists) throw new Error('LINK_MISSING');
+
+        tx.update(inviteRef, {
+          used: true,
+          usedAt: now,
+          usedByUid: user.uid,
+          decision,
+        });
+
+        if (decision === 'approve') {
+          tx.update(linkRef, {
+            homeownerUid: user.uid,
+            homeownerName,
+            status: 'linked',
+            linkedAt: now,
+            disconnectedAt: null,
+            disconnectedBy: null,
+            updatedAt: now,
+          });
+        } else {
+          tx.update(linkRef, {
+            status: 'rejected',
+            updatedAt: now,
+          });
+        }
+
+        return {
+          linkId: String(inv.linkId),
+          electricianUid: String(inv.electricianUid),
+          electricianName: safeShortString(inv.electricianName, 80) || 'كهربائي',
+        };
+      });
+
+      if (decision === 'approve') {
+        void sendPushNotificationToUser(txResult.electricianUid, {
+          title: 'تم قبول ربط الزبون ✓',
+          body: `وافق ${homeownerName} على ربط ملف بيته بحسابك.`,
+          url: '/',
+          tag: `link-accepted-${txResult.linkId}`,
+          data: { type: 'link_accepted', linkId: txResult.linkId },
+        }).catch(() => undefined);
+      }
+
+      res.json({
+        ok: true,
+        status: decision === 'approve' ? 'linked' : 'rejected',
+        linkId: txResult.linkId,
+        electricianName: txResult.electricianName,
+      });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'NOT_FOUND') {
+        res.status(404).json({ error: 'رمز الدعوة غير صحيح.' });
+      } else if (code === 'ALREADY_USED') {
+        res.status(410).json({ error: 'تم استخدام هذا الرمز مسبقاً.' });
+      } else if (code === 'EXPIRED') {
+        res.status(410).json({ error: 'انتهت صلاحية رمز الدعوة.' });
+      } else if (code === 'SELF_LINK') {
+        res.status(400).json({ error: 'لا يمكنك ربط حسابك بنفسك.' });
+      } else {
+        console.error('[links:respond]', code);
+        res.status(500).json({ error: 'تعذر تنفيذ الموافقة حالياً.' });
+      }
+    }
+  });
+
+  app.post('/api/links/share-item', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      handleAdminUnavailable(res);
+      return;
+    }
+    try {
+      const linkId = safeShortString(req.body?.linkId, 128);
+      const itemId = safeShortString(req.body?.itemId, 128).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const itemType = safeShortString(req.body?.itemType, 24);
+      const enabled = Boolean(req.body?.enabled);
+      const includePriceOrDebt = Boolean(req.body?.includePriceOrDebt);
+      const payload =
+        req.body?.payload && typeof req.body.payload === 'object'
+          ? (req.body.payload as Record<string, unknown>)
+          : {};
+
+      if (!linkId || !itemId || !SHARED_ITEM_TYPES.has(itemType)) {
+        res.status(400).json({ error: 'بيانات العنصر غير صالحة.' });
+        return;
+      }
+
+      const linkRef = services.db.collection('links').doc(linkId);
+      const linkSnap = await linkRef.get();
+      if (!linkSnap.exists) {
+        res.status(404).json({ error: 'الرابط غير موجود.' });
+        return;
+      }
+      const link = linkSnap.data() || {};
+      if (link.electricianUid !== user.uid) {
+        res.status(403).json({ error: 'غير مصرح لك بتعديل هذا الرابط.' });
+        return;
+      }
+
+      const itemRef = linkRef.collection('sharedItems').doc(itemId);
+      if (!enabled) {
+        await itemRef.delete();
+        res.json({ ok: true, shared: false, itemId });
+        return;
+      }
+
+      if (link.status !== 'linked' || !link.homeownerUid) {
+        res.status(400).json({ error: 'الزبون غير مرتبط بصاحب البيت حالياً.' });
+        return;
+      }
+
+      const existingSnap = await itemRef.get();
+      const existingData = existingSnap.exists ? existingSnap.data() || {} : null;
+      const snapshot = buildSanitizedSharedSnapshot({
+        linkId,
+        itemId,
+        electricianUid: user.uid,
+        homeownerUid: String(link.homeownerUid),
+        itemType,
+        includePriceOrDebt,
+        payload,
+        existingCreatedAt: existingData ? Number(existingData.createdAt) || undefined : undefined,
+        existingHidden: existingData ? Boolean(existingData.hiddenByHomeowner) : false,
+      });
+
+      await itemRef.set(snapshot);
+
+      if (!existingSnap.exists) {
+        void sendPushNotificationToUser(String(link.homeownerUid), {
+          title: 'مشاركة جديدة في ملف بيتي',
+          body: `شارك معك ${safeShortString(link.electricianName, 60) || 'الكهربائي'}: ${String(snapshot.title || 'عنصر جديد')}`,
+          url: '/',
+          tag: `shared-${linkId}-${itemId}`,
+          data: { type: 'shared_item', linkId, itemId },
+        }).catch(() => undefined);
+      }
+
+      res.json({ ok: true, shared: true, itemId, item: snapshot });
+    } catch (err) {
+      console.error('[links:share-item]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'تعذر تحديث مشاركة العنصر حالياً.' });
+    }
+  });
+
+  app.post('/api/links/disconnect', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      handleAdminUnavailable(res);
+      return;
+    }
+    try {
+      const linkId = safeShortString(req.body?.linkId, 128);
+      if (!linkId) {
+        res.status(400).json({ error: 'معرّف الرابط مفقود.' });
+        return;
+      }
+      const linkRef = services.db.collection('links').doc(linkId);
+      const snap = await linkRef.get();
+      if (!snap.exists) {
+        res.status(404).json({ error: 'الرابط غير موجود.' });
+        return;
+      }
+      const d = snap.data() || {};
+      if (d.electricianUid !== user.uid && d.homeownerUid !== user.uid) {
+        res.status(403).json({ error: 'غير مصرح بفصل هذا الرابط.' });
+        return;
+      }
+      const now = Date.now();
+      await linkRef.update({
+        status: 'disconnected',
+        disconnectedAt: now,
+        disconnectedBy: user.uid,
+        updatedAt: now,
+      });
+      res.json({ ok: true, status: 'disconnected' });
+    } catch (err) {
+      console.error('[links:disconnect]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'تعذر فصل الربط حالياً.' });
+    }
+  });
+
+  app.post('/api/links/rcd-reminder', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      handleAdminUnavailable(res);
+      return;
+    }
+    try {
+      const linkId = safeShortString(req.body?.linkId, 128);
+      const rawMonths = Number(req.body?.intervalMonths);
+      const intervalMonths = Number.isFinite(rawMonths)
+        ? Math.max(1, Math.min(24, Math.round(rawMonths)))
+        : 6;
+
+      if (!linkId) {
+        res.status(400).json({ error: 'معرّف الرابط مفقود.' });
+        return;
+      }
+      const linkRef = services.db.collection('links').doc(linkId);
+      const snap = await linkRef.get();
+      if (!snap.exists) {
+        res.status(404).json({ error: 'الرابط غير موجود.' });
+        return;
+      }
+      const d = snap.data() || {};
+      if (d.electricianUid !== user.uid) {
+        res.status(403).json({ error: 'غير مصرح بتعديل تذكير الإيرث لكج.' });
+        return;
+      }
+
+      const now = Date.now();
+      const nextDueAt = now + intervalMonths * 30 * 24 * 60 * 60 * 1000;
+      await linkRef.update({
+        rcdIntervalMonths: intervalMonths,
+        rcdNextDueAt: nextDueAt,
+        updatedAt: now,
+      });
+
+      if (d.status === 'linked' && d.homeownerUid) {
+        void sendPushNotificationToUser(String(d.homeownerUid), {
+          title: 'تذكير فحص الإيرث لكج (RCD)',
+          body: `تم ضبط تذكير دوري كل ${intervalMonths} أشهر للضغط على زر فحص جوزة الإيرث لكج لحماية بيتك.`,
+          url: '/',
+          tag: `rcd-${linkId}`,
+          data: { type: 'rcd_reminder', linkId },
+        }).catch(() => undefined);
+      }
+
+      res.json({ ok: true, rcdIntervalMonths: intervalMonths, rcdNextDueAt: nextDueAt });
+    } catch (err) {
+      console.error('[links:rcd-reminder]', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'تعذر حفظ تذكير الإيرث لكج.' });
     }
   });
 

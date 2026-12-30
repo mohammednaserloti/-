@@ -307,6 +307,7 @@ jobs:
               '    implementation "androidx.credentials:credentials-play-services-auth:1.3.0"',
               '    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"',
               '    implementation "com.google.android.gms:play-services-auth:21.3.0"',
+              '    implementation "com.google.firebase:firebase-messaging:25.0.1"',
           ]
           missing_deps = [d for d in auth_deps if d.strip() not in gradle_src]
           if missing_deps:
@@ -317,6 +318,25 @@ jobs:
               gradle_src = gradle_src[:m.end()] + "\n" + deps_block + gradle_src[m.end():]
               with open(app_gradle_path, "w", encoding="utf-8") as f:
                   f.write(gradle_src)
+
+          # Ensure com.google.gms.google-services classpath and plugin are configured when google-services.json exists
+          if os.path.exists("android/app/google-services.json"):
+              root_gradle_path = "android/build.gradle"
+              if os.path.exists(root_gradle_path):
+                  with open(root_gradle_path, "r", encoding="utf-8") as f:
+                      root_gradle_src = f.read()
+                  if "com.google.gms:google-services" not in root_gradle_src:
+                      gs_dep = '        classpath "com.google.gms:google-services:4.4.2"\n'
+                      if "dependencies {" in root_gradle_src:
+                          root_gradle_src = root_gradle_src.replace("dependencies {", "dependencies {\n" + gs_dep, 1)
+                          with open(root_gradle_path, "w", encoding="utf-8") as f:
+                              f.write(root_gradle_src)
+              with open(app_gradle_path, "r", encoding="utf-8") as f:
+                  gradle_src = f.read()
+              if "com.google.gms.google-services" not in gradle_src:
+                  gradle_src += "\napply plugin: 'com.google.gms.google-services'\n"
+                  with open(app_gradle_path, "w", encoding="utf-8") as f:
+                      f.write(gradle_src)
 
           print(f"Configured InAppUpdaterPlugin, NativeGoogleAuthPlugin, NativePushPlugin, and FCM in package {pkg}")
           PYEOF

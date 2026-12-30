@@ -941,7 +941,7 @@ export const PWAInstallBanner: React.FC = () => {
 
   return (
     <>
-      <div className="mb-3 rounded-2xl bg-white/95 dark:bg-[#222831] border border-blue-200 dark:border-[#303947] px-3.5 py-2.5 shadow-xs flex items-center gap-2.5">
+      <div className="mb-3 rounded-2xl bg-white/95 dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] px-3.5 py-2.5 shadow-xs flex items-center gap-2.5">
         <img
           src="/pwa-192x192.png"
           alt={APP_NAME}
@@ -1002,20 +1002,20 @@ export const PWAStatusSettingsCard: React.FC = () => {
 
   return (
     <>
-      <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 shadow-xs">
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-[#2f3744]">
+      <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-xs">
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-[#26262b]">
           <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <Smartphone className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             <span>تطبيق الأندرويد والتحديث الداخلي</span>
           </h2>
-          <span className="text-[11px] font-mono-tech font-bold px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-[#191f28] text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-[#303947]">
+          <span className="text-[11px] font-mono-tech font-bold px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-[#0c0c0f] text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-[#26262b]">
             v{APP_VERSION}
           </span>
         </div>
 
         {/* Status pills row */}
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]">
+          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-100 dark:border-[#26262b]">
             {pwa.offlineReady || pwa.swRegistered ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
             ) : (
@@ -1033,7 +1033,7 @@ export const PWAStatusSettingsCard: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]">
+          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-100 dark:border-[#26262b]">
             {pwa.isOnline ? (
               <Wifi className="w-4 h-4 text-blue-500 shrink-0" />
             ) : (
@@ -1079,7 +1079,7 @@ export const PWAStatusSettingsCard: React.FC = () => {
             className={`p-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
               pwa.needRefresh
                 ? 'bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-100'
-                : 'bg-blue-50/70 dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                : 'bg-blue-50/70 dark:bg-[#0c0c0f] border border-blue-200/70 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
             }`}
           >
             <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -1089,7 +1089,7 @@ export const PWAStatusSettingsCard: React.FC = () => {
 
         {isDownloading && (
           <div className="space-y-1.5">
-            <div className="w-full h-2.5 rounded-full bg-blue-100 dark:bg-[#191f28] overflow-hidden border border-blue-200/70 dark:border-[#303947]">
+            <div className="w-full h-2.5 rounded-full bg-blue-100 dark:bg-[#0c0c0f] overflow-hidden border border-blue-200/70 dark:border-[#26262b]">
               <div
                 className="h-full rounded-full bg-emerald-500 transition-all duration-200"
                 style={{ width: `${Math.max(4, pwa.downloadProgress)}%` }}
@@ -1156,7 +1156,7 @@ export const PWAStatusSettingsCard: React.FC = () => {
               type="button"
               disabled={pwa.checking}
               onClick={() => void checkForInternalUpdate()}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a3340] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 cursor-pointer disabled:opacity-60 ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-50 dark:hover:bg-[#2a3340] border border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300 cursor-pointer disabled:opacity-60 ${
                 pwa.isInstalled ? 'sm:col-span-2' : ''
               }`}
             >
@@ -1192,9 +1192,9 @@ const PWAInstallGuideModal: React.FC<{ isIOS: boolean; onClose: () => void }> = 
   >
     <div
       onClick={(e) => e.stopPropagation()}
-      className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl animate-popover-in"
+      className="w-full max-w-sm bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl animate-popover-in"
     >
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-blue-100 dark:border-[#303947]">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-blue-100 dark:border-[#26262b]">
         <div className="flex items-center gap-2">
           <Smartphone className="w-4 h-4 text-blue-600 dark:text-blue-400" />
           <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">

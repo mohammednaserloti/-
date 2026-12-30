@@ -54,25 +54,34 @@ export const LongPressTooltip: React.FC<LongPressTooltipProps> = ({
         top: `${Math.round(top)}px`,
         width: `${Math.round(boxW)}px`,
       }}
-      className="fixed z-[260] rounded-2xl bg-[#111827] border border-orange-500/80 text-white shadow-2xl p-2.5 flex items-start gap-2.5"
+      className="fixed z-[260] rounded-2xl bg-white dark:bg-[#111827] border border-orange-400/90 dark:border-orange-500/80 text-slate-900 dark:text-white shadow-2xl p-2.5 flex items-start gap-2.5"
     >
-      <div className="w-12 h-10 rounded-xl bg-white border border-slate-600 p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
-        <AtsDeviceArtwork kind={tooltip.info.artworkKind} className="w-full h-full" />
+      <div className="w-12 h-10 rounded-xl bg-slate-50 dark:bg-white border border-slate-200 dark:border-slate-600 p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
+        {tooltip.info.imageUrl ? (
+          <img
+            src={tooltip.info.imageUrl}
+            alt={tooltip.info.fullNameAr}
+            draggable={false}
+            className="w-full h-full object-contain"
+          />
+        ) : (
+          <AtsDeviceArtwork kind={tooltip.info.artworkKind} className="w-full h-full" />
+        )}
       </div>
       <div className="flex-1 min-w-0">
-        <div className="text-[12px] font-extrabold leading-snug text-orange-300">
+        <div className="text-[12px] font-extrabold leading-snug text-orange-700 dark:text-orange-300">
           {tooltip.info.fullNameAr}
           {tooltip.info.enName && (
-            <span className="text-[10.5px] font-bold text-slate-300 ms-1" dir="ltr">
+            <span className="text-[10.5px] font-bold text-slate-500 dark:text-slate-300 ms-1" dir="ltr">
               ({tooltip.info.enName})
             </span>
           )}
         </div>
-        <div className="text-[10.5px] text-slate-200 leading-snug mt-0.5">
+        <div className="text-[10.5px] text-slate-700 dark:text-slate-200 leading-snug mt-0.5">
           {tooltip.info.functionAr}
         </div>
         {ratings && (
-          <div className="text-[10px] font-mono-tech font-bold text-sky-300 mt-1" dir="ltr">
+          <div className="text-[10px] font-mono-tech font-bold text-sky-700 dark:text-sky-300 mt-1" dir="ltr">
             {ratings}
           </div>
         )}
@@ -96,7 +105,7 @@ export const LongPressTooltip: React.FC<LongPressTooltipProps> = ({
           onClick={onDismiss}
           aria-label="إغلاق"
           title="إغلاق"
-          className="w-7 h-7 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+          className="w-7 h-7 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -121,11 +130,11 @@ export const ElementDetailsModal: React.FC<ElementDetailsModalProps> = ({ info, 
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#1e242e] border border-orange-200 dark:border-[#344052] shadow-2xl overflow-hidden"
+        className="w-full max-w-[min(95vw,440px)] max-h-[88vh] flex flex-col rounded-3xl bg-white dark:bg-[#1e242e] border border-orange-200 dark:border-[#344052] shadow-2xl overflow-hidden"
       >
-        <div className="p-3.5 bg-slate-900 text-white flex items-center justify-between gap-2">
+        <div className="p-3.5 bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <div className="text-[10.5px] font-bold text-orange-400">{info.categoryAr}</div>
+            <div className="text-[10.5px] font-bold text-orange-600 dark:text-orange-400">{info.categoryAr}</div>
             <div className="text-sm font-extrabold truncate">{info.fullNameAr}</div>
           </div>
           <button
@@ -133,15 +142,24 @@ export const ElementDetailsModal: React.FC<ElementDetailsModalProps> = ({ info, 
             onClick={onClose}
             aria-label="إغلاق"
             title="إغلاق"
-            className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center cursor-pointer shrink-0"
+            className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-white flex items-center justify-center cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
-          <div className="w-full h-36 rounded-2xl bg-[#0f172a] border border-slate-700 p-3 flex items-center justify-center">
-            <AtsDeviceArtwork kind={info.artworkKind} className="w-full h-full max-w-[200px]" />
+        <div className="p-4 space-y-3 overflow-y-auto flex-1 min-h-0">
+          <div className={`w-full ${info.imageUrl ? 'h-48 bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700' : 'h-36 bg-slate-100 dark:bg-[#0f172a] border-slate-200 dark:border-slate-700'} rounded-2xl border p-2 flex items-center justify-center overflow-hidden`}>
+            {info.imageUrl ? (
+              <img
+                src={info.imageUrl}
+                alt={info.fullNameAr}
+                draggable={false}
+                className="w-full h-full object-contain"
+              />
+            ) : (
+              <AtsDeviceArtwork kind={info.artworkKind} className="w-full h-full max-w-[200px]" />
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -155,45 +173,75 @@ export const ElementDetailsModal: React.FC<ElementDetailsModalProps> = ({ info, 
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            {info.voltageAr && (
-              <div className="rounded-xl bg-slate-100 dark:bg-[#151a22] p-2">
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">الجهد</div>
-                <div className="font-mono-tech font-extrabold text-sky-600 dark:text-sky-400" dir="ltr">
-                  {info.voltageAr}
-                </div>
-              </div>
-            )}
-            {info.currentAr && (
-              <div className="rounded-xl bg-slate-100 dark:bg-[#151a22] p-2">
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">التيار</div>
-                <div className="font-mono-tech font-extrabold text-amber-600 dark:text-amber-400">
-                  {info.currentAr}
-                </div>
-              </div>
-            )}
-            {info.powerAr && (
-              <div className="rounded-xl bg-slate-100 dark:bg-[#151a22] p-2">
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">القدرة</div>
-                <div className="font-mono-tech font-extrabold text-emerald-600 dark:text-emerald-400" dir="ltr">
-                  {info.powerAr}
-                </div>
-              </div>
-            )}
-            {info.extraSpecAr && (
-              <div className="rounded-xl bg-slate-100 dark:bg-[#151a22] p-2">
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">مواصفة</div>
-                <div className="font-extrabold text-violet-600 dark:text-violet-400">
-                  {info.extraSpecAr}
-                </div>
-              </div>
-            )}
-          </div>
+          {info.howItWorksAr && (
+            <div className="rounded-2xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-700/50 p-2.5 text-xs text-indigo-950 dark:text-indigo-100 space-y-1">
+              <div className="text-[10.5px] font-extrabold text-indigo-700 dark:text-indigo-300">طريقة العمل</div>
+              <p className="leading-relaxed font-semibold">{info.howItWorksAr}</p>
+            </div>
+          )}
 
-          {info.wiringAr && (
+          {(info.voltageAr || info.currentAr || info.powerAr || info.extraSpecAr) && (
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {info.voltageAr && (
+                <div className="rounded-xl bg-slate-100 dark:bg-[#151a22] p-2">
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">الجهد</div>
+                  <div className="font-mono-tech font-extrabold text-sky-600 dark:text-sky-400" dir="ltr">
+                    {info.voltageAr}
+                  </div>
+                </div>
+              )}
+              {info.currentAr && (
+                <div className="rounded-xl bg-slate-100 dark:bg-[#151a22] p-2">
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">التيار</div>
+                  <div className="font-mono-tech font-extrabold text-amber-600 dark:text-amber-400">
+                    {info.currentAr}
+                  </div>
+                </div>
+              )}
+              {info.powerAr && (
+                <div className="rounded-xl bg-slate-100 dark:bg-[#151a22] p-2">
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">القدرة</div>
+                  <div className="font-mono-tech font-extrabold text-emerald-600 dark:text-emerald-400" dir="ltr">
+                    {info.powerAr}
+                  </div>
+                </div>
+              )}
+              {info.extraSpecAr && (
+                <div className="rounded-xl bg-slate-100 dark:bg-[#151a22] p-2">
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">التصنيف / المواصفة</div>
+                  <div className="font-extrabold text-violet-600 dark:text-violet-400">
+                    {info.extraSpecAr}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {(info.wiringNotesAr || info.wiringAr) && (
             <div className="rounded-2xl bg-sky-50 dark:bg-sky-950/35 border border-sky-300/70 dark:border-sky-700/60 p-2.5 text-xs text-sky-950 dark:text-sky-100 space-y-1">
-              <div className="text-[10.5px] font-extrabold text-sky-700 dark:text-sky-300">طريقة الربط</div>
-              <p className="leading-relaxed font-semibold">{info.wiringAr}</p>
+              <div className="text-[10.5px] font-extrabold text-sky-700 dark:text-sky-300">طريقة الربط والتوصيل</div>
+              <p className="leading-relaxed font-semibold">{info.wiringNotesAr || info.wiringAr}</p>
+            </div>
+          )}
+
+          {info.pins && info.pins.length > 0 && (
+            <div className="rounded-2xl bg-slate-100 dark:bg-[#151a22] border border-slate-200 dark:border-[#2a3340] p-2.5 text-xs space-y-1.5">
+              <div className="text-[10.5px] font-extrabold text-slate-700 dark:text-slate-300">أطراف التوصيل</div>
+              <div className="space-y-1">
+                {info.pins.map((p, idx) => (
+                  <div key={`${p.pin}-${idx}`} className="flex items-start gap-2 text-[11px]">
+                    <span
+                      dir="ltr"
+                      className="shrink-0 px-1.5 py-0.5 rounded bg-white dark:bg-[#232b36] border border-slate-300 dark:border-slate-600 font-mono-tech font-extrabold text-sky-700 dark:text-sky-300"
+                    >
+                      {p.pin}
+                    </span>
+                    <span className="text-slate-700 dark:text-slate-200 font-semibold leading-snug pt-0.5">
+                      {p.desc}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

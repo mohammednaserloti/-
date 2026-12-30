@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Edit3,
+  Info,
   Maximize2,
   MousePointerClick,
+  RotateCw,
+  SlidersHorizontal,
   Trash2,
   X,
   ZoomIn,
@@ -21,8 +26,9 @@ import {
   WireColor,
 } from '../types/circuit';
 import { PAPER_DIMENSIONS } from '../utils/exportHelpers';
-import { usePinchZoom } from '../utils/usePinchZoom';
-import { getElementFullInfo, type ElementFullInfo } from '../data/elementNames';
+import { usePinchZoomToPoint } from '../utils/usePinchZoom';
+import { type ElementFullInfo } from '../data/elementNames';
+import { buildCatalogElementInfo } from './ComponentPalette';
 import { IecSymbolSvg } from './IecSymbolSvg';
 import {
   ElementDetailsModal,
@@ -34,9 +40,37 @@ import { RealisticDeviceSvg } from './RealisticDeviceSvg';
 import { DEVELOPER_NAME, getBrandingFooterText } from '../config/branding';
 
 const QUICK_COLORS = ['#facc15', '#ef4444', '#22c55e', '#38bdf8', '#f97316', '#f8fafc'];
-const COLORABLE_TYPES = new Set(['lamp', 'buzzer', 'pb_start', 'pb_stop', 'switch_spst']);
-const DESIGNER_ATTRIBUTION_BAR = getBrandingFooterText();
+const WIRE_COLOR_OPTIONS: { hex: WireColor; label: string }[] = [
+  { hex: '#dc2626', label: 'أحمر (L)' },
+  { hex: '#0284c7', label: 'أزرق (N)' },
+  { hex: '#92400e', label: 'بني (L1)' },
+  { hex: '#1e293b', label: 'أسود (L2)' },
+  { hex: '#64748b', label: 'رمادي (L3)' },
+  { hex: '#d97706', label: 'برتقالي (تحكم)' },
+];
+const WIRE_THICKNESS_OPTIONS: { width: number; label: string }[] = [
+  { width: 2, label: 'رفيع' },
+  { width: 3.5, label: 'وسط' },
+  { width: 5.5, label: 'سميك' },
+];
 const FRAME_PAD = 24;
+
+function rotatePoint(dx: number, dy: number, w: number, h: number, rot: 0 | 90 | 180 | 270 = 0) {
+  const cx = w / 2;
+  const cy = h / 2;
+  const rx = dx - cx;
+  const ry = dy - cy;
+  switch (rot) {
+    case 90:
+      return { dx: cx - ry, dy: cy + rx };
+    case 180:
+      return { dx: cx - rx, dy: cy - ry };
+    case 270:
+      return { dx: cx + ry, dy: cy - rx };
+    default:
+      return { dx, dy };
+  }
+}
 
 interface CircuitCanvasProps {
   sheetRef?: React.RefObject<HTMLDivElement | null>;
@@ -68,6 +102,7 @@ interface CircuitCanvasProps {
     toTermId: string
   ) => void;
   onDeleteWire: (wireId: string) => void;
+  onUpdateWire?: (wireId: string, patch: Partial<Wire>) => void;
   onUpdateComponent: (id: string, patch: Partial<PlacedComponent>) => void;
   onDeleteComponent: (id: string) => void;
   onDeleteMultipleComponents: (ids: string[]) => void;
@@ -75,9 +110,11 @@ interface CircuitCanvasProps {
   onDuplicateMultipleComponents: (ids: string[]) => void;
   onComponentInteractiveAction: (
     compId: string,
-    action: 'toggle' | 'press_down' | 'press_up' | 'reset' | 'test_trip'
+    action: 'toggle' | 'press' | 'release' | 'press_down' | 'press_up' | 'reset' | 'test_trip' | 'gang' | 'fan_up' | 'fan_down' | 'flip',
+    gangIndex?: number
   ) => void;
   onOpenTitleBlockSettings?: () => void;
+  onDismissOverlays?: () => void;
   fitTrigger?: number;
   isResidential?: boolean;
   viewportCenterRef?: React.MutableRefObject<{ x: number; y: number }>;
@@ -89,77 +126,65 @@ interface PendingWireStart {
   label: string;
   x: number;
   y: number;
+  nx: number;
+  ny: number;
 }
 
-function getCurvedWirePath(
+function getSmoothScrewWirePath(
   x1: number,
   y1: number,
+  nx1: number,
+  ny1: number,
   x2: number,
   y2: number,
+  nx2: number,
+  ny2: number,
   idxSeed: number
 ): string {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dist = Math.hypot(dx, dy);
-
   if (dist < 4) return `M ${x1} ${y1} L ${x2} ${y2}`;
 
-  const offset = ((idxSeed % 5) - 2) * 6;
-  const verticalBias = Math.max(36, Math.abs(dy) * 0.45);
-
-  if (Math.abs(dy) > 24) {
-    const cy1 = y1 + (dy >= 0 ? verticalBias : -verticalBias) + offset;
-    const cy2 = y2 - (dy >= 0 ? verticalBias : -verticalBias) + offset;
-    return `M ${x1} ${y1} C ${x1} ${cy1}, ${x2} ${cy2}, ${x2} ${y2}`;
-  }
-
-  const arcOffset = (dy >= 0 ? 34 : -34) + offset;
-  const mx = (x1 + x2) / 2;
-  return `M ${x1} ${y1} Q ${mx} ${y1 + arcOffset} ${x2} ${y2}`;
+  const stagger = ((idxSeed % 5) - 2) * 6;
+  const handleLen = Math.min(135, Math.max(38, dist * 0.42)) + Math.abs(stagger);
+  // Subtle natural sag perpendicular to chord so parallel wires never collapse
+  const c1x = x1 + nx1 * handleLen + (ny1 !== 0 ? stagger : 0);
+  const c1y = y1 + ny1 * handleLen + (nx1 !== 0 ? stagger : 0);
+  const c2x = x2 + nx2 * handleLen + (ny2 !== 0 ? stagger : 0);
+  const c2y = y2 + ny2 * handleLen + (nx2 !== 0 ? stagger : 0);
+  return `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`;
 }
 
-function getOrthogonalWirePath(
-  x1: number,
-  y1: number,
-  dy1: number,
-  x2: number,
-  y2: number,
-  dy2: number,
-  idxSeed: number
-): string {
-  const exit1Dir = dy1 === 0 ? -1 : 1;
-  const exit2Dir = dy2 === 0 ? -1 : 1;
-  const laneShift = ((idxSeed % 5) - 2) * 8;
-  const stubDist = 24 + Math.abs(laneShift);
-  const sy1 = y1 + exit1Dir * stubDist;
-  const sy2 = y2 + exit2Dir * stubDist;
+function getLocalExitNormal(
+  dx: number,
+  dy: number,
+  w: number,
+  h: number
+): { nx: number; ny: number } {
+  const rx = dx / Math.max(1, w);
+  const ry = dy / Math.max(1, h);
+  if (ry <= 0.28) return { nx: 0, ny: -1 };
+  if (ry >= 0.72) return { nx: 0, ny: 1 };
+  if (rx <= 0.22) return { nx: -1, ny: 0 };
+  if (rx >= 0.78) return { nx: 1, ny: 0 };
+  // Fall back to dominant direction from center
+  const cx = rx - 0.5;
+  const cy = ry - 0.5;
+  if (Math.abs(cy) >= Math.abs(cx)) return { nx: 0, ny: cy < 0 ? -1 : 1 };
+  return { nx: cx < 0 ? -1 : 1, ny: 0 };
+}
 
-  if (Math.abs(x1 - x2) < 4 && exit1Dir === 1 && exit2Dir === -1 && y2 > y1 + 10) {
-    return `M ${x1} ${y1} L ${x2} ${y2}`;
-  }
-
-  if (
-    (exit1Dir === 1 && exit2Dir === -1 && sy1 <= sy2) ||
-    (exit1Dir === -1 && exit2Dir === 1 && sy1 >= sy2)
-  ) {
-    const midY = Math.round(((sy1 + sy2) / 2 + laneShift) / 10) * 10;
-    return `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-  }
-
-  if (exit1Dir === exit2Dir && Math.abs(x2 - x1) >= 20) {
-    const busY =
-      exit1Dir === 1
-        ? Math.max(sy1, sy2) + Math.abs(laneShift)
-        : Math.min(sy1, sy2) - Math.abs(laneShift);
-    return `M ${x1} ${y1} L ${x1} ${busY} L ${x2} ${busY} L ${x2} ${y2}`;
-  }
-
-  const midX =
-    Math.abs(x2 - x1) >= 48
-      ? Math.round(((x1 + x2) / 2 + laneShift) / 10) * 10
-      : x1 + (idxSeed % 2 === 0 ? 54 : -54) + laneShift;
-
-  return `M ${x1} ${y1} L ${x1} ${sy1} L ${midX} ${sy1} L ${midX} ${sy2} L ${x2} ${sy2} L ${x2} ${y2}`;
+function rotateNormalVector(
+  nx: number,
+  ny: number,
+  rotationDeg: number
+): { nx: number; ny: number } {
+  const r = (((rotationDeg % 360) + 360) % 360);
+  if (r === 90) return { nx: -ny, ny: nx };
+  if (r === 180) return { nx: -nx, ny: -ny };
+  if (r === 270) return { nx: ny, ny: -nx };
+  return { nx, ny };
 }
 
 export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
@@ -187,6 +212,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onDropNewComponent,
   onAddWire,
   onDeleteWire,
+  onUpdateWire,
   onUpdateComponent,
   onDeleteComponent,
   onDeleteMultipleComponents,
@@ -194,6 +220,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onDuplicateMultipleComponents,
   onComponentInteractiveAction,
   onOpenTitleBlockSettings,
+  onDismissOverlays,
   fitTrigger = 0,
   isResidential = false,
   viewportCenterRef,
@@ -205,6 +232,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const [pointerWorld, setPointerWorld] = useState<{ x: number; y: number } | null>(null);
   const [longPressTooltip, setLongPressTooltip] = useState<ActiveTooltipState | null>(null);
   const [detailsInfo, setDetailsInfo] = useState<ElementFullInfo | null>(null);
+  const [popoverExpanded, setPopoverExpanded] = useState(false);
+  const [popoverTab, setPopoverTab] = useState<'control' | 'details'>('control');
   const longPressTimerRef = useRef<number | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -234,7 +263,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     viewportCenterRef.current = { x: centerX, y: centerY };
   }, [pan, zoom, innerW, innerH, viewportCenterRef]);
 
-  const pinchHandlers = usePinchZoom(zoom, setZoom, 0.25, 2.2);
+  const pinchHandlers = usePinchZoomToPoint(containerRef, zoom, setZoom, pan, setPan, 0.25, 2.2);
 
   const selectedComp = useMemo(
     () =>
@@ -255,6 +284,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     return s;
   }, [selectedComponentIds, selectedComponentId]);
 
+  const didDragRef = useRef(false);
   const dragStateRef = useRef<
     | {
         mode: 'component';
@@ -396,8 +426,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const getTerminalAbsPos = (comp: PlacedComponent, terminalId: string) => {
     const def = COMPONENT_CATALOG[comp.type];
     const t = def.terminals.find((term) => term.id === terminalId);
-    if (!t) return { x: comp.x, y: comp.y, dy: 0 };
-    return { x: comp.x + t.dx, y: comp.y + t.dy, dy: t.dy };
+    if (!t) return { x: comp.x, y: comp.y, dy: 0, nx: 0, ny: -1 };
+    const r = rotatePoint(t.dx, t.dy, def.width, def.height, comp.rotation ?? 0);
+    const localN = getLocalExitNormal(t.dx, t.dy, def.width, def.height);
+    const rotN = rotateNormalVector(localN.nx, localN.ny, comp.rotation ?? 0);
+    return { x: comp.x + r.dx, y: comp.y + r.dy, dy: r.dy, nx: rotN.nx, ny: rotN.ny };
   };
 
   const handleTerminalClick = (
@@ -406,7 +439,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     terminalId: string,
     termLabel: string,
     absX: number,
-    absY: number
+    absY: number,
+    nx = 0,
+    ny = -1
   ) => {
     e.stopPropagation();
     if (!pendingWire) {
@@ -416,13 +451,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         label: `${comp.label} (${termLabel})`,
         x: absX,
         y: absY,
+        nx,
+        ny,
       });
       setPointerWorld({ x: absX, y: absY });
       return;
     }
 
     if (pendingWire.componentId === comp.id && pendingWire.terminalId === terminalId) {
-      setPendingWire(null);
+      // Keep selection alive so user cancels explicitly with the X button
       return;
     }
 
@@ -434,10 +471,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (e.button !== 0) return;
     clearLongPress();
     setLongPressTooltip(null);
-    onSelectComponent(null);
-    onSelectComponents([]);
-    onSelectWire(null);
-    onSelectAnnotation(null);
+    // Keep pendingWire active when tapping/panning elsewhere in the workspace;
+    // user cancels wiring explicitly via the X button in the top bar.
+    if (!pendingWire) {
+      onSelectComponent(null);
+      onSelectComponents([]);
+      onSelectWire(null);
+      onSelectAnnotation(null);
+      onDismissOverlays?.();
+    }
+    didDragRef.current = false;
     dragStateRef.current = {
       mode: 'pan',
       startClientX: e.clientX,
@@ -462,17 +505,23 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (!drag) return;
 
     if (drag.mode === 'component') {
+      const dist = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
+      if (dist > 4) {
+        didDragRef.current = true;
+        clearLongPress();
+      }
       const dx = (e.clientX - drag.startClientX) / zoom;
       const dy = (e.clientY - drag.startClientY) / zoom;
-      if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) <= 6 && longPressTimerRef.current !== null) {
-        return;
-      }
-      const snappedX = Math.max(10, Math.min(innerW - 120, Math.round((drag.origX + dx) / 20) * 20));
-      const snappedY = Math.max(10, Math.min(innerH - 120, Math.round((drag.origY + dy) / 20) * 20));
+      const snappedX = Math.max(10, Math.min(innerW - 120, Math.round((drag.origX + dx) / 10) * 10));
+      const snappedY = Math.max(10, Math.min(innerH - 120, Math.round((drag.origY + dy) / 10) * 10));
       onMoveComponent(drag.id, snappedX, snappedY);
     } else if (drag.mode === 'multi_component') {
-      const dx = Math.round((e.clientX - drag.startClientX) / zoom / 20) * 20;
-      const dy = Math.round((e.clientY - drag.startClientY) / zoom / 20) * 20;
+      if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) > 4) {
+        didDragRef.current = true;
+        clearLongPress();
+      }
+      const dx = Math.round((e.clientX - drag.startClientX) / zoom / 10) * 10;
+      const dy = Math.round((e.clientY - drag.startClientY) / zoom / 10) * 10;
       onMoveMultipleComponents(
         drag.items.map((item) => ({
           id: item.id,
@@ -548,7 +597,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       }}
       className={`relative w-full h-full overflow-hidden touch-none select-none cursor-grab active:cursor-grabbing ${
         isResidential
-          ? 'bg-[#eef5ff] dark:bg-[#181c22]'
+          ? 'bg-[#eef5ff] dark:bg-[#000000]'
           : 'bg-[#e4ecf8] dark:bg-[#14181f]'
       } print:bg-white`}
     >
@@ -563,54 +612,106 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           <button
             type="button"
             onClick={() => setPendingWire(null)}
-            className="bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg text-xs flex items-center gap-1 cursor-pointer"
+            title="إلغاء تحديد السلك"
+            aria-label="إلغاء تحديد السلك"
+            className="bg-red-500 hover:bg-red-600 text-white px-2.5 py-1 rounded-lg text-xs flex items-center gap-1 cursor-pointer shadow"
           >
             <X className="w-3.5 h-3.5" />
+            <span>إلغاء</span>
           </button>
         </div>
       )}
 
-      {/* Selected Wire Floating Bar (Icon-only Delete) */}
-      {selectedWireId && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="export-exclude print:hidden absolute top-3 right-3 z-30 flex items-center gap-2 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] px-3 py-1.5 rounded-xl shadow-lg"
-        >
-          <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-            تم تحديد السلك
-          </span>
-          <button
-            type="button"
-            onClick={() => onDeleteWire(selectedWireId)}
-            title="حذف السلك"
-            aria-label="حذف السلك"
-            className="flex items-center justify-center p-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg cursor-pointer"
+      {/* Selected Wire Floating Bar (Color + Thickness + Delete) */}
+      {selectedWireId && !pendingWire && (() => {
+        const selWire = wires.find((w) => w.id === selectedWireId);
+        if (!selWire) return null;
+        const curW = selWire.strokeWidth ?? (viewMode === 'iec' ? 2.6 : 3.2);
+        return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="export-exclude print:hidden absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 bg-white/95 dark:bg-[#121215]/95 backdrop-blur-sm border border-blue-300 dark:border-[#26262b] px-2.5 py-1.5 rounded-xl shadow-xl max-w-[94%]"
           >
-            <Trash2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectWire(null)}
-            title="إلغاء التحديد"
-            className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-300 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+            {/* Color swatches */}
+            <div className="flex items-center gap-1">
+              {WIRE_COLOR_OPTIONS.map((wc) => (
+                <button
+                  key={wc.hex}
+                  type="button"
+                  title={wc.label}
+                  onClick={() => onUpdateWire?.(selWire.id, { color: wc.hex })}
+                  style={{ backgroundColor: wc.hex }}
+                  className={`w-4.5 h-4.5 rounded-full border cursor-pointer transition-transform ${
+                    selWire.color === wc.hex
+                      ? 'border-slate-900 dark:border-white scale-115 ring-2 ring-blue-500'
+                      : 'border-slate-300 dark:border-slate-600'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <span className="h-4 w-px bg-slate-200 dark:bg-[#2c2c32]" />
+
+            {/* Thickness selector */}
+            <div className="flex items-center gap-1">
+              {WIRE_THICKNESS_OPTIONS.map((opt) => {
+                const active = Math.abs(curW - opt.width) < 0.6;
+                return (
+                  <button
+                    key={opt.width}
+                    type="button"
+                    title={`سمك السلك: ${opt.label}`}
+                    onClick={() => onUpdateWire?.(selWire.id, { strokeWidth: opt.width })}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 border-blue-500 text-white'
+                        : 'bg-slate-50 dark:bg-[#0c0c0f] border-slate-200 dark:border-[#2c2c32] text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <span
+                      className="inline-block w-3.5 rounded-full bg-current"
+                      style={{ height: opt.width }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="h-4 w-px bg-slate-200 dark:bg-[#2c2c32]" />
+
+            <button
+              type="button"
+              onClick={() => onDeleteWire(selectedWireId)}
+              title="حذف السلك"
+              aria-label="حذف السلك"
+              className="flex items-center justify-center p-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectWire(null)}
+              title="إلغاء التحديد"
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Selected Text Annotation Floating Bar (Icon-only Delete) */}
       {selectedAnn && !pendingWire && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="export-exclude print:hidden absolute top-3 right-3 left-3 sm:left-auto z-30 flex flex-wrap items-center gap-2 bg-white/95 dark:bg-[#222831]/95 backdrop-blur-sm border border-blue-300 dark:border-[#303947] px-3 py-2 rounded-xl shadow-xl"
+          className="export-exclude print:hidden absolute top-3 right-3 left-3 sm:left-auto z-30 flex flex-wrap items-center gap-2 bg-white/95 dark:bg-[#121215]/95 backdrop-blur-sm border border-blue-300 dark:border-[#26262b] px-3 py-2 rounded-xl shadow-xl"
         >
           <input
             type="text"
             value={selectedAnn.text}
             onChange={(e) => onUpdateAnnotation(selectedAnn.id, { text: e.target.value })}
             placeholder="اكتب ملاحظة..."
-            className="px-2.5 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold text-slate-900 dark:text-white min-w-[140px]"
+            className="px-2.5 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-bold text-slate-900 dark:text-white min-w-[140px]"
           />
           <div className="flex items-center gap-1">
             {['#1e293b', '#dc2626', '#0284c7', '#15803d', '#d97706', '#f8fafc'].map((hex) => (
@@ -625,7 +726,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               />
             ))}
           </div>
-          <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-lg px-1.5 py-0.5 text-xs">
+          <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] rounded-lg px-1.5 py-0.5 text-xs">
             <button
               type="button"
               onClick={() =>
@@ -662,7 +763,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             type="button"
             onClick={() => onSelectAnnotation(null)}
             title="إلغاء التحديد"
-            className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-300 cursor-pointer"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -673,7 +774,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       {selectedComponentIds.length > 1 && !pendingWire && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="export-exclude print:hidden absolute top-3 right-3 z-30 flex items-center gap-2 bg-white/95 dark:bg-[#222831]/95 backdrop-blur-sm border border-blue-300 dark:border-[#303947] px-3 py-1.5 rounded-xl shadow-xl"
+          className="export-exclude print:hidden absolute top-3 right-3 z-30 flex items-center gap-2 bg-white/95 dark:bg-[#121215]/95 backdrop-blur-sm border border-blue-300 dark:border-[#26262b] px-3 py-1.5 rounded-xl shadow-xl"
         >
           <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300">
             تم تحديد {selectedComponentIds.length} عناصر
@@ -703,274 +804,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               onSelectComponent(null);
             }}
             title="إلغاء تحديد الكل"
-            className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-300 cursor-pointer"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Contextual Floating Bar for Single Selected Component (Icon-only Duplicate & Delete) */}
-      {selectedComp && !pendingWire && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="export-exclude print:hidden absolute top-3 right-3 left-3 sm:left-auto z-30 flex flex-wrap items-center gap-2 bg-white/95 dark:bg-[#222831]/95 backdrop-blur-sm border border-blue-300 dark:border-[#303947] px-3 py-1.5 rounded-xl shadow-xl"
-        >
-          <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300">
-            {COMPONENT_CATALOG[selectedComp.type].nameAr} ({selectedComp.label})
-          </span>
-
-          {['mcb_1p', 'mcb_2p', 'mcb_3p', 'mccb_3p', 'rccb', 'rcbo_1p', 'voltage_protector', 'fuse', 'overload'].includes(selectedComp.type) && (
-            <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-lg px-1.5 py-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      ratedAmps: Math.max(2, (selectedComp.settings.ratedAmps ?? 16) - (selectedComp.type === 'mccb_3p' ? 10 : 2)),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                -
-              </button>
-              <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white px-1">
-                {selectedComp.settings.ratedAmps ?? 16}A
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      ratedAmps: Math.min(selectedComp.type === 'mccb_3p' ? 250 : 100, (selectedComp.settings.ratedAmps ?? 16) + (selectedComp.type === 'mccb_3p' ? 10 : 2)),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                +
-              </button>
-            </div>
-          )}
-
-          {(selectedComp.type === 'lamp' || selectedComp.type === 'socket_outlet') && (
-            <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-lg px-1.5 py-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      powerWatts: Math.max(
-                        15,
-                        (selectedComp.settings.powerWatts ?? (selectedComp.type === 'socket_outlet' ? 1200 : 100)) -
-                          (selectedComp.type === 'socket_outlet' ? 100 : 25)
-                      ),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                -
-              </button>
-              <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white px-1">
-                {selectedComp.settings.powerWatts ?? (selectedComp.type === 'socket_outlet' ? 1200 : 100)}W
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      powerWatts: Math.min(
-                        3500,
-                        (selectedComp.settings.powerWatts ?? (selectedComp.type === 'socket_outlet' ? 1200 : 100)) +
-                          (selectedComp.type === 'socket_outlet' ? 100 : 25)
-                      ),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                +
-              </button>
-            </div>
-          )}
-
-          {(selectedComp.type === 'motor_1ph' ||
-            selectedComp.type === 'motor_3ph' ||
-            selectedComp.type === 'ind_socket_3ph') && (
-            <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-lg px-1.5 py-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      powerKw: Math.max(0.5, Number(((selectedComp.settings.powerKw ?? 4) - 0.5).toFixed(1))),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                -
-              </button>
-              <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white px-1">
-                {selectedComp.settings.powerKw ?? 4} kW
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      powerKw: Math.min(22, Number(((selectedComp.settings.powerKw ?? 4) + 0.5).toFixed(1))),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                +
-              </button>
-            </div>
-          )}
-
-          {selectedComp.type === 'timer' && (
-            <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-lg px-1.5 py-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      timerSec: Math.max(1, (selectedComp.settings.timerSec ?? 3) - 1),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                -
-              </button>
-              <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white px-1">
-                {selectedComp.settings.timerSec ?? 3}s
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      timerSec: Math.min(15, (selectedComp.settings.timerSec ?? 3) + 1),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                +
-              </button>
-            </div>
-          )}
-
-          {selectedComp.type === 'source_1ph' && (
-            <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-lg px-1.5 py-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      gridVoltage: Math.max(150, (selectedComp.settings.gridVoltage ?? 230) - 10),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                -
-              </button>
-              <span className="font-mono-tech font-extrabold text-blue-700 dark:text-blue-300 px-1">
-                {selectedComp.settings.gridVoltage ?? 230}V
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateComponent(selectedComp.id, {
-                    settings: {
-                      ...selectedComp.settings,
-                      gridVoltage: Math.min(275, (selectedComp.settings.gridVoltage ?? 230) + 10),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-[#2a3340] font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                +
-              </button>
-            </div>
-          )}
-
-          {COLORABLE_TYPES.has(selectedComp.type) && (
-            <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-lg px-1.5 py-1">
-              {QUICK_COLORS.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  title="تغيير اللون"
-                  onClick={() =>
-                    onUpdateComponent(selectedComp.id, {
-                      settings: { ...selectedComp.settings, color: hex },
-                    })
-                  }
-                  style={{ backgroundColor: hex }}
-                  className={`w-4 h-4 rounded-full border cursor-pointer ${
-                    selectedComp.settings.color === hex
-                      ? 'border-slate-900 dark:border-white scale-115 ring-2 ring-blue-500'
-                      : 'border-slate-400 dark:border-slate-600'
-                  }`}
-                />
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-center gap-1.5 mr-auto">
-            <button
-              type="button"
-              onClick={() => onDuplicateComponent(selectedComp.id)}
-              title="نسخ القطعة"
-              aria-label="نسخ القطعة"
-              className="flex items-center justify-center p-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer"
-            >
-              <Copy className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onDeleteComponent(selectedComp.id)}
-              title="حذف القطعة"
-              aria-label="حذف القطعة"
-              className="flex items-center justify-center p-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onSelectComponent(null);
-                onSelectComponents([]);
-              }}
-              title="إلغاء التحديد"
-              className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-700 dark:text-slate-300 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Single component options popover is rendered directly above the component inside the transformed sheet so it moves with it while dragging */}
 
       {/* Zoom & Paper Size Badge */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="export-exclude print:hidden absolute bottom-3 left-3 z-30 flex items-center gap-1 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#343e4d] rounded-xl p-1 shadow-lg"
+        className="export-exclude print:hidden absolute bottom-3 left-3 z-30 flex items-center gap-1 bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#2c2c32] rounded-xl p-1 shadow-lg"
       >
         <button
           type="button"
@@ -1014,7 +860,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       {/* Empty Canvas Prompt */}
       {components.length === 0 && (
         <div className="export-exclude print:hidden absolute inset-0 flex items-center justify-center pointer-events-none p-6 z-20">
-          <div className="bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#343e4d] rounded-2xl p-5 max-w-sm text-center shadow-lg">
+          <div className="bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#2c2c32] rounded-2xl p-5 max-w-sm text-center shadow-lg">
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
               {isResidential
                 ? 'مساحة الكهرباء المنزلية جاهزة'
@@ -1133,22 +979,34 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 }`
           }`}
         >
-          {/* SVG Wire Layer */}
-          <svg className="absolute inset-0 w-full h-full overflow-visible pointer-events-none">
-            {wires.map((w, idx) => {
+          {(() => {
+            const renderWireItem = (w: Wire, idx: number, isUnderlay: boolean) => {
               const fromComp = compMap.get(w.fromComponentId);
               const toComp = compMap.get(w.toComponentId);
               if (!fromComp || !toComp) return null;
 
+              const fromDef = COMPONENT_CATALOG[fromComp.type];
+              const toDef = COMPONENT_CATALOG[toComp.type];
+              const fromHiddenFront = Boolean(fromDef?.backImageUrl && !fromComp.state.showBack);
+              const toHiddenFront = Boolean(toDef?.backImageUrl && !toComp.state.showBack);
+              const belongsUnderlay = fromHiddenFront || toHiddenFront;
+              if (belongsUnderlay !== isUnderlay) return null;
+
               const p1 = getTerminalAbsPos(fromComp, w.fromTerminalId);
               const p2 = getTerminalAbsPos(toComp, w.toTerminalId);
-              const d =
-                viewMode === 'iec'
-                  ? getOrthogonalWirePath(p1.x, p1.y, p1.dy, p2.x, p2.y, p2.dy, idx)
-                  : getCurvedWirePath(p1.x, p1.y, p2.x, p2.y, idx);
+              const d = getSmoothScrewWirePath(
+                p1.x,
+                p1.y,
+                p1.nx,
+                p1.ny,
+                p2.x,
+                p2.y,
+                p2.nx,
+                p2.ny,
+                idx
+              );
 
               const wireSim = simulation.energizedWires[w.id];
-              const isSelected = selectedWireId === w.id;
               const isFaulted = faultWireIds.has(w.id);
               const isFlowing = simulation.isRunning && wireSim?.carryingCurrent && !isFaulted;
               const isEnergizedOnly = simulation.isRunning && wireSim?.energized && !isFlowing && !isFaulted;
@@ -1159,28 +1017,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 : w.color;
 
               return (
-                <g key={w.id} className="pointer-events-auto cursor-pointer">
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="transparent"
-                    strokeWidth="18"
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      onSelectWire(w.id);
-                      onSelectComponent(null);
-                      onSelectComponents([]);
-                      onSelectAnnotation(null);
-                    }}
-                  />
-                  {(isSelected || isFaulted) && (
+                <g key={w.id} className="pointer-events-none">
+                  {isFaulted && (
                     <path
                       d={d}
                       fill="none"
-                      stroke={isFaulted ? '#ef4444' : '#ea580c'}
+                      stroke="#ef4444"
                       strokeWidth="9"
-                      strokeLinecap={viewMode === 'iec' ? 'square' : 'round'}
-                      strokeLinejoin={viewMode === 'iec' ? 'miter' : 'round'}
+                      strokeLinecap="round"
                       opacity="0.35"
                     />
                   )}
@@ -1188,16 +1032,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     d={d}
                     fill="none"
                     stroke={baseStroke}
-                    strokeWidth={isSelected ? 4.5 : viewMode === 'iec' ? 2.8 : 3.2}
-                    strokeLinecap={viewMode === 'iec' ? 'square' : 'round'}
-                    strokeLinejoin={viewMode === 'iec' ? 'miter' : 'round'}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      onSelectWire(w.id);
-                      onSelectComponent(null);
-                      onSelectComponents([]);
-                      onSelectAnnotation(null);
-                    }}
+                    strokeWidth={w.strokeWidth ?? (viewMode === 'iec' ? 2.6 : 3.2)}
+                    strokeLinecap="round"
                   />
                   {isEnergizedOnly && (
                     <path
@@ -1205,8 +1041,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       fill="none"
                       stroke={wireSim?.phaseTag === 'N' ? '#0284c7' : '#f59e0b'}
                       strokeWidth="5"
-                      strokeLinecap={viewMode === 'iec' ? 'square' : 'round'}
-                      opacity="0.35"
+                      strokeLinecap="round"
+                      opacity="0.32"
                     />
                   )}
                   {isFlowing && (
@@ -1215,29 +1051,52 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       fill="none"
                       stroke={wireSim?.phaseTag === 'N' ? '#38bdf8' : '#facc15'}
                       strokeWidth="3.2"
-                      strokeLinecap={viewMode === 'iec' ? 'square' : 'round'}
+                      strokeLinecap="round"
                       className={wireSim?.phaseTag === 'N' ? 'wire-flow-neutral' : 'wire-flow-active'}
                     />
                   )}
+                  {/* Tiny lug point right on the real screw center */}
+                  <circle cx={p1.x} cy={p1.y} r="3.2" fill={baseStroke} opacity="0.92" />
+                  <circle cx={p2.x} cy={p2.y} r="3.2" fill={baseStroke} opacity="0.92" />
                 </g>
               );
-            })}
+            };
 
-            {pendingWire && pointerWorld && (
-              <path
-                d={
-                  viewMode === 'iec'
-                    ? `M ${pendingWire.x} ${pendingWire.y} L ${pendingWire.x} ${pointerWorld.y} L ${pointerWorld.x} ${pointerWorld.y}`
-                    : getCurvedWirePath(pendingWire.x, pendingWire.y, pointerWorld.x, pointerWorld.y, 0)
-                }
-                fill="none"
-                stroke={activeWireColor}
-                strokeWidth="3"
-                strokeDasharray="6 4"
-                opacity="0.85"
-              />
-            )}
-          </svg>
+            return (
+              <>
+                {/* Underlay SVG Wire Layer: wires behind front-facing switches (only the part behind the switch is occluded) */}
+                <svg className="absolute inset-0 w-full h-full overflow-visible pointer-events-none z-[5]">
+                  {wires.map((w, idx) => renderWireItem(w, idx, true))}
+                </svg>
+
+                {/* Overlay SVG Wire Layer: smooth real-world wires connecting directly to screw centers */}
+                <svg className="absolute inset-0 w-full h-full overflow-visible pointer-events-none z-[15]">
+                  {wires.map((w, idx) => renderWireItem(w, idx, false))}
+
+                  {pendingWire && pointerWorld && (
+                    <path
+                      d={getSmoothScrewWirePath(
+                        pendingWire.x,
+                        pendingWire.y,
+                        pendingWire.nx,
+                        pendingWire.ny,
+                        pointerWorld.x,
+                        pointerWorld.y,
+                        -pendingWire.nx,
+                        -pendingWire.ny,
+                        0
+                      )}
+                      fill="none"
+                      stroke={activeWireColor}
+                      strokeWidth="3"
+                      strokeDasharray="6 4"
+                      opacity="0.85"
+                    />
+                  )}
+                </svg>
+              </>
+            );
+          })()}
 
           {/* Component Nodes */}
           {components.map((comp) => {
@@ -1260,6 +1119,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 }}
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  setPendingWire(null);
+                  didDragRef.current = false;
                   onSelectWire(null);
                   onSelectAnnotation(null);
                   setLongPressTooltip(null);
@@ -1275,12 +1136,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       // ignore
                     }
                     setLongPressTooltip({
-                      info: getElementFullInfo(comp.type, {
-                        ratedAmps: comp.settings?.ratedAmps,
-                        voltage: comp.settings?.gridVoltage,
-                        powerWatts: comp.settings?.powerWatts,
-                        delaySec: comp.settings?.timerSec,
-                      }),
+                      info: buildCatalogElementInfo(comp.type),
                       clientX: lpX,
                       clientY: lpY,
                     });
@@ -1311,16 +1167,26 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   }
                 }}
                 onContextMenu={(e) => e.preventDefault()}
-                className={`absolute cursor-move transition-shadow rounded-xl ${
+                className={`absolute z-[12] cursor-move transition-shadow rounded-xl ${
                   isFaulted
                     ? 'ring-3 ring-red-500 shadow-lg shadow-red-900/40'
                     : isSelected
-                    ? 'ring-2 ring-blue-500 shadow-lg shadow-blue-900/30'
+                    ? viewMode === 'iec'
+                      ? 'ring-2 ring-blue-500/80'
+                      : 'ring-2 ring-blue-500 shadow-lg shadow-blue-900/30'
+                    : viewMode === 'iec'
+                    ? ''
                     : 'hover:ring-1 hover:ring-blue-400/70'
                 }`}
               >
                 <div className="absolute -top-6 right-1 left-1 flex items-center justify-between pointer-events-none">
-                  <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] px-2 py-0.5 rounded shadow-xs truncate">
+                  <span
+                    className={`text-xs font-extrabold truncate ${
+                      viewMode === 'iec'
+                        ? 'text-slate-900 dark:text-slate-100 bg-transparent px-0.5'
+                        : 'text-slate-900 dark:text-slate-100 bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#26262b] px-2 py-0.5 rounded shadow-xs'
+                    }`}
+                  >
                     {comp.label}
                   </span>
                   {isFaulted && (
@@ -1331,92 +1197,200 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   )}
                 </div>
 
-                {viewMode === 'realistic' ? (
-                  <RealisticDeviceSvg
-                    component={comp}
-                    coilEnergized={coilEnergized}
-                    lampState={lampState}
-                    motorState={motorState}
-                    protectorState={simulation.protectorStates[comp.id]}
-                    phaseRelayState={simulation.phaseRelayStates[comp.id]}
-                    buzzerState={simulation.buzzerStates[comp.id]}
-                    socketState={simulation.socketStates[comp.id]}
-                    indSocketState={simulation.indSocketStates[comp.id]}
-                    meterState={simulation.meterStates[comp.id]}
-                    isSimRunning={simulation.isRunning}
-                    onInteractiveAction={(_, action) => onComponentInteractiveAction(comp.id, action)}
-                  />
-                ) : (
-                  <IecSymbolSvg
-                    component={comp}
-                    coilEnergized={coilEnergized}
-                    lampState={lampState}
-                    motorState={motorState}
-                    protectorState={simulation.protectorStates[comp.id]}
-                    phaseRelayState={simulation.phaseRelayStates[comp.id]}
-                    buzzerState={simulation.buzzerStates[comp.id]}
-                    socketState={simulation.socketStates[comp.id]}
-                    indSocketState={simulation.indSocketStates[comp.id]}
-                    meterState={simulation.meterStates[comp.id]}
-                    isSimRunning={simulation.isRunning}
-                    onInteractiveAction={(_, action) => onComponentInteractiveAction(comp.id, action)}
-                  />
-                )}
+                <div
+                  className="w-full h-full transition-transform duration-150"
+                  style={{ transform: `rotate(${comp.rotation ?? 0}deg)` }}
+                >
+                  {viewMode === 'realistic' ? (
+                    <RealisticDeviceSvg
+                      component={comp}
+                      coilEnergized={coilEnergized}
+                      lampState={lampState}
+                      motorState={motorState}
+                      protectorState={simulation.protectorStates[comp.id]}
+                      phaseRelayState={simulation.phaseRelayStates[comp.id]}
+                      buzzerState={simulation.buzzerStates[comp.id]}
+                      socketState={simulation.socketStates[comp.id]}
+                      indSocketState={simulation.indSocketStates[comp.id]}
+                      meterState={simulation.meterStates[comp.id]}
+                      isSimRunning={simulation.isRunning}
+                      onInteractiveAction={(_, action, gangIndex) => {
+                        if (didDragRef.current && (action === 'toggle' || action === 'reset' || action === 'test_trip' || action === 'gang')) {
+                          didDragRef.current = false;
+                          return;
+                        }
+                        if (action === 'trip_test') {
+                          onComponentInteractiveAction(comp.id, 'test_trip', gangIndex);
+                        } else {
+                          onComponentInteractiveAction(comp.id, action, gangIndex);
+                        }
+                      }}
+                      onUpdateSettings={(id, patch) => {
+                        const target = compMap.get(id);
+                        if (!target) return;
+                        onUpdateComponent(id, { settings: { ...target.settings, ...patch } });
+                      }}
+                    />
+                  ) : (
+                    <IecSymbolSvg
+                      component={comp}
+                      coilEnergized={coilEnergized}
+                      lampState={lampState}
+                      motorState={motorState}
+                      protectorState={simulation.protectorStates[comp.id]}
+                      phaseRelayState={simulation.phaseRelayStates[comp.id]}
+                      buzzerState={simulation.buzzerStates[comp.id]}
+                      socketState={simulation.socketStates[comp.id]}
+                      indSocketState={simulation.indSocketStates[comp.id]}
+                      meterState={simulation.meterStates[comp.id]}
+                      isSimRunning={simulation.isRunning}
+                      onInteractiveAction={(_, action, gangIndex) => {
+                        if (didDragRef.current && (action === 'toggle' || action === 'reset' || action === 'test_trip' || action === 'gang')) {
+                          didDragRef.current = false;
+                          return;
+                        }
+                        if (action === 'trip_test') {
+                          onComponentInteractiveAction(comp.id, 'test_trip', gangIndex);
+                        } else {
+                          onComponentInteractiveAction(comp.id, action, gangIndex);
+                        }
+                      }}
+                    />
+                  )}
+                </div>
 
-                {/* Interactive Terminal Pins */}
-                {def.terminals.map((term) => {
-                  const isPendingStart =
-                    pendingWire?.componentId === comp.id && pendingWire?.terminalId === term.id;
-                  const pots = simulation.netPotentials[`${comp.id}:${term.id}`] ?? [];
-                  const isLiveTerm = simulation.isRunning && pots.length > 0;
-                  const phaseColor =
-                    pots[0]?.phaseTag === 'N'
-                      ? 'bg-sky-500 border-sky-300'
-                      : isLiveTerm
-                      ? 'bg-amber-400 border-red-500'
-                      : term.role === 'neutral'
-                      ? 'bg-sky-800 border-sky-400'
-                      : 'bg-slate-700 border-slate-300';
+                {/* Pure invisible screw-center hit targets aligned strictly with real device screws */}
+                {(!def.backImageUrl || comp.state.showBack || Boolean(pendingWire)) &&
+                  def.terminals.map((term) => {
+                    const rotPt = rotatePoint(term.dx, term.dy, def.width, def.height, comp.rotation ?? 0);
+                    const localN = getLocalExitNormal(term.dx, term.dy, def.width, def.height);
+                    const rotN = rotateNormalVector(localN.nx, localN.ny, comp.rotation ?? 0);
+                    const isPendingStart =
+                      pendingWire?.componentId === comp.id && pendingWire?.terminalId === term.id;
+                    const isBackLocked = Boolean(def.backImageUrl && !comp.state.showBack);
 
-                  return (
-                    <button
-                      key={term.id}
-                      type="button"
-                      title={`${term.label}: ${term.hintAr}`}
-                      style={{ left: term.dx, top: term.dy }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) =>
-                        handleTerminalClick(
-                          e,
-                          comp,
-                          term.id,
-                          term.label,
-                          comp.x + term.dx,
-                          comp.y + term.dy
-                        )
-                      }
-                      className="group absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center cursor-crosshair z-20"
-                    >
-                      <span
-                        className={`w-3.5 h-3.5 rounded-full border-2 transition-transform group-hover:scale-125 ${
-                          isPendingStart
-                            ? 'bg-blue-500 border-white ring-4 ring-blue-400/60 scale-125'
-                            : phaseColor
-                        }`}
-                      />
-                      <span
-                        className={`absolute pointer-events-none text-[10px] font-mono-tech font-bold px-1 rounded bg-white/95 dark:bg-[#222831]/95 text-slate-900 dark:text-slate-200 border border-blue-200 dark:border-[#303947] ${
-                          term.dy === 0 ? '-top-3.5' : 'top-4'
-                        }`}
+                    // If switch/socket is showing front view, keep rear screw targets hidden until flipped
+                    if (isBackLocked) return null;
+
+                    return (
+                      <button
+                        key={term.id}
+                        type="button"
+                        title={`${term.label}: ${term.hintAr}`}
+                        aria-label={`نقطة توصيل ${term.label}`}
+                        style={{ left: rotPt.dx, top: rotPt.dy }}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) =>
+                          handleTerminalClick(
+                            e,
+                            comp,
+                            term.id,
+                            term.label,
+                            comp.x + rotPt.dx,
+                            comp.y + rotPt.dy,
+                            rotN.nx,
+                            rotN.ny
+                          )
+                        }
+                        className="group absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center cursor-crosshair z-[25] rounded-full bg-transparent"
                       >
-                        {term.label}
-                      </span>
-                    </button>
-                  );
-                })}
+                        {isPendingStart && (
+                          <span className="absolute w-5 h-5 rounded-full border-2 border-blue-400 bg-blue-500/30 animate-pulse pointer-events-none" />
+                        )}
+                      </button>
+                    );
+                  })}
               </div>
             );
           })}
+
+          {/* Selected Component Options Popover — anchored near element with Delete/Copy/Rotate/Details/Expand Arrow */}
+          {selectedComp && !pendingWire && (() => {
+            const def = COMPONENT_CATALOG[selectedComp.type];
+            const st = selectedComp.state;
+            const kind = def.interactiveKind;
+            const invScale = Math.min(1.7, Math.max(0.85, 1 / Math.max(0.45, zoom)));
+            const elInfo = buildCatalogElementInfo(selectedComp.type);
+            const nextRot = ((((selectedComp.rotation ?? 0) + 90) % 360) as 0 | 90 | 180 | 270);
+
+            return (
+              <div
+                dir="rtl"
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  left: selectedComp.x + def.width / 2,
+                  top: Math.max(6, selectedComp.y - 26),
+                  transform: `translate(-50%, -100%) scale(${invScale})`,
+                  transformOrigin: 'center bottom',
+                }}
+                className="export-exclude print:hidden absolute z-40 flex flex-col items-stretch bg-white/98 dark:bg-[#121215]/98 backdrop-blur-sm border border-blue-400 dark:border-blue-500/70 rounded-2xl shadow-2xl overflow-hidden min-w-[230px]"
+              >
+                {/* Compact Action Row */}
+                <div className="flex items-center gap-1 px-2 py-1.5 whitespace-nowrap">
+                  <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-300 max-w-[96px] truncate pl-1">
+                    {selectedComp.label}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => onUpdateComponent(selectedComp.id, { rotation: nextRot })}
+                    title="تدوير 90°"
+                    aria-label="تدوير"
+                    className="p-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDuplicateComponent(selectedComp.id)}
+                    title="نسخ"
+                    aria-label="نسخ"
+                    className="p-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteComponent(selectedComp.id)}
+                    title="حذف"
+                    aria-label="حذف"
+                    className="p-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPopoverExpanded((p) => !p)}
+                    title={popoverExpanded ? 'إخفاء القائمة' : 'التحكم والتفاصيل'}
+                    aria-label="التحكم والتفاصيل"
+                    className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                      popoverExpanded
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-100 dark:bg-[#1e242e] text-slate-800 dark:text-slate-200 hover:bg-amber-100 dark:hover:bg-amber-900/40'
+                    }`}
+                  >
+                    {popoverExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPopoverExpanded(false);
+                      onSelectComponent(null);
+                      onSelectComponents([]);
+                    }}
+                    title="إغلاق"
+                    className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Canvas Text Annotations */}
           {annotations.map((ann) => {
@@ -1446,10 +1420,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     origY: ann.y,
                   };
                 }}
-                className={`absolute px-2.5 py-1 rounded-lg bg-white/95 dark:bg-[#222831]/95 border font-extrabold cursor-move select-none shadow-xs ${
+                className={`absolute px-2.5 py-1 rounded-lg bg-white/95 dark:bg-[#121215]/95 border font-extrabold cursor-move select-none shadow-xs ${
                   isSel
                     ? 'border-blue-500 ring-2 ring-blue-400/60'
-                    : 'border-blue-200/80 dark:border-[#303947]'
+                    : 'border-blue-200/80 dark:border-[#26262b]'
                 }`}
               >
                 {ann.text}
@@ -1575,12 +1549,325 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
               {/* Designer Attribution Footer */}
               <div className="bg-blue-950 dark:bg-slate-900 text-white px-2.5 py-1 text-center font-bold text-[10px] tracking-wide">
-                {DESIGNER_ATTRIBUTION_BAR}
+                {getBrandingFooterText()}
               </div>
             </div>
           )}
         </div>
       </div>
+
+      {/* Viewport-fitted Control & Details Drawer — stays cleanly inside the screen at ANY zoom level */}
+      {selectedComp && popoverExpanded && !pendingWire && (() => {
+        const def = COMPONENT_CATALOG[selectedComp.type];
+        const st = selectedComp.state;
+        const kind = def.interactiveKind;
+        const elInfo = buildCatalogElementInfo(selectedComp.type);
+
+        return (
+          <div
+            dir="rtl"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="export-exclude print:hidden fixed sm:absolute bottom-3 left-1/2 -translate-x-1/2 z-50 w-[min(94vw,360px)] max-h-[min(60vh,410px)] flex flex-col rounded-2xl border border-blue-400/80 dark:border-blue-500/70 bg-white/98 dark:bg-[#121215]/98 backdrop-blur-md shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-200 dark:border-[#242c38] bg-slate-50 dark:bg-[#0b0f16] shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300 truncate">
+                  {selectedComp.label}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPopoverTab('control')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                    popoverTab === 'control'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>التحكم</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPopoverTab('details')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                    popoverTab === 'details'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  <span>التفاصيل</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPopoverExpanded(false)}
+                  aria-label="إغلاق القائمة"
+                  className="p-1 rounded-lg bg-slate-200/80 dark:bg-[#1e242e] text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {popoverTab === 'control' ? (
+              <div className="p-3 space-y-2.5 overflow-y-auto text-[11.5px]">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-500 shrink-0">الاسم:</span>
+                  <input
+                    type="text"
+                    value={selectedComp.label}
+                    onChange={(e) => onUpdateComponent(selectedComp.id, { label: e.target.value })}
+                    className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-[#181e29] border border-slate-200 dark:border-[#2a3340] text-[11.5px] font-bold text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                {def.backImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => onComponentInteractiveAction(selectedComp.id, 'flip')}
+                    className="w-full py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold cursor-pointer"
+                  >
+                    {st.showBack ? 'إظهار الوجه الأمامي' : 'قلب للخلف (إظهار براغي التوصيل)'}
+                  </button>
+                )}
+
+                {(kind === 'breaker' || kind === 'rcd') && (
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onComponentInteractiveAction(selectedComp.id, st.tripped ? 'reset' : 'toggle')}
+                      className={`flex-1 py-1.5 px-2 rounded-lg font-extrabold cursor-pointer ${
+                        st.tripped
+                          ? 'bg-amber-500 text-slate-950'
+                          : st.closed !== false
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-700 text-white'
+                      }`}
+                    >
+                      {st.tripped ? 'إعادة ضبط (RESET)' : st.closed !== false ? 'شغال (ON) — إطفاء' : 'مطفي (OFF) — تشغيل'}
+                    </button>
+                    {kind === 'rcd' && (
+                      <button
+                        type="button"
+                        onClick={() => onComponentInteractiveAction(selectedComp.id, 'test_trip')}
+                        className="py-1.5 px-2.5 rounded-lg bg-rose-600 text-white font-extrabold cursor-pointer"
+                      >
+                        فحص TEST
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {(kind === 'gang_1w' || kind === 'gang_2w') && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {Array.from({ length: def.gangCount ?? 1 }).map((_, gi) => {
+                      const gOn = Boolean(st.gangs?.[gi] ?? st.closed);
+                      return (
+                        <button
+                          key={gi}
+                          type="button"
+                          onClick={() => onComponentInteractiveAction(selectedComp.id, 'gang', gi)}
+                          className={`py-1.5 px-2 rounded-lg font-extrabold border cursor-pointer ${
+                            gOn
+                              ? 'bg-emerald-600 border-emerald-400 text-white'
+                              : 'bg-slate-50 dark:bg-[#141923] border-slate-300 dark:border-[#344052] text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          مفتاح {gi + 1}: {gOn ? 'ON' : 'OFF'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {kind === 'fan_reg' && (
+                  <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#141923] border border-slate-200 dark:border-[#2a3340] rounded-lg p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onComponentInteractiveAction(selectedComp.id, 'fan_down')}
+                      className="w-8 h-8 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white font-black cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <span className="font-extrabold text-blue-700 dark:text-blue-300">
+                      السرعة: {st.fanSpeed ?? 0} / 5
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onComponentInteractiveAction(selectedComp.id, 'fan_up')}
+                      className="w-8 h-8 rounded bg-blue-600 text-white font-black cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
+
+                {(kind === 'socket_sw' || kind === 'dp_switch' || kind === 'power_supply_ac' || kind === 'power_supply_dc') && (
+                  <button
+                    type="button"
+                    onClick={() => onComponentInteractiveAction(selectedComp.id, 'toggle')}
+                    className={`w-full py-1.5 rounded-lg font-extrabold cursor-pointer ${
+                      st.closed !== false ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-white'
+                    }`}
+                  >
+                    {st.closed !== false ? 'الحالة: شغال (ON)' : 'الحالة: مطفي (OFF)'}
+                  </button>
+                )}
+
+                {(kind === 'push_no' || kind === 'push_nc' || kind === 'e_stop') && (
+                  <button
+                    type="button"
+                    onClick={() => onComponentInteractiveAction(selectedComp.id, 'toggle')}
+                    className={`w-full py-1.5 rounded-lg font-extrabold cursor-pointer ${
+                      st.pressed ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    {st.pressed ? 'مضغوط (تحرير)' : 'اضغط للتجربة'}
+                  </button>
+                )}
+
+                {(kind === 'contactor' || kind === 'relay' || kind === 'timer' || kind === 'overload') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onComponentInteractiveAction(
+                        selectedComp.id,
+                        kind === 'overload' && st.tripped ? 'reset' : 'toggle'
+                      )
+                    }
+                    className={`w-full py-1.5 rounded-lg font-extrabold cursor-pointer ${
+                      kind === 'overload'
+                        ? st.tripped
+                          ? 'bg-red-600 text-white'
+                          : 'bg-emerald-600 text-white'
+                        : st.energized
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-700 text-white'
+                    }`}
+                  >
+                    {kind === 'overload'
+                      ? st.tripped
+                        ? 'مفصول Overload — Reset'
+                        : 'سليم — محاكاة فصل'
+                      : st.energized
+                      ? 'مفعّل — إيقاف'
+                      : 'تفعيل يدوي للتجربة'}
+                  </button>
+                )}
+
+                {def.category === 'sources' && (
+                  <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#141923] border border-slate-200 dark:border-[#2a3340] rounded-lg px-2.5 py-1.5">
+                    <span className="font-bold text-slate-700 dark:text-slate-300">الجهد</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateComponent(selectedComp.id, {
+                            settings: {
+                              ...selectedComp.settings,
+                              gridVoltage: Math.max(12, (selectedComp.settings.gridVoltage ?? (def.sourceKind === 'dc' ? 24 : 220)) - (def.sourceKind === 'dc' ? 3 : 10)),
+                            },
+                          })
+                        }
+                        className="w-7 h-7 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white font-black cursor-pointer"
+                      >
+                        -
+                      </button>
+                      <span className="font-mono-tech font-extrabold text-blue-600 dark:text-blue-400">
+                        {selectedComp.settings.gridVoltage ?? (def.sourceKind === 'dc' ? 24 : 220)}V
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateComponent(selectedComp.id, {
+                            settings: {
+                              ...selectedComp.settings,
+                              gridVoltage: Math.min(def.sourceKind === 'dc' ? 30 : 400, (selectedComp.settings.gridVoltage ?? (def.sourceKind === 'dc' ? 24 : 220)) + (def.sourceKind === 'dc' ? 3 : 10)),
+                            },
+                          })
+                        }
+                        className="w-7 h-7 rounded bg-blue-600 text-white font-black cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {def.isLoad && (
+                  <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#141923] border border-slate-200 dark:border-[#2a3340] rounded-lg px-2.5 py-1.5">
+                    <span className="font-bold text-slate-700 dark:text-slate-300">القدرة</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateComponent(selectedComp.id, {
+                            settings: {
+                              ...selectedComp.settings,
+                              powerWatts: Math.max(20, (selectedComp.settings.powerWatts ?? 500) - 50),
+                            },
+                          })
+                        }
+                        className="w-7 h-7 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white font-black cursor-pointer"
+                      >
+                        -
+                      </button>
+                      <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white">
+                        {selectedComp.settings.powerWatts ?? 500}W
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateComponent(selectedComp.id, {
+                            settings: {
+                              ...selectedComp.settings,
+                              powerWatts: Math.min(15000, (selectedComp.settings.powerWatts ?? 500) + 50),
+                            },
+                          })
+                        }
+                        className="w-7 h-7 rounded bg-blue-600 text-white font-black cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-3 space-y-2 overflow-y-auto text-[11.5px] leading-relaxed">
+                <div className="font-extrabold text-slate-900 dark:text-white">{elInfo.fullNameAr}</div>
+                {elInfo.enName && (
+                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400 font-mono-tech" dir="ltr">
+                    {elInfo.enName}
+                  </div>
+                )}
+                <p className="text-slate-700 dark:text-slate-200">{elInfo.functionAr}</p>
+                {elInfo.howItWorksAr && (
+                  <div className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/35 text-indigo-950 dark:text-indigo-100">
+                    <span className="font-extrabold block text-[10px] text-indigo-700 dark:text-indigo-300">طريقة العمل:</span>
+                    {elInfo.howItWorksAr}
+                  </div>
+                )}
+                {elInfo.wiringNotesAr && (
+                  <div className="p-2 rounded-lg bg-sky-50 dark:bg-sky-950/35 text-sky-950 dark:text-sky-100">
+                    <span className="font-extrabold block text-[10px] text-sky-700 dark:text-sky-300">طريقة الربط:</span>
+                    {elInfo.wiringNotesAr}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDetailsInfo(elInfo)}
+                  className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-extrabold cursor-pointer"
+                >
+                  فتح الشرح الكامل والأطراف
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       <LongPressTooltip
         tooltip={longPressTooltip}

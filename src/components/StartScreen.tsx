@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   Bell,
@@ -8,6 +9,7 @@ import {
   Camera,
   Check,
   ChevronLeft,
+  ChevronRight,
   Clock,
   Cpu,
   Download,
@@ -23,6 +25,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  MessageCircle,
   Moon,
   Move,
   Package,
@@ -51,11 +54,17 @@ import {
   NativeGoogleAuthConfigError,
   signInWithGoogleViaBrowser,
 } from '../firebase';
+import { submitSupportMessage } from '../services/firestoreMarketplace';
 import { EXERCISES } from '../data/exercises';
 import { LearnElectricityView, LearnViewMode } from './LearnElectricityView';
-import { ATS_TEMPLATES } from '../data/atsPresets';
+import { ToggleSwitch } from './ToggleSwitch';
 import { PLC_EXERCISES } from '../data/plcExercises';
 import { PLC_GUIDED_STAGES } from '../data/plcGuidedStages';
+import {
+  CLASSIC_CONTROL_PRESET_CATEGORIES,
+  CLASSIC_CONTROL_PRESETS,
+} from '../classicControl/presets';
+import { CCPresetCategory } from '../classicControl/types';
 import { SOLAR_BUILDER_EXAMPLES } from '../data/solarPresets';
 import {
   AppSectionId,
@@ -108,14 +117,13 @@ export type { BottomNavTab };
 
 const SECTION_ORDER_STORAGE_KEY = 'electrician_section_order_v1';
 
-export type CircuitBranchId = 'residential' | 'industrial' | 'panel';
+export type CircuitBranchId = 'residential' | 'industrial';
 
 export interface StartLaunchAction {
   section: AppSectionId;
-  mode: 'new' | 'example' | 'saved' | 'plc_course' | 'solar_calc' | 'resume';
+  mode: 'new' | 'example' | 'saved' | 'plc_course' | 'solar_calc' | 'phase_balancer' | 'resume';
   exampleId?: string;
   plcStageId?: string;
-  panelPresetId?: string;
   circuitCategory?: 'residential' | 'industrial';
   savedProject?: SavedProjectMeta;
 }
@@ -129,6 +137,7 @@ interface StartScreenProps {
   onSetShowPlcHub: (open: boolean) => void;
   showSolarHub: boolean;
   onSetShowSolarHub: (open: boolean) => void;
+  homeResetNonce?: number;
   initialCircuitBranch?: CircuitBranchId;
   onChangeCircuitBranch?: (branch: CircuitBranchId) => void;
   recentProjects: SavedProjectMeta[];
@@ -154,6 +163,7 @@ interface StartScreenProps {
   trashExpiringCount?: number;
   onOpenRecycleBin?: () => void;
   userRole?: UserRole;
+  isGuest?: boolean;
   isAdmin?: boolean;
   isSubscribed?: boolean;
   onOpenRoleSelect?: () => void;
@@ -180,6 +190,7 @@ const DEFAULT_ORDER: AppSectionId[] = [
   'orders_inbox',
   'cost_estimator',
   'request_electrician',
+  'home_file',
 ];
 
 const ROLE_ALLOWED_SECTIONS: Record<UserRole, AppSectionId[]> = {
@@ -209,6 +220,8 @@ const ROLE_ALLOWED_SECTIONS: Record<UserRole, AppSectionId[]> = {
     'notes',
   ],
   homeowner: [
+    'home_file',
+    'cost_estimator',
     'request_electrician',
     'solar',
     'market',
@@ -218,6 +231,16 @@ const ROLE_ALLOWED_SECTIONS: Record<UserRole, AppSectionId[]> = {
     'notes',
   ],
 };
+
+// Sections common to all three roles (electrician, company, homeowner) for guest mode
+const SHARED_GUEST_SECTIONS: AppSectionId[] = [
+  'circuits',
+  'plc',
+  'solar',
+  'faults',
+  'notes',
+  'market',
+];
 
 const SECTION_CARDS: {
   id: AppSectionId;
@@ -234,7 +257,7 @@ const SECTION_CARDS: {
   {
     id: 'circuits',
     titleAr: 'تعلم الكهرباء',
-    subtitleAr: 'منزلية · Classic Control · ATS',
+    subtitleAr: 'منزلية · Classic Control',
     hasExamples: true,
     iconHaloLight: 'bg-orange-50/90 shadow-[0_6px_18px_rgba(249,115,22,0.16)]',
     iconHaloDark: 'bg-orange-500/12 shadow-[0_6px_18px_rgba(249,115,22,0.12)]',
@@ -444,6 +467,18 @@ const SECTION_CARDS: {
     accentBtnClass: 'bg-amber-600 hover:bg-amber-500',
     icon: <Wrench className="w-5 h-5" />,
   },
+  {
+    id: 'home_file',
+    titleAr: 'ملف بيتي',
+    subtitleAr: 'الكهربائيون والمخططات والضمانات',
+    hasExamples: false,
+    directLaunch: true,
+    iconHaloLight: 'bg-teal-50/90 shadow-[0_6px_18px_rgba(20,184,166,0.18)]',
+    iconHaloDark: 'bg-teal-500/12 shadow-[0_6px_18px_rgba(20,184,166,0.14)]',
+    iconBadgeClass: 'bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-[0_4px_12px_rgba(13,148,136,0.35)]',
+    accentBtnClass: 'bg-teal-600 hover:bg-teal-500',
+    icon: <Home className="w-5 h-5" />,
+  },
 ];
 
 export const StartScreen: React.FC<StartScreenProps> = ({
@@ -455,6 +490,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onSetShowPlcHub,
   showSolarHub,
   onSetShowSolarHub,
+  homeResetNonce = 0,
   initialCircuitBranch = 'residential',
   onChangeCircuitBranch,
   recentProjects,
@@ -480,6 +516,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   trashExpiringCount = 0,
   onOpenRecycleBin,
   userRole = 'electrician',
+  isGuest = false,
   isAdmin = false,
   isSubscribed = false,
   onOpenRoleSelect,
@@ -506,10 +543,106 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   useEffect(() => {
     setActiveBranchState(initialCircuitBranch);
   }, [initialCircuitBranch]);
-  const [industrialBatch, setIndustrialBatch] = useState<'all' | 'A' | 'B' | 'C'>('all');
+  const [industrialBatch, setIndustrialBatch] = useState<'all' | CCPresetCategory>('all');
   const [activePlcBranch, setActivePlcBranch] = useState<'examples' | 'course'>('examples');
+  const [activeSolarBranch, setActiveSolarBranch] = useState<'builder' | 'calc'>('builder');
   const [learnMode, setLearnMode] = useState<LearnViewMode | null>(null);
-  const isAnyHubOpen = showCircuitsHub || showPlcHub || showSolarHub;
+  const [showChallengeHub, setShowChallengeHub] = useState(false);
+  const [showcaseIndex, setShowcaseIndex] = useState(0);
+  const showcaseTouchXRef = useRef<number | null>(null);
+  const isAnyHubOpen = showCircuitsHub || showPlcHub || showSolarHub || showChallengeHub;
+
+  const showcaseSlides = useMemo(
+    () => [
+      {
+        id: 'challenge',
+        titleAr: 'تحدي الأسطى التفاعلي',
+        badgeAr: '40 سؤالاً',
+        subtitleAr: '5 جزر تفاعلية · نجوم وسلاسل · جوائز اشتراك مجانية',
+        gradientClass: 'from-[#0e1f33] via-[#12334d] to-[#1e1b3a] border-amber-400/55',
+        iconBgClass: 'from-amber-300 via-amber-400 to-orange-500 text-slate-950 shadow-amber-500/30',
+        badgeClass: 'bg-amber-400/25 border-amber-300/50 text-amber-200',
+        glow1: 'bg-cyan-400/25',
+        glow2: 'bg-amber-400/25',
+        icon: <Trophy className="w-6 h-6" />,
+        action: () => setShowChallengeHub(true),
+      },
+      {
+        id: 'market',
+        titleAr: 'السوق الإلكتروني',
+        badgeAr: 'أسعار المواد',
+        subtitleAr: 'مواد كهربائية · عروض · شركات العراق',
+        gradientClass: 'from-[#0b2a2d] via-[#0e4042] to-[#11314b] border-emerald-400/50',
+        iconBgClass: 'from-emerald-300 via-emerald-400 to-teal-500 text-slate-950 shadow-emerald-500/30',
+        badgeClass: 'bg-emerald-400/20 border-emerald-300/45 text-emerald-200',
+        glow1: 'bg-emerald-400/25',
+        glow2: 'bg-cyan-400/25',
+        icon: <Store className="w-6 h-6" />,
+        action: () => onLaunch({ section: 'market', mode: 'resume' }),
+      },
+      {
+        id: 'faults',
+        titleAr: 'الأعطال الكهربائية',
+        badgeAr: '26 عطل',
+        subtitleAr: 'تشخيص ذكي · خطوات الفحص · حلول عملية',
+        gradientClass: 'from-[#2a121b] via-[#471923] to-[#2e1b33] border-rose-400/50',
+        iconBgClass: 'from-rose-300 via-orange-400 to-red-500 text-slate-950 shadow-rose-500/30',
+        badgeClass: 'bg-rose-400/20 border-rose-300/45 text-rose-200',
+        glow1: 'bg-rose-400/25',
+        glow2: 'bg-orange-400/25',
+        icon: <Wrench className="w-6 h-6" />,
+        action: () => onLaunch({ section: 'faults', mode: 'resume' }),
+      },
+      {
+        id: 'phase_balancer',
+        titleAr: 'موازنة الأحمال',
+        badgeAr: '3 فاز',
+        subtitleAr: 'توزيع متوازن للأحمال على R / S / T بدقة',
+        gradientClass: 'from-[#0d2238] via-[#13385b] to-[#192847] border-sky-400/50',
+        iconBgClass: 'from-sky-300 via-cyan-400 to-blue-500 text-slate-950 shadow-sky-500/30',
+        badgeClass: 'bg-sky-400/20 border-sky-300/45 text-sky-200',
+        glow1: 'bg-sky-400/25',
+        glow2: 'bg-indigo-400/25',
+        icon: <Activity className="w-6 h-6" />,
+        action: () => onLaunch({ section: 'calculator', mode: 'phase_balancer' }),
+      },
+      {
+        id: 'solar_calc',
+        titleAr: 'حاسبة الأحمال الشمسية',
+        badgeAr: 'طاقة شمسية',
+        subtitleAr: 'احسب الألواح والبطاريات والإنفرتر بدقة',
+        gradientClass: 'from-[#2e220b] via-[#4b3310] to-[#1f293a] border-amber-400/50',
+        iconBgClass: 'from-amber-300 via-yellow-400 to-orange-500 text-slate-950 shadow-amber-500/30',
+        badgeClass: 'bg-amber-400/20 border-amber-300/45 text-amber-200',
+        glow1: 'bg-amber-400/25',
+        glow2: 'bg-orange-400/25',
+        icon: <Sun className="w-6 h-6" />,
+        action: () => onLaunch({ section: 'solar', mode: 'solar_calc' }),
+      },
+      {
+        id: 'plc_course',
+        titleAr: 'دورة الـ PLC التعليمية',
+        badgeAr: `${PLC_GUIDED_STAGES.length} مراحل`,
+        subtitleAr: 'تدرّب على اللادر خطوة بخطوة مع أمثلة عملية',
+        gradientClass: 'from-[#0d2824] via-[#12423d] to-[#182940] border-teal-400/50',
+        iconBgClass: 'from-teal-300 via-emerald-400 to-cyan-500 text-slate-950 shadow-teal-500/30',
+        badgeClass: 'bg-teal-400/20 border-teal-300/45 text-teal-200',
+        glow1: 'bg-teal-400/25',
+        glow2: 'bg-emerald-400/25',
+        icon: <GraduationCap className="w-6 h-6" />,
+        action: () => onLaunch({ section: 'plc', mode: 'plc_course' }),
+      },
+    ],
+    [onLaunch]
+  );
+
+  useEffect(() => {
+    if (isAnyHubOpen || activeTab !== 'home') return;
+    const timer = window.setInterval(() => {
+      setShowcaseIndex((prev) => (prev + 1) % showcaseSlides.length);
+    }, 3400);
+    return () => window.clearInterval(timer);
+  }, [isAnyHubOpen, activeTab, showcaseSlides.length]);
 
   useEffect(() => {
     if (!showCircuitsHub) setLearnMode(null);
@@ -546,8 +679,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     packageName: string;
   } | null>(null);
   const [settingsSubPage, setSettingsSubPage] = useState<
-    null | 'account_settings' | 'general_settings' | 'backup_restore' | 'about'
+    null | 'account_settings' | 'general_settings' | 'backup_restore' | 'contact_us' | 'about'
   >(null);
+  const [contactSubject, setContactSubject] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
+  const [contactBusy, setContactBusy] = useState(false);
+  const [contactFeedback, setContactFeedback] = useState<{ text: string; isError: boolean } | null>(null);
   const [trashRetentionDays, setTrashRetentionDays] = useState<TrashRetentionDays>(() =>
     loadTrashRetentionDays()
   );
@@ -562,6 +700,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       setSettingsSubPage(null);
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    if (homeResetNonce > 0) {
+      setShowChallengeHub(false);
+      setLearnMode(null);
+      setSettingsSubPage(null);
+    }
+  }, [homeResetNonce]);
 
   useSubBackHandler(
     Boolean((activeTab === 'settings' || activeTab === 'account') && settingsSubPage),
@@ -635,20 +781,25 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   }, [selectedSection]);
 
   const orderedCards = useMemo(() => {
-    const allowedSet = new Set(ROLE_ALLOWED_SECTIONS[userRole]);
+    const allowedSet = new Set(
+      isGuest ? SHARED_GUEST_SECTIONS : ROLE_ALLOWED_SECTIONS[userRole]
+    );
     const byId = new Map(SECTION_CARDS.map((c) => [c.id, c]));
     const full = sectionOrder
       .filter((id) => allowedSet.has(id))
       .map((id) => byId.get(id))
       .filter((c): c is (typeof SECTION_CARDS)[number] => Boolean(c));
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return full;
+    if (!q) {
+      // Market lives inside the auto-rotating showcase slider; Faults appears in both top slider and main grid.
+      return full.filter((c) => c.id !== 'market');
+    }
     return full.filter(
       (c) =>
         c.titleAr.toLowerCase().includes(q) ||
         c.subtitleAr.toLowerCase().includes(q)
     );
-  }, [sectionOrder, searchQuery, userRole]);
+  }, [sectionOrder, searchQuery, userRole, isGuest]);
 
   const [recentlyOpenedIds, setRecentlyOpenedIds] = useState<string[]>(() => {
     try {
@@ -1030,15 +1181,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     () => EXERCISES.filter((ex) => ex.category === 'residential'),
     []
   );
-  const industrialExamples = useMemo(
-    () => EXERCISES.filter((ex) => ex.category !== 'residential'),
-    []
-  );
+  const industrialExamples = useMemo(() => CLASSIC_CONTROL_PRESETS, []);
   const industrialBatchCounts = useMemo(
     () => ({
-      A: industrialExamples.filter((ex) => ex.batch === 'A').length,
-      B: industrialExamples.filter((ex) => ex.batch === 'B').length,
-      C: industrialExamples.filter((ex) => ex.batch === 'C').length,
+      motors: industrialExamples.filter((ex) => ex.category === 'motors').length,
+      timing: industrialExamples.filter((ex) => ex.category === 'timing').length,
+      iraqi: industrialExamples.filter((ex) => ex.category === 'iraqi').length,
     }),
     [industrialExamples]
   );
@@ -1046,7 +1194,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     () =>
       industrialBatch === 'all'
         ? industrialExamples
-        : industrialExamples.filter((ex) => ex.batch === industrialBatch),
+        : industrialExamples.filter((ex) => ex.category === industrialBatch),
     [industrialExamples, industrialBatch]
   );
   const savedResidentialProjects = useMemo(
@@ -1067,14 +1215,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       ),
     [recentProjects]
   );
-  const savedPanelProjects = useMemo(
-    () => recentProjects.filter((p) => p.section === 'panel'),
-    [recentProjects]
-  );
   const activeBranchSavedProjects =
-    activeBranch === 'panel'
-      ? savedPanelProjects
-      : activeBranch === 'industrial'
+    activeBranch === 'industrial'
       ? savedIndustrialProjects
       : savedResidentialProjects;
 
@@ -1154,8 +1296,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   onSetShowCircuitsHub(false);
                   onSetShowPlcHub(false);
                   onSetShowSolarHub(false);
+                  setShowChallengeHub(false);
                 }}
-                className="w-8 h-8 rounded-lg bg-white/90 dark:bg-[#222831] border border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-slate-200 hover:border-blue-500 flex items-center justify-center shadow-xs cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-lg bg-white/90 dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] text-slate-700 dark:text-slate-200 hover:border-blue-500 flex items-center justify-center shadow-xs cursor-pointer shrink-0"
                 title="العودة للأقسام"
                 aria-label="العودة للأقسام"
               >
@@ -1169,7 +1312,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     <img
                       src={subscriberAvatar}
                       alt={subscriberName || APP_NAME}
-                      className="w-10 h-10 rounded-xl object-cover shadow-xs shrink-0 border border-blue-200/60 dark:border-[#303947]"
+                      className="w-10 h-10 rounded-xl object-cover shadow-xs shrink-0 border border-blue-200/60 dark:border-[#26262b]"
                     />
                   ) : (
                     <div className="w-10 h-10 rounded-xl bg-blue-600/15 dark:bg-blue-500/20 text-blue-600 dark:text-blue-300 border border-blue-200/60 dark:border-blue-500/30 flex items-center justify-center shrink-0">
@@ -1180,13 +1323,15 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <img
                     src={APP_LOGO_PATH}
                     alt={APP_NAME}
-                    className="w-10 h-10 rounded-xl object-cover shadow-xs shrink-0 border border-blue-200/60 dark:border-[#303947]"
+                    className="w-10 h-10 rounded-xl object-cover shadow-xs shrink-0 border border-blue-200/60 dark:border-[#26262b]"
                   />
                 )
               )}
               <div className="min-w-0">
                 <h1 className="font-display text-lg sm:text-2xl font-extrabold text-blue-600 dark:text-white tracking-tight truncate">
-                  {showCircuitsHub
+                  {showChallengeHub
+                    ? 'تحدي الأسطى'
+                    : showCircuitsHub
                     ? learnMode === 'challenge'
                       ? 'تحدي الأسطة'
                       : 'تعلم الكهرباء'
@@ -1205,6 +1350,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       ? 'الإعدادات العامة'
                       : settingsSubPage === 'backup_restore'
                       ? 'النسخ الاحتياطي'
+                      : settingsSubPage === 'contact_us'
+                      ? 'تواصل معنا'
                       : settingsSubPage === 'about'
                       ? 'حول التطبيق'
                       : 'حسابي والإعدادات'
@@ -1231,7 +1378,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
                     activeTab === 'recent'
                       ? 'bg-sky-600 border-sky-500 text-white'
-                      : 'bg-white/90 dark:bg-[#222831] border-blue-200/80 dark:border-[#2f3744] text-sky-600 dark:text-sky-400 hover:border-sky-500'
+                      : 'bg-white/90 dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b] text-sky-600 dark:text-sky-400 hover:border-sky-500'
                   }`}
                 >
                   <Clock className="w-3.5 h-3.5" />
@@ -1244,7 +1391,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
                     activeTab === 'favorites'
                       ? 'bg-amber-500 border-amber-400 text-slate-950'
-                      : 'bg-white/90 dark:bg-[#222831] border-blue-200/80 dark:border-[#2f3744] text-amber-500 dark:text-amber-400 hover:border-amber-500'
+                      : 'bg-white/90 dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b] text-amber-500 dark:text-amber-400 hover:border-amber-500'
                   }`}
                 >
                   <Star className={`w-3.5 h-3.5 ${activeTab === 'favorites' ? 'fill-current' : ''}`} />
@@ -1264,7 +1411,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs ${
                   showSearch
                     ? 'bg-blue-600 border-blue-500 text-white'
-                    : 'bg-white/90 dark:bg-[#222831] border-blue-200/80 dark:border-[#2f3744] text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                    : 'bg-white/90 dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b] text-slate-700 dark:text-slate-200 hover:border-blue-500'
                 }`}
               >
                 <Search className="w-3.5 h-3.5" />
@@ -1276,7 +1423,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
         {/* Optional Search Bar */}
         {!isAnyHubOpen && showSearch && (activeTab === 'home' || activeTab === 'recent') && (
-          <div className="shrink-0 mb-3 flex items-center gap-2 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#2f3744] rounded-2xl px-3.5 py-2 shadow-xs">
+          <div className="shrink-0 mb-3 flex items-center gap-2 bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl px-3.5 py-2 shadow-xs">
             <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
             <input
               type="text"
@@ -1320,18 +1467,28 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           </div>
         )}
 
-        {/* ================= VIEW A: تعلم الكهرباء HUB ================= */}
-        {showCircuitsHub ? (
+        {/* ================= VIEW 0: DIRECT FEATURED USTA CHALLENGE HUB ================= */}
+        {showChallengeHub ? (
+          <LearnElectricityView
+            initialMode="challenge"
+            challengeOnly
+            isSubscribed={isSubscribed}
+            onOpenSubscription={onOpenSubscription}
+            onExit={() => setShowChallengeHub(false)}
+          />
+        ) : showCircuitsHub ? (
           learnMode ? (
             <LearnElectricityView
               initialMode="challenge"
               challengeOnly
+              isSubscribed={isSubscribed}
+              onOpenSubscription={onOpenSubscription}
               onExit={() => setLearnMode(null)}
             />
           ) : (
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
-            {/* 4 Branch Selector Cards: منزلية · مخططات · ATS · تحدي الأسطة */}
-            <div className="grid grid-cols-4 gap-2">
+            {/* 2 Branch Selector Cards: منزلية · Classic Control */}
+            <div className="grid grid-cols-2 gap-2.5">
               {(
                 [
                   {
@@ -1346,16 +1503,6 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     sub: `${industrialExamples.length} أمثلة`,
                     icon: <Zap className="w-4 h-4 sm:w-5 sm:h-5" />,
                   },
-                  {
-                    id: 'panel' as CircuitBranchId,
-                    title: 'ATS',
-                    sub: isSubscribed ? `${ATS_TEMPLATES.length} قوالب` : 'للمشتركين',
-                    icon: isSubscribed ? (
-                      <LayoutGrid className="w-4 h-4 sm:w-5 sm:h-5" />
-                    ) : (
-                      <Lock className="w-4 h-4 sm:w-5 sm:h-5" />
-                    ),
-                  },
                 ] as const
               ).map((branch) => {
                 const isSel = activeBranch === branch.id;
@@ -1367,7 +1514,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     className={`relative overflow-visible px-1.5 py-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center justify-center text-center gap-1 sm:gap-1.5 cursor-pointer ${
                       isSel
                         ? 'circuits-branch-active -translate-y-0.5'
-                        : 'bg-white dark:bg-[#222831] border-orange-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-orange-400 shadow-xs'
+                        : 'bg-white dark:bg-[#121215] border-orange-100 dark:border-[#26262b] text-slate-800 dark:text-slate-100 hover:border-orange-400 shadow-xs'
                     }`}
                   >
                     {isSel && (
@@ -1398,88 +1545,33 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </button>
                 );
               })}
-
-              <button
-                type="button"
-                onClick={() => setLearnMode('challenge')}
-                className="relative overflow-visible px-1.5 py-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center justify-center text-center gap-1 sm:gap-1.5 cursor-pointer bg-white dark:bg-[#222831] border-orange-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-orange-400 shadow-xs active:scale-[0.98]"
-              >
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 bg-orange-50 dark:bg-[#1b222c] text-orange-600 dark:text-orange-400">
-                  <Trophy className="w-4 h-4 sm:w-5 sm:h-5" />
-                </div>
-                <div className="font-display text-[10.5px] sm:text-xs font-extrabold leading-tight">
-                  تحدي الأسطة
-                </div>
-                <div className="text-[9.5px] sm:text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                  14 سؤال
-                </div>
-              </button>
             </div>
-
-            {/* ATS Subscription Gate Banner */}
-            {activeBranch === 'panel' && !isSubscribed && (
-              <div className="rounded-2xl border border-amber-300/90 dark:border-amber-500/45 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-2.5 text-center shadow-xs">
-                <div className="w-11 h-11 mx-auto rounded-2xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                  قسم ATS متاح للمشتركين فقط
-                </div>
-                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 leading-relaxed">
-                  اشترك الآن لفتح محاكي لوحات التحويل التلقائي 3D بجميع القوالب والأجهزة.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onOpenSubscription?.()}
-                  className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>تفعيل الاشتراك لفتح ATS</span>
-                </button>
-              </div>
-            )}
 
             {/* Primary Create New Button for Selected Branch */}
             <button
               type="button"
               onClick={() => {
-                if (activeBranch === 'panel') {
-                  if (!isSubscribed) {
-                    onOpenSubscription?.();
-                    return;
-                  }
-                  onLaunch({ section: 'panel', mode: 'new' });
-                } else {
-                  onLaunch({
-                    section: 'circuits',
-                    mode: 'new',
-                    circuitCategory: activeBranch,
-                  });
-                }
+                onLaunch({
+                  section: 'circuits',
+                  mode: 'new',
+                  circuitCategory: activeBranch,
+                });
               }}
-              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl circuits-branch-active text-white font-display font-extrabold text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105"
+              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 active:bg-orange-500 active:border-orange-500 active:text-white font-display font-extrabold text-sm shadow-xs transition-colors active:scale-[0.99] cursor-pointer"
             >
               <span className="flex items-center gap-2.5">
-                {activeBranch === 'panel' && !isSubscribed ? (
-                  <Lock className="w-5 h-5" />
-                ) : (
-                  <FilePlus2 className="w-5 h-5" />
-                )}
+                <FilePlus2 className="w-5 h-5" />
                 <span>
                   {activeBranch === 'residential'
                     ? 'إنشاء دائرة منزلية جديدة'
-                    : activeBranch === 'industrial'
-                    ? 'إنشاء مخطط Classic Control جديد'
-                    : isSubscribed
-                    ? 'إنشاء مشروع ATS جديد'
-                    : 'اشترك لفتح مشاريع ATS'}
+                    : 'إنشاء مخطط Classic Control جديد'}
                 </span>
               </span>
               <ChevronLeft className="w-4 h-4 opacity-80" />
             </button>
 
             {/* Examples List for Selected Branch */}
-            <div className="bg-white dark:bg-[#222831] border border-orange-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+            <div className="bg-white dark:bg-[#121215] border border-orange-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-orange-500 dark:text-orange-400" />
@@ -1487,65 +1579,29 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 </h2>
               </div>
 
-              {activeBranch === 'panel' ? (
-                <div className="space-y-2">
-                  {ATS_TEMPLATES.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        if (!isSubscribed) {
-                          onOpenSubscription?.();
-                          return;
-                        }
-                        onLaunch({
-                          section: 'panel',
-                          mode: 'example',
-                          panelPresetId: preset.id,
-                        });
-                      }}
-                      className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
-                          {!isSubscribed && <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
-                          <span className="truncate">{preset.titleAr}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {preset.subtitleAr}
-                        </div>
-                      </div>
-                      <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="space-y-2.5">
+              <div className="space-y-2.5">
                   {activeBranch === 'industrial' && (
                     <div className="grid grid-cols-4 gap-1.5">
-                      {(
-                        [
-                          { id: 'all' as const, label: 'الكل', count: industrialExamples.length },
-                          { id: 'A' as const, label: 'دفعة أ', count: industrialBatchCounts.A },
-                          { id: 'B' as const, label: 'دفعة ب', count: industrialBatchCounts.B },
-                          { id: 'C' as const, label: 'دفعة ج', count: industrialBatchCounts.C },
-                        ] as const
-                      ).map((tab) => {
+                      {CLASSIC_CONTROL_PRESET_CATEGORIES.map((tab) => {
+                        const count =
+                          tab.id === 'all'
+                            ? industrialExamples.length
+                            : industrialBatchCounts[tab.id];
                         const active = industrialBatch === tab.id;
                         return (
                           <button
                             key={tab.id}
                             type="button"
                             onClick={() => setIndustrialBatch(tab.id)}
-                            className={`px-2 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                            className={`px-2 py-1.5 rounded-xl text-[10.5px] font-extrabold border transition-all cursor-pointer flex items-center justify-center gap-1 ${
                               active
                                 ? 'bg-orange-500 border-orange-500 text-white shadow-xs'
-                                : 'bg-slate-50 dark:bg-[#1a1f27] border-slate-200 dark:border-[#2d3541] text-slate-700 dark:text-slate-200 hover:border-orange-400'
+                                : 'bg-slate-50 dark:bg-[#0d0d10] border-slate-200 dark:border-[#2d3541] text-slate-700 dark:text-slate-200 hover:border-orange-400'
                             }`}
                           >
-                            <span>{tab.label}</span>
-                            <span className={`text-[10px] ${active ? 'text-orange-100' : 'text-slate-400'}`}>
-                              ({tab.count})
+                            <span className="truncate">{tab.labelAr}</span>
+                            <span className={`text-[9.5px] ${active ? 'text-orange-100' : 'text-slate-400'}`}>
+                              ({count})
                             </span>
                           </button>
                         );
@@ -1555,62 +1611,78 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
                   {activeBranch === 'industrial' && industrialBatch !== 'all' && (
                     <div className="text-[11px] font-semibold text-orange-700 dark:text-orange-300 bg-orange-50/80 dark:bg-orange-950/30 border border-orange-200/70 dark:border-orange-900/50 rounded-xl px-2.5 py-1.5">
-                      {industrialBatch === 'A'
-                        ? 'دفعة أ: أساسيات التحكم، لمبات الإشارة، التأخير الزمني، وحماية الفازات.'
-                        : industrialBatch === 'B'
-                        ? 'دفعة ب: عكس الدوران، نهاية الشوط، التشغيل المتسلسل، ومضخة الخزان.'
-                        : 'دفعة ج: التحويل التلقائي (ATS) بين وطنية ومولدة، وإقلاع ستار-دلتا.'}
+                      {industrialBatch === 'motors'
+                        ? 'دوائر المحركات: Start/Stop (DOL)، عكس الدوران، Star/Delta، وتشغيل من مكانين.'
+                        : industrialBatch === 'timing'
+                        ? 'دوائر التوقيت والتحكم التلقائي: TON/TOF، تبادل مضختين، وخزان ماء بعوامة.'
+                        : 'دوائر عملية (السوق العراقي): حماية سقوط الفيز، تشغيل المحركات، وفلاشر إنارة.'}
                     </div>
                   )}
 
                   <div className="space-y-2">
-                    {(activeBranch === 'residential'
-                      ? residentialExamples
-                      : filteredIndustrialExamples
-                    ).map((ex) => {
-                      const batchLabel =
-                        ex.batch === 'A' ? 'أ' : ex.batch === 'B' ? 'ب' : ex.batch === 'C' ? 'ج' : null;
-                      return (
-                        <button
-                          key={ex.id}
-                          type="button"
-                          onClick={() =>
-                            onLaunch({
-                              section: 'circuits',
-                              mode: 'example',
-                              exampleId: ex.id,
-                              circuitCategory: activeBranch,
-                            })
-                          }
-                          className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              {activeBranch === 'industrial' && batchLabel && (
-                                <span className="shrink-0 w-5 h-5 rounded-md bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 text-[10px] font-extrabold flex items-center justify-center border border-orange-200/80 dark:border-orange-800/60">
-                                  {batchLabel}
-                                </span>
-                              )}
+                    {activeBranch === 'residential'
+                      ? residentialExamples.map((ex) => (
+                          <button
+                            key={ex.id}
+                            type="button"
+                            onClick={() =>
+                              onLaunch({
+                                section: 'circuits',
+                                mode: 'example',
+                                exampleId: ex.id,
+                                circuitCategory: 'residential',
+                              })
+                            }
+                            className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0d0d10] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
                               <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
                                 {ex.titleAr}
                               </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                {ex.subtitleAr}
+                              </div>
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                              {ex.subtitleAr}
+                            <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
+                          </button>
+                        ))
+                      : filteredIndustrialExamples.map((ex) => (
+                          <button
+                            key={ex.id}
+                            type="button"
+                            onClick={() =>
+                              onLaunch({
+                                section: 'circuits',
+                                mode: 'example',
+                                exampleId: ex.id,
+                                circuitCategory: 'industrial',
+                              })
+                            }
+                            className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0d0d10] border border-slate-200/80 dark:border-[#2d3541] hover:border-orange-500 text-right transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 text-[9.5px] font-extrabold border border-orange-200/80 dark:border-orange-800/60">
+                                  {ex.badgeAr}
+                                </span>
+                                <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                                  {ex.titleAr}
+                                </div>
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                {ex.subtitleAr}
+                              </div>
                             </div>
-                          </div>
-                          <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
-                        </button>
-                      );
-                    })}
+                            <ChevronLeft className="w-4 h-4 text-orange-500 dark:text-orange-400 shrink-0" />
+                          </button>
+                        ))}
                   </div>
                 </div>
-              )}
             </div>
 
             {/* Saved Projects for Selected Branch */}
             {activeBranchSavedProjects.length > 0 && (
-              <div className="bg-white dark:bg-[#222831] border border-orange-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2 shadow-xs">
+              <div className="bg-white dark:bg-[#121215] border border-orange-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2 shadow-xs">
                 <h3 className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                   <FolderOpen className="w-4 h-4 text-orange-500 dark:text-orange-400" />
                   <span>الأعمال المحفوظة</span>
@@ -1665,7 +1737,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     className={`relative overflow-visible p-3 rounded-2xl border transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer ${
                       isSel
                         ? 'plc-branch-active -translate-y-0.5'
-                        : 'bg-white dark:bg-[#222831] border-emerald-100 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 hover:border-emerald-400 shadow-xs'
+                        : 'bg-white dark:bg-[#121215] border-emerald-100 dark:border-[#26262b] text-slate-800 dark:text-slate-100 hover:border-emerald-400 shadow-xs'
                     }`}
                   >
                     {isSel && (
@@ -1702,7 +1774,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             <button
               type="button"
               onClick={() => onLaunch({ section: 'plc', mode: 'new' })}
-              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl plc-branch-active text-white font-display font-extrabold text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105"
+              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 active:bg-emerald-600 active:border-emerald-600 active:text-white font-display font-extrabold text-sm shadow-xs transition-colors active:scale-[0.99] cursor-pointer"
             >
               <span className="flex items-center gap-2.5">
                 <FilePlus2 className="w-5 h-5" />
@@ -1712,7 +1784,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </button>
 
             {/* Examples or Course Stages List */}
-            <div className="bg-white dark:bg-[#222831] border border-emerald-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+            <div className="bg-white dark:bg-[#121215] border border-emerald-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
               <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 {activePlcBranch === 'examples' ? (
                   <>
@@ -1740,7 +1812,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             exampleId: ex.id,
                           })
                         }
-                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-emerald-500 text-right transition-colors cursor-pointer"
+                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0d0d10] border border-slate-200/80 dark:border-[#2d3541] hover:border-emerald-500 text-right transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
                           <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
@@ -1764,7 +1836,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             plcStageId: st.id,
                           })
                         }
-                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-emerald-500 text-right transition-colors cursor-pointer"
+                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0d0d10] border border-slate-200/80 dark:border-[#2d3541] hover:border-emerald-500 text-right transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
                           <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
@@ -1782,7 +1854,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
             {/* Saved PLC Projects */}
             {savedPlcProjects.length > 0 && (
-              <div className="bg-white dark:bg-[#222831] border border-emerald-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2 shadow-xs">
+              <div className="bg-white dark:bg-[#121215] border border-emerald-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2 shadow-xs">
                 <h3 className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                   <FolderOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>الأعمال المحفوظة</span>
@@ -1807,29 +1879,88 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         ) : showSolarHub ? (
           /* ================= VIEW A3: SOLAR HUB (New File + Examples) ================= */
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
-            {/* Two Primary Same-Color Side-by-Side Options */}
+            {/* 2 Top Branch Selector Cards: Active color ONLY on selected branch */}
             <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => onLaunch({ section: 'solar', mode: 'new' })}
-                className="flex flex-col items-center justify-center gap-1.5 px-3 py-3.5 rounded-2xl solar-branch-active text-white font-display font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105 text-center"
-              >
-                <FilePlus2 className="w-5 h-5" />
-                <span>إنشاء منظومة شمسية جديدة</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onLaunch({ section: 'solar', mode: 'solar_calc' })}
-                className="flex flex-col items-center justify-center gap-1.5 px-3 py-3.5 rounded-2xl solar-branch-active text-white font-display font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-[0.99] cursor-pointer hover:brightness-105 text-center"
-              >
-                <Calculator className="w-5 h-5" />
-                <span>حاسبة الألواح الشمسية</span>
-              </button>
+              {(
+                [
+                  {
+                    id: 'builder' as const,
+                    title: 'مخططات المنظومة',
+                    sub: `${SOLAR_BUILDER_EXAMPLES.length} أمثلة`,
+                    icon: <Sun className="w-5 h-5" />,
+                  },
+                  {
+                    id: 'calc' as const,
+                    title: 'حاسبة الألواح الشمسية',
+                    sub: 'حساب الأحمال والألواح',
+                    icon: <Calculator className="w-5 h-5" />,
+                  },
+                ] as const
+              ).map((branch) => {
+                const isSel = activeSolarBranch === branch.id;
+                return (
+                  <button
+                    key={branch.id}
+                    type="button"
+                    onClick={() => setActiveSolarBranch(branch.id)}
+                    className={`relative overflow-visible p-3 rounded-2xl border transition-all flex flex-col items-center text-center gap-1.5 cursor-pointer ${
+                      isSel
+                        ? 'solar-branch-active -translate-y-0.5'
+                        : 'bg-white dark:bg-[#121215] border-amber-100 dark:border-[#26262b] text-slate-800 dark:text-slate-100 hover:border-amber-400 shadow-xs'
+                    }`}
+                  >
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                        isSel
+                          ? 'bg-white/25 text-white'
+                          : 'bg-amber-50 dark:bg-[#1b222c] text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {branch.icon}
+                    </div>
+                    <div className="font-display text-xs sm:text-sm font-extrabold leading-tight">
+                      {branch.title}
+                    </div>
+                    <div
+                      className={`text-[10px] font-semibold ${
+                        isSel ? 'text-amber-50' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {branch.sub}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
+            {/* Primary Create / Launch Button — Neutral by default, colored only on press */}
+            <button
+              type="button"
+              onClick={() =>
+                onLaunch({
+                  section: 'solar',
+                  mode: activeSolarBranch === 'calc' ? 'solar_calc' : 'new',
+                })
+              }
+              className="w-full flex items-center justify-between px-4 py-3.5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 active:bg-amber-500 active:border-amber-500 active:text-white font-display font-extrabold text-sm shadow-xs transition-colors active:scale-[0.99] cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                {activeSolarBranch === 'calc' ? (
+                  <Calculator className="w-5 h-5" />
+                ) : (
+                  <FilePlus2 className="w-5 h-5" />
+                )}
+                <span>
+                  {activeSolarBranch === 'calc'
+                    ? 'فتح حاسبة الألواح الشمسية'
+                    : 'إنشاء منظومة شمسية جديدة'}
+                </span>
+              </span>
+              <ChevronLeft className="w-4 h-4 opacity-80" />
+            </button>
+
             {/* Solar Ready Examples List */}
-            <div className="bg-white dark:bg-[#222831] border border-amber-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+            <div className="bg-white dark:bg-[#121215] border border-amber-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
               <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400" />
                 <span>الأمثلة الجاهزة ({SOLAR_BUILDER_EXAMPLES.length})</span>
@@ -1846,7 +1977,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         exampleId: ex.id,
                       })
                     }
-                    className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-amber-500 text-right transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0d0d10] border border-slate-200/80 dark:border-[#2d3541] hover:border-amber-500 text-right transition-colors cursor-pointer"
                   >
                     <div className="min-w-0">
                       <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
@@ -1864,7 +1995,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
             {/* Saved Solar Projects */}
             {savedSolarProjects.length > 0 && (
-              <div className="bg-white dark:bg-[#222831] border border-amber-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2 shadow-xs">
+              <div className="bg-white dark:bg-[#121215] border border-amber-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2 shadow-xs">
                 <h3 className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                   <FolderOpen className="w-4 h-4 text-amber-500 dark:text-amber-400" />
                   <span>الأعمال المحفوظة</span>
@@ -1890,14 +2021,119 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           /* ================= VIEW B: HOME 2-COLUMN SECTION GRID ================= */
           <section
             ref={gridRef}
-            className="relative flex-1 min-h-0 overflow-y-auto no-scrollbar pt-7 sm:pt-10 pb-28 animate-hero-slide-down"
+            className="relative flex-1 min-h-0 overflow-y-auto no-scrollbar pt-4 sm:pt-6 pb-28 animate-hero-slide-down"
           >
             <PWAInstallBanner />
+            {/* Auto-rotating Horizontal Showcase Carousel (including تحدي الأسطى) */}
+            {searchQuery.trim().length === 0 && (
+              <div className="mb-4">
+                <div
+                  dir="ltr"
+                  className="relative overflow-hidden rounded-3xl"
+                  onTouchStart={(e) => {
+                    showcaseTouchXRef.current = e.touches[0]?.clientX ?? null;
+                  }}
+                  onTouchEnd={(e) => {
+                    if (showcaseTouchXRef.current === null) return;
+                    const endX = e.changedTouches[0]?.clientX ?? showcaseTouchXRef.current;
+                    const dx = endX - showcaseTouchXRef.current;
+                    showcaseTouchXRef.current = null;
+                    if (Math.abs(dx) > 40) {
+                      setShowcaseIndex((prev) =>
+                        dx < 0
+                          ? (prev + 1) % showcaseSlides.length
+                          : (prev - 1 + showcaseSlides.length) % showcaseSlides.length
+                      );
+                    }
+                  }}
+                >
+                  <div
+                    className="flex transition-transform duration-500 ease-out"
+                    style={{ transform: `translateX(-${showcaseIndex * 100}%)` }}
+                  >
+                    {showcaseSlides.map((slide) => (
+                      <div key={slide.id} className="w-full shrink-0" dir="rtl">
+                        <button
+                          type="button"
+                          onClick={slide.action}
+                          className={`relative w-full overflow-hidden rounded-3xl border bg-gradient-to-l ${slide.gradientClass} p-4 text-right shadow-lg active:scale-[0.985] transition-transform cursor-pointer group`}
+                        >
+                          <div className={`pointer-events-none absolute -left-8 -top-8 w-28 h-28 rounded-full ${slide.glow1} blur-2xl`} />
+                          <div className={`pointer-events-none absolute -right-6 -bottom-8 w-28 h-28 rounded-full ${slide.glow2} blur-2xl`} />
+                          <div className="relative flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${slide.iconBgClass} flex items-center justify-center shadow-lg shrink-0`}>
+                                {slide.icon}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-display text-sm sm:text-base font-extrabold text-white truncate">
+                                    {slide.titleAr}
+                                  </span>
+                                  <span className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold shrink-0 ${slide.badgeClass}`}>
+                                    {slide.badgeAr}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] font-semibold text-slate-100/85 truncate mt-0.5">
+                                  {slide.subtitleAr}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                              <ChevronLeft className="w-5 h-5" />
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Subtle Carousel Controls (Prev/Next + Dots) */}
+                  <div className="flex items-center justify-between px-3 pt-1.5" dir="rtl">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setShowcaseIndex((prev) => (prev - 1 + showcaseSlides.length) % showcaseSlides.length)
+                      }
+                      aria-label="السابق"
+                      className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-[#2a3340] cursor-pointer"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {showcaseSlides.map((s, idx) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setShowcaseIndex(idx)}
+                          aria-label={s.titleAr}
+                          className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                            idx === showcaseIndex
+                              ? 'w-5 bg-cyan-500'
+                              : 'w-1.5 bg-slate-300 dark:bg-slate-600'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setShowcaseIndex((prev) => (prev + 1) % showcaseSlides.length)
+                      }
+                      aria-label="التالي"
+                      className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-[#2a3340] cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {/* Global Search Results for Saved Files & Clients */}
             {searchQuery.trim().length > 0 && (
               <div className="mb-3 space-y-2">
                 {filteredRecent.length > 0 && (
-                  <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-3 space-y-1.5">
+                  <div className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-3 space-y-1.5">
                     <div className="text-[11px] font-extrabold text-blue-600 dark:text-blue-400">
                       ملفات مطابقة ({filteredRecent.length})
                     </div>
@@ -1906,7 +2142,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         key={p.id}
                         type="button"
                         onClick={() => launchProject(p)}
-                        className="w-full text-right flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-blue-50 dark:hover:bg-[#1a1f27] cursor-pointer"
+                        className="w-full text-right flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-blue-50 dark:hover:bg-[#0d0d10] cursor-pointer"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{p.nameAr}</div>
@@ -1918,7 +2154,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </div>
                 )}
                 {clientMatches.length > 0 && (
-                  <div className="bg-white dark:bg-[#222831] border border-emerald-200/80 dark:border-emerald-900/50 rounded-2xl p-3 space-y-1.5">
+                  <div className="bg-white dark:bg-[#121215] border border-emerald-200/80 dark:border-emerald-900/50 rounded-2xl p-3 space-y-1.5">
                     <div className="text-[11px] font-extrabold text-emerald-600 dark:text-emerald-400">
                       زبائن مطابقون ({clientMatches.length})
                     </div>
@@ -1927,7 +2163,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         key={c.id}
                         type="button"
                         onClick={() => onLaunch({ section: 'clients', mode: 'resume' })}
-                        className="w-full text-right flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-emerald-50 dark:hover:bg-[#1a1f27] cursor-pointer"
+                        className="w-full text-right flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-emerald-50 dark:hover:bg-[#0d0d10] cursor-pointer"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{c.nameAr}</div>
@@ -2024,7 +2260,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     top: floatingDragPos.y - 52,
                     width: 148,
                   }}
-                  className="fixed pointer-events-none z-50 py-3 px-3 rounded-3xl bg-white/75 dark:bg-[#222831]/80 shadow-xl scale-105 flex flex-col items-center justify-center text-center gap-2 backdrop-blur-sm"
+                  className="fixed pointer-events-none z-50 py-3 px-3 rounded-3xl bg-white/75 dark:bg-[#121215]/80 shadow-xl scale-105 flex flex-col items-center justify-center text-center gap-2 backdrop-blur-sm"
                 >
                   <div
                     className={`w-14 h-14 rounded-full flex items-center justify-center ${
@@ -2056,9 +2292,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 >
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#364152] rounded-2xl p-4 shadow-2xl space-y-2.5 animate-popover-in"
+                    className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#364152] rounded-2xl p-4 shadow-2xl space-y-2.5 animate-popover-in"
                   >
-                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-[#2f3744]">
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-[#26262b]">
                       <div className="flex items-center gap-2 min-w-0">
                         <div
                           className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
@@ -2102,7 +2338,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         onToggleFavoriteSection(card.id, e);
                         setContextMenuCardId(null);
                       }}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-extrabold cursor-pointer min-h-[44px]"
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0d0d10] border border-slate-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-extrabold cursor-pointer min-h-[44px]"
                     >
                       <Star
                         className={`w-4 h-4 shrink-0 ${
@@ -2121,14 +2357,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={{ top: popoverPos.top, left: popoverPos.left }}
-                className="absolute z-40 w-[246px] bg-white dark:bg-[#222831] border border-blue-300 dark:border-[#364152] rounded-2xl p-2.5 shadow-2xl space-y-2 animate-popover-in"
+                className="absolute z-40 w-[246px] bg-white dark:bg-[#121215] border border-blue-300 dark:border-[#364152] rounded-2xl p-2.5 shadow-2xl space-y-2 animate-popover-in"
               >
                 <div
                   style={{ left: popoverPos.arrowOffset - 6 }}
-                  className="absolute -top-1.5 w-3 h-3 rotate-45 bg-white dark:bg-[#222831] border-t border-l border-blue-300 dark:border-[#364152]"
+                  className="absolute -top-1.5 w-3 h-3 rotate-45 bg-white dark:bg-[#121215] border-t border-l border-blue-300 dark:border-[#364152]"
                 />
 
-                <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-200 dark:border-[#2f3744]">
+                <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-200 dark:border-[#26262b]">
                   <span className="font-display text-xs font-extrabold text-slate-900 dark:text-white truncate">
                     {SECTION_NAMES_AR[selectedSection]}
                   </span>
@@ -2170,7 +2406,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => setSubPicker('examples')}
-                        className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#1a1f27] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-slate-200 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 text-xs font-bold cursor-pointer"
+                        className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#0d0d10] hover:bg-blue-50 dark:hover:bg-[#222226] border border-slate-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 text-xs font-bold cursor-pointer"
                       >
                         <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                         <span>فتح مثال جاهز</span>
@@ -2180,7 +2416,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => setSubPicker('saved')}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#1a1f27] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-slate-200 dark:border-[#2f3744] text-slate-800 dark:text-slate-100 text-xs font-bold cursor-pointer"
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#0d0d10] hover:bg-blue-50 dark:hover:bg-[#222226] border border-slate-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 text-xs font-bold cursor-pointer"
                     >
                       <FolderOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       <span>فتح مشروع قديم ({sectionSavedProjects.length})</span>
@@ -2212,7 +2448,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                               exampleId: ex.id,
                             })
                           }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#1a1f27] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-slate-200 dark:border-[#2f3744] text-right text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0d0d10] hover:bg-blue-50 dark:hover:bg-[#222226] border border-slate-200 dark:border-[#26262b] text-right text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                         >
                           {ex.titleAr}
                         </button>
@@ -2234,7 +2470,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       </button>
                     </div>
                     {sectionSavedProjects.length === 0 ? (
-                      <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#1a1f27] text-center text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0d0d10] text-center text-[11px] text-slate-500 dark:text-slate-400">
                         ماكو مشاريع محفوظة هنا بعد
                       </div>
                     ) : (
@@ -2262,7 +2498,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           /* ================= VIEW C: RECENTLY OPENED TAB ================= */
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-2.5">
             {recentlyOpenedProjects.length === 0 ? (
-              <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-8 text-center space-y-2 shadow-xs">
+              <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-8 text-center space-y-2 shadow-xs">
                 <Clock className="w-10 h-10 text-blue-500/60 mx-auto" />
                 <h3 className="font-display text-sm font-extrabold text-slate-800 dark:text-white">
                   ماكو ملفات مفتوحة هسه
@@ -2289,7 +2525,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           /* ================= VIEW D: FAVORITES TAB ================= */
           <section className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-24 space-y-4">
             {/* Favorite Sections */}
-            <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+            <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
@@ -2323,7 +2559,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           onLaunch({ section: card.id, mode: 'new' });
                         }
                       }}
-                      className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-[#1a1f27] border border-slate-200/80 dark:border-[#2d3541] hover:border-blue-500 text-right cursor-pointer"
+                      className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-[#0d0d10] border border-slate-200/80 dark:border-[#2d3541] hover:border-blue-500 text-right cursor-pointer"
                     >
                       <div
                         className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
@@ -2346,7 +2582,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </div>
 
             {/* Favorite Saved Projects */}
-            <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+            <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
               <h2 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                 <Bookmark className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <span>المشاريع المفضلة ({favoriteProjectList.length})</span>
@@ -2463,7 +2699,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {!settingsSubPage && (
               <>
                 {/* 1. Account Hero */}
-                <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl overflow-hidden shadow-xs">
+                <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl overflow-hidden shadow-xs">
                   <input
                     ref={coverInputRef}
                     type="file"
@@ -2516,11 +2752,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           <img
                             src={draftSettings.avatarDataUrl || authUser?.photoURL || ''}
                             alt={authUser?.displayName ?? APP_NAME}
-                            className="w-20 h-20 rounded-2xl object-cover border-4 border-white dark:border-[#222831] shadow-md bg-white shrink-0"
+                            className="w-20 h-20 rounded-2xl object-cover border-4 border-white dark:border-[#121215] shadow-md bg-white shrink-0"
                             referrerPolicy="no-referrer"
                           />
                         ) : (
-                          <div className="w-20 h-20 rounded-2xl bg-blue-600 text-white border-4 border-white dark:border-[#222831] shadow-md flex items-center justify-center font-display text-2xl font-extrabold shrink-0">
+                          <div className="w-20 h-20 rounded-2xl bg-blue-600 text-white border-4 border-white dark:border-[#121215] shadow-md flex items-center justify-center font-display text-2xl font-extrabold shrink-0">
                             {ownerInitials}
                           </div>
                         )}
@@ -2529,7 +2765,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           onClick={() => avatarInputRef.current?.click()}
                           aria-label="تغيير الصورة الشخصية"
                           title="تغيير الصورة الشخصية"
-                          className="absolute -bottom-1 -left-1 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-500 text-white border-2 border-white dark:border-[#222831] shadow-xs flex items-center justify-center cursor-pointer"
+                          className="absolute -bottom-1 -left-1 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-500 text-white border-2 border-white dark:border-[#121215] shadow-xs flex items-center justify-center cursor-pointer"
                         >
                           <Camera className="w-3.5 h-3.5" />
                         </button>
@@ -2634,11 +2870,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 </div>
 
                 {/* Drill-down Navigation Cards */}
-                <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl divide-y divide-slate-100 dark:divide-[#2f3744] overflow-hidden shadow-xs">
+                <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl divide-y divide-slate-100 dark:divide-[#26262b] overflow-hidden shadow-xs">
                   <button
                     type="button"
                     onClick={() => setSettingsSubPage('account_settings')}
-                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#0d0d10] cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -2659,7 +2895,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setSettingsSubPage('general_settings')}
-                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#0d0d10] cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
@@ -2680,7 +2916,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setSettingsSubPage('backup_restore')}
-                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#0d0d10] cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
@@ -2702,7 +2938,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     <button
                       type="button"
                       onClick={onOpenRecycleBin}
-                      className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-rose-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                      className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-rose-50/60 dark:hover:bg-[#0d0d10] cursor-pointer transition-colors"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
@@ -2729,7 +2965,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <button
                     type="button"
                     onClick={onOpenSubscription}
-                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-amber-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-amber-50/60 dark:hover:bg-[#0d0d10] cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
@@ -2741,8 +2977,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                           {isSubscribed
-                            ? 'اشتراكك فعّال — قسم ATS والتوثيق مفتوح'
-                            : 'فتح قسم ATS وإظهار صورتك ونشر السوق'}
+                            ? 'اشتراكك فعّال — التوثيق والمزايا مفتوحة'
+                            : 'تفعيل التوثيق وإظهار صورتك ونشر السوق'}
                         </div>
                       </div>
                     </div>
@@ -2774,8 +3010,33 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
                   <button
                     type="button"
+                    onClick={() => {
+                      setContactFeedback(null);
+                      setContactPhone((p) => p || draftSettings.ownerPhone || '');
+                      setSettingsSubPage('contact_us');
+                    }}
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#0d0d10] cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <MessageCircle className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                          تواصل معنا
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          رسالة مباشرة للإدارة أو عبر الواتساب
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setSettingsSubPage('about')}
-                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#1a1f27] cursor-pointer transition-colors"
+                    className="w-full text-right p-4 flex items-center justify-between gap-3 hover:bg-blue-50/60 dark:hover:bg-[#0d0d10] cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-cyan-50 dark:bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
@@ -2823,11 +3084,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {settingsSubPage === 'account_settings' && (
               <form
                 onSubmit={handleSaveSettingsSubmit}
-                className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 shadow-xs"
+                className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-xs"
               >
                 {/* Cover & Profile Photos (Independent) */}
-                <div className="space-y-2 pb-2 border-b border-slate-100 dark:border-[#2f3744]">
-                  <div className="h-24 rounded-2xl bg-gradient-to-l from-blue-700 via-blue-600 to-indigo-700 relative border border-slate-200 dark:border-[#303947]">
+                <div className="space-y-2 pb-2 border-b border-slate-100 dark:border-[#26262b]">
+                  <div className="h-24 rounded-2xl bg-gradient-to-l from-blue-700 via-blue-600 to-indigo-700 relative border border-slate-200 dark:border-[#26262b]">
                     <div className="absolute inset-0 rounded-2xl overflow-hidden">
                       {draftSettings.coverDataUrl ? (
                         <>
@@ -2859,7 +3120,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => avatarInputRef.current?.click()}
-                      className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
                     >
                       <Camera className="w-3.5 h-3.5" />
                       <span>تغيير الصورة الشخصية</span>
@@ -2872,7 +3133,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             onClick={() =>
                               setCropModal({ src: draftSettings.avatarDataUrl!, kind: 'avatar' })
                             }
-                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
                           >
                             <Move className="w-3.5 h-3.5" />
                             <span>تحريك الشخصية</span>
@@ -2881,7 +3142,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRemoveProfileImage('avatar')}
-                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-500 dark:text-slate-400 flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-500 dark:text-slate-400 flex items-center gap-1 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>إزالة الشخصية</span>
@@ -2900,7 +3161,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       onChange={(e) =>
                         setDraftSettings((s) => ({ ...s, ownerDisplayName: e.target.value }))
                       }
-                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-bold"
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-bold"
                     />
                   </label>
 
@@ -2912,7 +3173,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       onChange={(e) =>
                         setDraftSettings((s) => ({ ...s, workshopName: e.target.value }))
                       }
-                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-bold"
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-bold"
                     />
                   </label>
 
@@ -2925,12 +3186,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         setDraftSettings((s) => ({ ...s, ownerPhone: e.target.value }))
                       }
                       placeholder="077..."
-                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech font-bold"
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech font-bold"
                     />
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#26262b]">
                   <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200">
                     نوع الحساب الحالي:{' '}
                     <span className="text-blue-600 dark:text-blue-400">
@@ -2963,7 +3224,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 </div>
 
                 {isSettingsDirty && (
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-[#26262b]">
                     <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
                       تغييرات غير محفوظة
                     </span>
@@ -2981,33 +3242,29 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
             {/* SUB-PAGE: GENERAL SETTINGS */}
             {settingsSubPage === 'general_settings' && (
-              <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-4 shadow-xs">
+              <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-4 space-y-4 shadow-xs">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    المظهر العام ({theme === 'dark' ? 'ليلي' : 'نهاري'})
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    {theme === 'dark' ? (
+                      <Moon className="w-4 h-4 text-blue-400" />
+                    ) : (
+                      <Sun className="w-4 h-4 text-amber-500" />
+                    )}
+                    <span>المظهر العام ({theme === 'dark' ? 'ليلي' : 'نهاري'})</span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <IconActionButton
-                      icon={<Sun className="w-5 h-5" />}
-                      label="الوضع النهاري"
-                      variant={theme === 'light' ? 'primary' : 'neutral'}
-                      onClick={() => {
-                        if (theme !== 'light') onToggleTheme();
-                      }}
-                    />
-                    <IconActionButton
-                      icon={<Moon className="w-5 h-5" />}
-                      label="الوضع الليلي"
-                      variant={theme === 'dark' ? 'primary' : 'neutral'}
-                      onClick={() => {
-                        if (theme !== 'dark') onToggleTheme();
-                      }}
-                    />
-                  </div>
+                  <ToggleSwitch
+                    checked={theme === 'dark'}
+                    ariaLabel="تبديل المظهر العام"
+                    onChange={(nextDark) => {
+                      if ((nextDark && theme !== 'dark') || (!nextDark && theme !== 'light')) {
+                        onToggleTheme();
+                      }
+                    }}
+                  />
                 </div>
 
                 {/* Font Size */}
-                <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-[#26262b]">
                   <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                     <TypeIcon className="w-4 h-4 text-blue-500" />
                     <span>
@@ -3039,7 +3296,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         className={`min-h-[44px] rounded-xl border text-xs font-extrabold cursor-pointer ${
                           (draftSettings.fontSizeScale || 'md') === opt.id
                             ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
+                            : 'bg-slate-50 dark:bg-[#000000] border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                         }`}
                       >
                         {opt.label}
@@ -3049,7 +3306,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 </div>
 
                 {/* Currency & Point Price */}
-                <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-[#2f3744] text-xs">
+                <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-[#26262b] text-xs">
                   <label className="block font-bold text-slate-600 dark:text-slate-300">
                     سعر النقطة الافتراضي
                     <input
@@ -3065,7 +3322,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         setDraftSettings(updated);
                         onUpdateSettings(updated);
                       }}
-                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech font-bold"
+                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech font-bold"
                     />
                   </label>
                   <label className="block font-bold text-slate-600 dark:text-slate-300">
@@ -3078,13 +3335,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         setDraftSettings(updated);
                         onUpdateSettings(updated);
                       }}
-                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-bold text-center"
+                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-bold text-center"
                     />
                   </label>
                 </div>
 
                 {/* Trash Retention Days */}
-                <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-[#26262b]">
                   <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
                     مدة الاحتفاظ بسلة المحذوفات ({trashRetentionDays} يوم)
                   </div>
@@ -3100,7 +3357,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         className={`min-h-[44px] rounded-xl border text-xs font-mono-tech font-extrabold cursor-pointer ${
                           trashRetentionDays === d
                             ? 'bg-rose-600 border-rose-500 text-white'
-                            : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
+                            : 'bg-slate-50 dark:bg-[#000000] border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                         }`}
                       >
                         {d} يوم
@@ -3110,7 +3367,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 </div>
 
                 {/* Notifications Toggle + Icon-Only Test Push Button */}
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#26262b]">
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                       <Bell className="w-4 h-4 text-amber-500" />
@@ -3160,21 +3417,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         }
                       }}
                     />
-                    <IconActionButton
-                      icon={
-                        pushToggleBusy ? (
-                          <Loader2 className="w-5 h-5 animate-spin" />
-                        ) : draftSettings.notificationsEnabled !== false ? (
-                          <Check className="w-5 h-5" />
-                        ) : (
-                          <X className="w-5 h-5" />
-                        )
-                      }
-                      label={draftSettings.notificationsEnabled !== false ? 'إيقاف الإشعارات' : 'تفعيل الإشعارات'}
-                      variant={draftSettings.notificationsEnabled !== false ? 'save' : 'neutral'}
+                    <ToggleSwitch
+                      checked={draftSettings.notificationsEnabled !== false}
                       disabled={pushToggleBusy}
-                      onClick={async () => {
-                        const nextVal = !(draftSettings.notificationsEnabled ?? true);
+                      ariaLabel="تفعيل أو إيقاف الإشعارات"
+                      onChange={async (nextVal) => {
                         setPushToggleBusy(true);
                         try {
                           if (nextVal) {
@@ -3225,16 +3472,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 </div>
 
                 {/* Paper Size & Quick FAB */}
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#26262b]">
                   <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    الزر العائم السريع ({draftSettings.showQuickFab !== false ? 'ظاهر' : 'مُزال'})
+                    الزر العائم السريع
                   </div>
-                  <IconActionButton
-                    icon={draftSettings.showQuickFab !== false ? <Check className="w-5 h-5" /> : <X className="w-5 h-5" />}
-                    label={draftSettings.showQuickFab !== false ? 'إخفاء الزر العائم' : 'إظهار الزر العائم'}
-                    variant={draftSettings.showQuickFab !== false ? 'save' : 'neutral'}
-                    onClick={() => {
-                      const nextVal = !(draftSettings.showQuickFab ?? true);
+                  <ToggleSwitch
+                    checked={draftSettings.showQuickFab !== false}
+                    ariaLabel="إظهار أو إخفاء الزر العائم السريع"
+                    onChange={(nextVal) => {
                       const updated = { ...draftSettings, showQuickFab: nextVal };
                       setDraftSettings(updated);
                       onUpdateSettings(updated);
@@ -3242,7 +3487,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#26262b]">
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                     إعادة ترتيب الأقسام الافتراضي
                   </span>
@@ -3259,7 +3504,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* SUB-PAGE: BACKUP & RESTORE (Weekly Firebase Auto-Backup + Local JSON) */}
             {settingsSubPage === 'backup_restore' && (
               <div className="space-y-3">
-                <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 shadow-xs">
+                <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-xs">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-sm font-extrabold text-slate-900 dark:text-white">
@@ -3271,18 +3516,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           : 'لم يتم إنشاء نسخة سحابية بعد'}
                       </div>
                     </div>
-                    <IconActionButton
-                      icon={draftSettings.weeklyAutoBackupEnabled !== false ? <Check className="w-5 h-5" /> : <X className="w-5 h-5" />}
-                      label={
-                        draftSettings.weeklyAutoBackupEnabled !== false
-                          ? 'إيقاف النسخ الأسبوعي التلقائي'
-                          : 'تفعيل النسخ الأسبوعي التلقائي'
-                      }
-                      variant={draftSettings.weeklyAutoBackupEnabled !== false ? 'save' : 'neutral'}
-                      onClick={() => {
+                    <ToggleSwitch
+                      checked={draftSettings.weeklyAutoBackupEnabled !== false}
+                      ariaLabel="تفعيل أو إيقاف النسخ الاحتياطي السحابي الأسبوعي"
+                      onChange={(nextVal) => {
                         const updated = {
                           ...draftSettings,
-                          weeklyAutoBackupEnabled: !(draftSettings.weeklyAutoBackupEnabled !== false),
+                          weeklyAutoBackupEnabled: nextVal,
                         };
                         setDraftSettings(updated);
                         onUpdateSettings(updated);
@@ -3290,8 +3530,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-[#2f3744]">
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#181c22]">
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-[#26262b]">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#000000]">
                       <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
                         حفظ سحابي الآن
                       </span>
@@ -3322,7 +3562,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#181c22]">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#000000]">
                       <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
                         استعادة من الحساب
                       </span>
@@ -3355,12 +3595,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-4 space-y-3 shadow-xs">
+                <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-xs">
                   <div className="text-sm font-extrabold text-slate-900 dark:text-white">
                     نسخ احتياطي محلي (ملف JSON)
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#181c22]">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#000000]">
                       <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
                         تصدير ملف
                       </span>
@@ -3378,7 +3618,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       onChange={handleRestoreBackup}
                       className="hidden"
                     />
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#181c22]">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#000000]">
                       <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
                         استعادة ملف
                       </span>
@@ -3396,13 +3636,184 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </div>
             )}
 
+            {/* SUB-PAGE: CONTACT US */}
+            {settingsSubPage === 'contact_us' && (() => {
+              const rawPhone = CONTACT_PHONE.replace(/\D/g, '');
+              const waNumber = rawPhone.startsWith('0')
+                ? `964${rawPhone.slice(1)}`
+                : rawPhone.startsWith('964')
+                ? rawPhone
+                : `964${rawPhone}`;
+              return (
+                <div className="space-y-3">
+                  {/* Direct WhatsApp Contact Card */}
+                  <div className="bg-white dark:bg-[#121215] border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-4 space-y-3 shadow-xs">
+                    <div className="flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <MessageCircle className="w-6 h-6" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                          التواصل عبر الواتساب
+                        </h3>
+                        <p className="text-xs font-mono-tech font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                          {CONTACT_PHONE}
+                        </p>
+                      </div>
+                    </div>
+                    <a
+                      href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
+                        `مرحباً، أتواصل معكم من تطبيق ${APP_NAME}`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>فتح محادثة واتساب الآن</span>
+                    </a>
+                  </div>
+
+                  {/* In-App Message to Admin Panel */}
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setContactFeedback(null);
+                      if (!authUser) {
+                        setContactFeedback({
+                          text: 'يرجى تسجيل الدخول أولاً لإرسال رسالة داخل التطبيق.',
+                          isError: true,
+                        });
+                        return;
+                      }
+                      if (contactMessage.trim().length < 3) {
+                        setContactFeedback({
+                          text: 'اكتب نص الرسالة (3 أحرف على الأقل).',
+                          isError: true,
+                        });
+                        return;
+                      }
+                      setContactBusy(true);
+                      try {
+                        await submitSupportMessage({
+                          subject: contactSubject.trim() || 'استفسار عام',
+                          message: contactMessage.trim(),
+                          senderName:
+                            draftSettings.ownerDisplayName ||
+                            authUser.displayName ||
+                            authUser.email?.split('@')[0] ||
+                            'مستخدم',
+                          senderPhone: contactPhone.trim(),
+                        });
+                        setContactSubject('');
+                        setContactMessage('');
+                        setContactFeedback({
+                          text: 'تم إرسال رسالتك إلى لوحة المشرف بنجاح وسنرد عليك قريباً.',
+                          isError: false,
+                        });
+                      } catch (err) {
+                        setContactFeedback({
+                          text:
+                            err instanceof Error
+                              ? err.message
+                              : 'تعذر إرسال الرسالة حالياً — حاول لاحقاً.',
+                          isError: true,
+                        });
+                      } finally {
+                        setContactBusy(false);
+                      }
+                    }}
+                    className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-xs"
+                  >
+                    <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white">
+                      <Send className="w-4 h-4 text-blue-500" />
+                      <span>إرسال رسالة داخل التطبيق</span>
+                    </div>
+
+                    {!authUser && (
+                      <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 p-3 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                          سجّل الدخول لإرسال رسالة تصل مباشرة إلى المشرف.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await onSignInGoogle();
+                            } catch {
+                              // handled by parent
+                            }
+                          }}
+                          className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-extrabold cursor-pointer"
+                        >
+                          دخول
+                        </button>
+                      </div>
+                    )}
+
+                    <input
+                      type="text"
+                      maxLength={100}
+                      value={contactSubject}
+                      onChange={(e) => setContactSubject(e.target.value)}
+                      placeholder="الموضوع (مثلاً: اقتراح، مشكلة فنية، اشتراك)"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                    />
+
+                    <input
+                      type="tel"
+                      maxLength={32}
+                      value={contactPhone}
+                      onChange={(e) => setContactPhone(e.target.value)}
+                      placeholder="رقم هاتفك للتواصل (اختياري)"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                    />
+
+                    <textarea
+                      rows={4}
+                      maxLength={1000}
+                      value={contactMessage}
+                      onChange={(e) => setContactMessage(e.target.value)}
+                      placeholder="اكتب رسالتك هنا..."
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500 resize-none"
+                    />
+
+                    {contactFeedback && (
+                      <div
+                        className={`rounded-xl px-3 py-2 text-xs font-bold border ${
+                          contactFeedback.isError
+                            ? 'bg-rose-50 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300'
+                            : 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {contactFeedback.text}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={contactBusy || !authUser}
+                      className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      {contactBusy ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                      <span>إرسال الرسالة للإدارة</span>
+                    </button>
+                  </form>
+                </div>
+              );
+            })()}
+
             {/* SUB-PAGE: ABOUT */}
             {settingsSubPage === 'about' && (
-              <div className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-6 text-center space-y-3 shadow-xs">
+              <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-6 text-center space-y-3 shadow-xs">
                 <img
                   src={APP_LOGO_PATH}
                   alt={APP_NAME}
-                  className="w-24 h-24 rounded-3xl object-cover mx-auto shadow-lg border border-blue-200/60 dark:border-[#303947]"
+                  className="w-24 h-24 rounded-3xl object-cover mx-auto shadow-lg border border-blue-200/60 dark:border-[#26262b]"
                 />
                 <div className="space-y-1">
                   <h2 className="font-display text-2xl font-extrabold text-slate-900 dark:text-white">

@@ -1,5 +1,6 @@
 export type PhaseId = 'R' | 'S' | 'T';
 export type PhaseLoadUnit = 'W' | 'kW' | 'A';
+export type LoadSeason = 'both' | 'summer' | 'winter';
 
 export interface PhaseLoadInput {
   id: string;
@@ -7,6 +8,14 @@ export interface PhaseLoadInput {
   power: number;
   unit: PhaseLoadUnit;
   qty: number;
+  season?: LoadSeason;
+}
+
+export function inferLoadSeason(name: string): LoadSeason {
+  const n = (name || '').toLowerCase();
+  if (/سبلت|مكيف|مبرد|تبريد|مروحة|ثلاجة.*صيف|ac|split|cooler/.test(n)) return 'summer';
+  if (/سخان|هيتر|مدف|تدفئة|دفاية|boiler|heater|geyser/.test(n)) return 'winter';
+  return 'both';
 }
 
 export interface PhaseAssignedUnit {
@@ -15,6 +24,7 @@ export interface PhaseAssignedUnit {
   name: string;
   watts: number;
   currentA: number;
+  season?: LoadSeason;
 }
 
 export interface PhaseGroupedLoad {
@@ -24,6 +34,7 @@ export interface PhaseGroupedLoad {
   count: number;
   totalWatts: number;
   totalCurrentA: number;
+  season?: LoadSeason;
 }
 
 export interface PhaseResult {
@@ -75,28 +86,31 @@ export const PHASE_LOAD_PRESETS: Array<{
   name: string;
   power: number;
   unit: PhaseLoadUnit;
+  season: LoadSeason;
 }> = [
-  { name: 'سبلت 2 طن', power: 2400, unit: 'W' },
-  { name: 'سبلت 1.5 طن', power: 1800, unit: 'W' },
-  { name: 'سبلت 1 طن', power: 1200, unit: 'W' },
-  { name: 'سخان كهربائي', power: 2000, unit: 'W' },
-  { name: 'غسالة', power: 1500, unit: 'W' },
-  { name: 'ثلاجة', power: 350, unit: 'W' },
-  { name: 'مجمدة', power: 400, unit: 'W' },
-  { name: 'ماطور ماء', power: 750, unit: 'W' },
-  { name: 'إنارة', power: 250, unit: 'W' },
-  { name: 'برايز', power: 1000, unit: 'W' },
+  { name: 'سبلت 2 طن', power: 2400, unit: 'W', season: 'summer' },
+  { name: 'سبلت 1.5 طن', power: 1800, unit: 'W', season: 'summer' },
+  { name: 'سبلت 1 طن', power: 1200, unit: 'W', season: 'summer' },
+  { name: 'مبردة هواء', power: 350, unit: 'W', season: 'summer' },
+  { name: 'سخان كهربائي', power: 2000, unit: 'W', season: 'winter' },
+  { name: 'هيتر تدفئة', power: 2000, unit: 'W', season: 'winter' },
+  { name: 'غسالة', power: 1500, unit: 'W', season: 'both' },
+  { name: 'ثلاجة', power: 350, unit: 'W', season: 'both' },
+  { name: 'مجمدة', power: 400, unit: 'W', season: 'both' },
+  { name: 'ماطور ماء', power: 750, unit: 'W', season: 'both' },
+  { name: 'إنارة', power: 250, unit: 'W', season: 'both' },
+  { name: 'برايز', power: 1000, unit: 'W', season: 'both' },
 ];
 
 export const DEFAULT_PHASE_BALANCE_STATE: PhaseBalanceState = {
   phaseVoltageV: 230,
   cosPhi: 0.85,
   loads: [
-    { id: 'pb_init_1', name: 'سبلت 2 طن', power: 2400, unit: 'W', qty: 3 },
-    { id: 'pb_init_2', name: 'سخان كهربائي', power: 2000, unit: 'W', qty: 2 },
-    { id: 'pb_init_3', name: 'غسالة', power: 1500, unit: 'W', qty: 1 },
-    { id: 'pb_init_4', name: 'ثلاجة', power: 350, unit: 'W', qty: 2 },
-    { id: 'pb_init_5', name: 'إنارة وبرايز', power: 800, unit: 'W', qty: 3 },
+    { id: 'pb_init_1', name: 'سبلت 2 طن', power: 2400, unit: 'W', qty: 3, season: 'summer' },
+    { id: 'pb_init_2', name: 'سخان كهربائي', power: 2000, unit: 'W', qty: 2, season: 'winter' },
+    { id: 'pb_init_3', name: 'غسالة', power: 1500, unit: 'W', qty: 1, season: 'both' },
+    { id: 'pb_init_4', name: 'ثلاجة', power: 350, unit: 'W', qty: 2, season: 'both' },
+    { id: 'pb_init_5', name: 'إنارة وبرايز', power: 800, unit: 'W', qty: 3, season: 'both' },
   ],
 };
 
@@ -129,6 +143,10 @@ export function loadPhaseBalanceState(): PhaseBalanceState {
             power: Math.max(0.1, Number(item.power)),
             unit: item.unit === 'kW' || item.unit === 'A' ? item.unit : 'W',
             qty: Math.min(200, Math.max(1, Math.round(Number(item.qty)))),
+            season:
+              item.season === 'summer' || item.season === 'winter' || item.season === 'both'
+                ? item.season
+                : inferLoadSeason(item.name),
           }))
       : DEFAULT_PHASE_BALANCE_STATE.loads;
     return { phaseVoltageV, cosPhi, loads };
@@ -179,7 +197,8 @@ function getStatusInfo(totalWatts: number, imbalancePct: number): {
 export function balanceSinglePhaseLoads(
   loads: PhaseLoadInput[],
   phaseVoltageV = 230,
-  cosPhi = 0.85
+  cosPhi = 0.85,
+  seasonFilter: 'all' | 'summer' | 'winter' = 'all'
 ): PhaseBalanceResult {
   const safeV = Math.min(480, Math.max(50, Number(phaseVoltageV) || 230));
   const safePf = Math.min(1, Math.max(0.1, Number(cosPhi) || 0.85));
@@ -188,6 +207,9 @@ export function balanceSinglePhaseLoads(
 
   const expanded: PhaseAssignedUnit[] = [];
   for (const row of loads) {
+    const rowSeason = row.season ?? inferLoadSeason(row.name);
+    if (seasonFilter === 'summer' && rowSeason === 'winter') continue;
+    if (seasonFilter === 'winter' && rowSeason === 'summer') continue;
     const qty = Math.min(200, Math.max(1, Math.round(Number(row.qty) || 1)));
     const unitWatts = loadInputToWatts(row, safeV, safePf);
     if (unitWatts <= 0) continue;
@@ -200,6 +222,7 @@ export function balanceSinglePhaseLoads(
         name: cleanName,
         watts: unitWatts,
         currentA,
+        season: rowSeason,
       });
     }
   }
@@ -262,6 +285,7 @@ export function balanceSinglePhaseLoads(
           count: 1,
           totalWatts: u.watts,
           totalCurrentA: u.currentA,
+          season: u.season,
         });
       }
     }

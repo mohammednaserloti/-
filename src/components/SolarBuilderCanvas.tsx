@@ -14,7 +14,6 @@ import {
   Sun,
   Trash2,
   Undo2,
-  Wrench,
   X,
 } from 'lucide-react';
 import { SOLAR_BUILDER_EXAMPLES, SolarBuilderExample } from '../data/solarPresets';
@@ -695,9 +694,9 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
   };
 
   return (
-    <div className="relative flex flex-col flex-1 min-h-0 bg-white dark:bg-[#222831] overflow-hidden">
+    <div className="relative flex flex-col flex-1 min-h-0 bg-white dark:bg-[#121215] overflow-hidden">
       {/* Compact Builder Controls Header */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 bg-white dark:bg-[#222831] border-b border-blue-200 dark:border-[#303947] shrink-0 z-20">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 bg-white dark:bg-[#121215] border-b border-blue-200 dark:border-[#26262b] shrink-0 z-20">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -707,13 +706,13 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
             }}
             title="إضافة العناصر الشمسية"
             aria-label="إضافة العناصر الشمسية"
-            className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
+            className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors text-white ${
               showCatalog
-                ? 'bg-blue-700 border-blue-600 text-white'
-                : 'bg-blue-600 hover:bg-blue-500 border-blue-500 text-white shadow-xs'
+                ? 'bg-amber-500 border-amber-400'
+                : 'bg-amber-600 hover:bg-amber-500 border-amber-500'
             }`}
           >
-            <Wrench className="w-4 h-4" />
+            <Plus className="w-4 h-4" />
           </button>
 
           <div className="relative">
@@ -727,8 +726,8 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
               aria-label="أمثلة الطاقة الشمسية الجاهزة"
               className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
                 showExamplesMenu
-                  ? 'bg-blue-600 border-blue-500 text-white'
-                  : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400'
+                  ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                  : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
               }`}
             >
               <Sparkles className="w-4 h-4" />
@@ -740,8 +739,8 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                   onClick={() => setShowExamplesMenu(false)}
                   className="fixed inset-0 z-40"
                 />
-                <div className="absolute right-0 top-10 z-50 w-60 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-2 shadow-2xl space-y-1">
-                  <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white pb-1 border-b border-blue-100 dark:border-[#303947]">
+                <div className="absolute right-0 top-10 z-50 w-60 bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-2 shadow-2xl space-y-1">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white pb-1 border-b border-blue-100 dark:border-[#26262b]">
                     <span>أمثلة شمسية جاهزة</span>
                     <button
                       type="button"
@@ -756,7 +755,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                       key={ex.id}
                       type="button"
                       onClick={() => handleLoadSolarExample(ex)}
-                      className="w-full text-right px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a3340] text-xs font-bold text-slate-900 dark:text-slate-100 cursor-pointer"
+                      className="w-full text-right px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-50 dark:hover:bg-[#2a3340] text-xs font-bold text-slate-900 dark:text-slate-100 cursor-pointer"
                     >
                       {ex.titleAr}
                     </button>
@@ -773,9 +772,9 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
             disabled={!undoSnapshot}
             title="تراجع خطوة"
             aria-label="تراجع خطوة"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
           >
-            <Undo2 className="w-3.5 h-3.5" />
+            <Undo2 className="w-4 h-4" />
           </button>
 
           {/* Redo 1 step */}
@@ -785,9 +784,9 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
             disabled={!redoSnapshot}
             title="إعادة خطوة"
             aria-label="إعادة خطوة"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
           >
-            <Redo2 className="w-3.5 h-3.5" />
+            <Redo2 className="w-4 h-4" />
           </button>
 
           {/* Select All Elements */}
@@ -809,11 +808,11 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
               aria-label="التحديد الكلي"
               className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
                 allSelected
-                  ? 'bg-blue-600 border-blue-500 text-white'
-                  : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400'
+                  ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                  : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
               }`}
             >
-              <BoxSelect className="w-3.5 h-3.5" />
+              <BoxSelect className="w-4 h-4" />
             </button>
           )}
 
@@ -823,9 +822,9 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
               onClick={() => setConfirmCanvasAction('clear_wires')}
               title="فك الأسلاك"
               aria-label="فك الأسلاك"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-amber-600 dark:text-amber-400 cursor-pointer"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
             >
-              <Eraser className="w-3.5 h-3.5" />
+              <Eraser className="w-4 h-4" />
             </button>
           )}
 
@@ -835,45 +834,60 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
               onClick={() => setConfirmCanvasAction('reset_all')}
               title="مسح اللوحة بالكامل"
               aria-label="مسح اللوحة بالكامل"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 hover:text-red-600 cursor-pointer"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          )}
+
+          {(wiringFrom || selectedWireId) && (
+            <button
+              type="button"
+              onClick={() => {
+                setWiringFrom(null);
+                setSelectedWireId(null);
+              }}
+              title="إلغاء تحديد السلك"
+              aria-label="إلغاء تحديد السلك"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-red-600 hover:bg-red-500 text-white border border-red-400 shadow-sm cursor-pointer animate-pulse"
+            >
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
 
         {/* Weather Controls (Zoom/Fit removed — pinch-zoom with two fingers works directly on canvas) */}
         <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-0.5 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] p-0.5 rounded-xl">
+          <div className="flex items-center gap-0.5 bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 p-0.5 rounded-xl">
             <button
               type="button"
               onClick={() => onChangeWeather('sunny')}
               title="مشمس"
               className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer ${
-                weather === 'sunny' ? 'bg-amber-500 text-white' : 'text-slate-600 dark:text-slate-300'
+                weather === 'sunny' ? 'bg-slate-200 dark:bg-[#22222a] text-slate-900 dark:text-white' : 'text-slate-600 dark:text-white/70'
               }`}
             >
-              <Sun className="w-3.5 h-3.5" />
+              <Sun className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => onChangeWeather('cloudy')}
               title="غائم"
               className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer ${
-                weather === 'cloudy' ? 'bg-sky-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                weather === 'cloudy' ? 'bg-slate-200 dark:bg-[#22222a] text-slate-900 dark:text-white' : 'text-slate-600 dark:text-white/70'
               }`}
             >
-              <Cloud className="w-3.5 h-3.5" />
+              <Cloud className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => onChangeWeather('night')}
               title="ليل (بطارية)"
               className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer ${
-                weather === 'night' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                weather === 'night' ? 'bg-slate-200 dark:bg-[#22222a] text-slate-900 dark:text-white' : 'text-slate-600 dark:text-white/70'
               }`}
             >
-              <Moon className="w-3.5 h-3.5" />
+              <Moon className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -908,7 +922,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
             setWiringFrom(null);
           }
         }}
-        className="relative flex-1 min-h-0 bg-[#f8fbff] dark:bg-[#151920] overflow-hidden touch-none"
+        className="relative flex-1 min-h-0 bg-[#f8fbff] dark:bg-[#050507] overflow-hidden touch-none"
       >
         {nodes.length === 0 && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 p-4 text-center z-10 pointer-events-none">
@@ -989,9 +1003,13 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                 <g
                   key={w.id}
                   data-solar-wire="true"
-                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setWiringFrom(null);
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setWiringFrom(null);
                     setSelectedWireId(w.id);
                     setSelectedNodeId(null);
                   }}
@@ -1036,6 +1054,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                   transform={`translate(${node.x}, ${node.y})`}
                   onPointerDown={(e) => {
                     e.stopPropagation();
+                    setWiringFrom(null);
                     if (allSelected) {
                       dragNodeRef.current = {
                         id: node.id,
@@ -1315,6 +1334,28 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                         className="cursor-crosshair"
                       >
                         <circle r={11} fill="transparent" />
+                        {isStart && (
+                          <circle
+                            r={8}
+                            fill="rgba(250,204,21,0.22)"
+                            stroke="#facc15"
+                            strokeWidth={2}
+                            pointerEvents="none"
+                          >
+                            <animate
+                              attributeName="r"
+                              values="6;16;6"
+                              dur="1.05s"
+                              repeatCount="indefinite"
+                            />
+                            <animate
+                              attributeName="opacity"
+                              values="1;0.05;1"
+                              dur="1.05s"
+                              repeatCount="indefinite"
+                            />
+                          </circle>
+                        )}
                         <circle
                           r={isStart ? 7 : 5.5}
                           fill={isEnergized ? '#fde047' : baseFill}
@@ -1349,7 +1390,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                     data-solar-card="true"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
-                    className="flex items-center justify-center gap-1 px-1.5 py-1 rounded-xl bg-white/95 dark:bg-[#222831]/95 border border-blue-300 dark:border-blue-500/70 shadow-xl"
+                    className="flex items-center justify-center gap-1 px-1.5 py-1 rounded-xl bg-white/95 dark:bg-[#121215]/95 border border-blue-300 dark:border-blue-500/70 shadow-xl"
                   >
                     <button
                       type="button"
@@ -1384,7 +1425,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                         setSelectedNodeId(dup.id);
                       }}
                       title="نسخ العنصر"
-                      className="flex items-center justify-center w-8 h-7 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white cursor-pointer"
+                      className="flex items-center justify-center w-8 h-7 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
@@ -1395,11 +1436,159 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                       className={`flex items-center justify-center w-8 h-7 rounded-lg cursor-pointer ${
                         showNodeSettings
                           ? 'bg-blue-600 text-white'
-                          : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-200 hover:bg-blue-600 hover:text-white'
+                          : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-200 hover:bg-blue-600 hover:text-white'
                       }`}
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                     </button>
+                  </div>
+                </foreignObject>
+              );
+            })()}
+            {/* Selected Wire Delete Pill Anchored Near Wire Midpoint */}
+            {selectedWireId && !allSelected && (() => {
+              const selW = wires.find((w) => w.id === selectedWireId);
+              if (!selW) return null;
+              const p1 = getTermPos(selW.fromNodeId, selW.fromTermId);
+              const p2 = getTermPos(selW.toNodeId, selW.toTermId);
+              const midX = (p1.x + p2.x) / 2;
+              const midY = (p1.y + p2.y) / 2;
+              return (
+                <foreignObject x={midX - 66} y={midY - 46} width={132} height={42} style={{ overflow: 'visible' }}>
+                  <div
+                    data-solar-card="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex items-center justify-center gap-2 bg-white/95 dark:bg-[#121215]/95 border border-red-400 rounded-xl px-2.5 py-1.5 shadow-lg whitespace-nowrap"
+                  >
+                    <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-100">
+                      سلك محدد
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pushUndoSnapshot();
+                        onChangeWires((prev) => prev.filter((w) => w.id !== selectedWireId));
+                        setSelectedWireId(null);
+                      }}
+                      title="حذف السلك"
+                      aria-label="حذف السلك"
+                      className="flex items-center justify-center w-7 h-7 rounded-lg bg-red-600 hover:bg-red-500 text-white cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </foreignObject>
+              );
+            })()}
+            {/* Selected Node Settings Panel Anchored Next to Selected Element */}
+            {selectedNode && showNodeSettings && !allSelected && (() => {
+              const meta = SOLAR_BUILDER_CATALOG[selectedNode.type];
+              const panelW = 248;
+              const panelX = selectedNode.x + meta.width / 2 - panelW / 2;
+              const panelY = selectedNode.y + meta.height + 18;
+              return (
+                <foreignObject x={panelX} y={panelY} width={panelW} height={240} style={{ overflow: 'visible' }}>
+                  <div
+                    data-solar-card="true"
+                    dir="rtl"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-[248px] bg-white/98 dark:bg-[#121215]/98 backdrop-blur-xs border border-blue-300 dark:border-blue-500/70 rounded-2xl p-2.5 shadow-2xl space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300 truncate">
+                        إعدادات {meta.nameAr}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowNodeSettings(false)}
+                        className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <label className="col-span-2 font-bold text-slate-700 dark:text-slate-300">
+                        الاسم
+                        <input
+                          type="text"
+                          value={selectedNode.label}
+                          onChange={(e) =>
+                            onChangeNodes((prev) =>
+                              prev.map((n) =>
+                                n.id === selectedNode.id ? { ...n, label: e.target.value } : n
+                              )
+                            )
+                          }
+                          className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white text-xs font-bold"
+                        />
+                      </label>
+
+                      {selectedNode.watts !== undefined && (
+                        <label className="font-bold text-slate-700 dark:text-slate-300">
+                          القدرة (W)
+                          <input
+                            type="number"
+                            min={1}
+                            value={selectedNode.watts}
+                            onChange={(e) =>
+                              onChangeNodes((prev) =>
+                                prev.map((n) =>
+                                  n.id === selectedNode.id
+                                    ? { ...n, watts: Math.max(1, Number(e.target.value)) }
+                                    : n
+                                )
+                              )
+                            }
+                            className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech font-bold"
+                          />
+                        </label>
+                      )}
+
+                      {selectedNode.volts !== undefined && (
+                        <label className="font-bold text-slate-700 dark:text-slate-300">
+                          الجهد (V)
+                          <input
+                            type="number"
+                            min={1}
+                            value={selectedNode.volts}
+                            onChange={(e) =>
+                              onChangeNodes((prev) =>
+                                prev.map((n) =>
+                                  n.id === selectedNode.id
+                                    ? { ...n, volts: Math.max(1, Number(e.target.value)) }
+                                    : n
+                                )
+                              )
+                            }
+                            className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech font-bold"
+                          />
+                        </label>
+                      )}
+
+                      {selectedNode.amps !== undefined && (
+                        <label className="font-bold text-slate-700 dark:text-slate-300">
+                          الأمبير / السعة
+                          <input
+                            type="number"
+                            min={1}
+                            value={selectedNode.amps}
+                            onChange={(e) =>
+                              onChangeNodes((prev) =>
+                                prev.map((n) =>
+                                  n.id === selectedNode.id
+                                    ? { ...n, amps: Math.max(1, Number(e.target.value)) }
+                                    : n
+                                )
+                              )
+                            }
+                            className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech font-bold"
+                          />
+                        </label>
+                      )}
+                    </div>
                   </div>
                 </foreignObject>
               );
@@ -1412,7 +1601,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
           <div
             data-solar-card="true"
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-white/95 dark:bg-[#222831]/95 border border-cyan-400 rounded-xl px-3 py-1.5 shadow-xl"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-white/95 dark:bg-[#121215]/95 border border-cyan-400 rounded-xl px-3 py-1.5 shadow-xl"
           >
             <span className="text-xs font-extrabold text-cyan-700 dark:text-cyan-300">
               تم تحديد الكل ({nodes.length})
@@ -1428,142 +1617,14 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
             <button
               type="button"
               onClick={() => setAllSelected(false)}
-              className="px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               إلغاء
             </button>
           </div>
         )}
 
-        {/* Wire Delete Floating Pill when a Wire is Selected */}
-        {selectedWireId && !allSelected && (
-          <div
-            data-solar-card="true"
-            onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-white/95 dark:bg-[#222831]/95 border border-red-400 rounded-xl px-3 py-1.5 shadow-lg"
-          >
-            <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
-              سلك محدد
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                pushUndoSnapshot();
-                onChangeWires((prev) => prev.filter((w) => w.id !== selectedWireId));
-                setSelectedWireId(null);
-              }}
-              title="حذف السلك"
-              aria-label="حذف السلك"
-              className="flex items-center justify-center w-8 h-8 rounded-lg bg-red-600 hover:bg-red-500 text-white cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
 
-        {/* Selected Node Settings Panel (opened via the Settings arrow icon next to the selected element) */}
-        {selectedNode && showNodeSettings && !allSelected && (
-          <div
-            data-solar-card="true"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-3 right-3 z-20 w-64 bg-white/95 dark:bg-[#222831]/95 backdrop-blur-xs border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-2xl space-y-2"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300 truncate">
-                إعدادات {SOLAR_BUILDER_CATALOG[selectedNode.type].nameAr}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowNodeSettings(false)}
-                className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-              <label className="col-span-2 font-bold text-slate-700 dark:text-slate-300">
-                الاسم
-                <input
-                  type="text"
-                  value={selectedNode.label}
-                  onChange={(e) =>
-                    onChangeNodes((prev) =>
-                      prev.map((n) =>
-                        n.id === selectedNode.id ? { ...n, label: e.target.value } : n
-                      )
-                    )
-                  }
-                  className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white text-xs font-bold"
-                />
-              </label>
-
-              {selectedNode.watts !== undefined && (
-                <label className="font-bold text-slate-700 dark:text-slate-300">
-                  القدرة (W)
-                  <input
-                    type="number"
-                    min={1}
-                    value={selectedNode.watts}
-                    onChange={(e) =>
-                      onChangeNodes((prev) =>
-                        prev.map((n) =>
-                          n.id === selectedNode.id
-                            ? { ...n, watts: Math.max(1, Number(e.target.value)) }
-                            : n
-                        )
-                      )
-                    }
-                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
-                  />
-                </label>
-              )}
-
-              {selectedNode.volts !== undefined && (
-                <label className="font-bold text-slate-700 dark:text-slate-300">
-                  الجهد (V)
-                  <input
-                    type="number"
-                    min={1}
-                    value={selectedNode.volts}
-                    onChange={(e) =>
-                      onChangeNodes((prev) =>
-                        prev.map((n) =>
-                          n.id === selectedNode.id
-                            ? { ...n, volts: Math.max(1, Number(e.target.value)) }
-                            : n
-                        )
-                      )
-                    }
-                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
-                  />
-                </label>
-              )}
-
-              {selectedNode.amps !== undefined && (
-                <label className="font-bold text-slate-700 dark:text-slate-300">
-                  الأمبير / السعة
-                  <input
-                    type="number"
-                    min={1}
-                    value={selectedNode.amps}
-                    onChange={(e) =>
-                      onChangeNodes((prev) =>
-                        prev.map((n) =>
-                          n.id === selectedNode.id
-                            ? { ...n, amps: Math.max(1, Number(e.target.value)) }
-                            : n
-                        )
-                      )
-                    }
-                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
-                  />
-                </label>
-              )}
-            </div>
-          </div>
-        )}
 
         {/* Solar Hardware Catalog Drawer */}
         {showCatalog && (
@@ -1573,16 +1634,16 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-72 max-w-[85%] h-full bg-white dark:bg-[#222831] border-l border-blue-200 dark:border-[#303947] p-3 flex flex-col gap-2.5 shadow-2xl overflow-y-auto"
+              className="w-72 max-w-[85%] h-full bg-white dark:bg-[#121215] border-l border-blue-200 dark:border-[#26262b] p-3 flex flex-col gap-2.5 shadow-2xl overflow-y-auto"
             >
-              <div className="flex items-center justify-between pb-1.5 border-b border-blue-100 dark:border-[#303947]">
+              <div className="flex items-center justify-between pb-1.5 border-b border-blue-100 dark:border-[#26262b]">
                 <span className="text-sm font-extrabold text-slate-900 dark:text-white">
                   عناصر الطاقة الشمسية
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowCatalog(false)}
-                  className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                  className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1601,7 +1662,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
                           key={item.type}
                           type="button"
                           onClick={() => handleAddCatalogNode(item.type)}
-                          className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#303947] text-xs font-extrabold text-slate-900 dark:text-slate-100 cursor-pointer transition-colors"
+                          className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#26262b] text-xs font-extrabold text-slate-900 dark:text-slate-100 cursor-pointer transition-colors"
                         >
                           <span>{item.nameAr}</span>
                           <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -1623,7 +1684,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 shadow-2xl space-y-3 text-right"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 shadow-2xl space-y-3 text-right"
           >
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
               {confirmCanvasAction === 'clear_wires'
@@ -1639,7 +1700,7 @@ export const SolarBuilderCanvas: React.FC<SolarBuilderCanvasProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmCanvasAction(null)}
-                className="px-3.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 إلغاء
               </button>

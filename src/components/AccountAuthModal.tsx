@@ -39,15 +39,17 @@ import {
   type CloudBackupMeta,
 } from '../services/cloudBackupService';
 
-type AuthTab = 'login' | 'register' | 'reset';
+type AuthTab = 'login' | 'register';
 
 interface AccountAuthModalProps {
   authUser: User | null;
   emailVerified: boolean;
   isSubscribed?: boolean;
+  isFirstLaunch?: boolean;
   initialVerificationError?: string | null;
   onClearInitialVerificationError?: () => void;
   onVerificationChanged: (user: User | null, verified: boolean) => void;
+  onContinueAsGuest?: () => void;
   onBackupRestored?: () => void;
   onClose: () => void;
 }
@@ -71,13 +73,16 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   authUser,
   emailVerified,
   isSubscribed = false,
+  isFirstLaunch = false,
   initialVerificationError = null,
   onClearInitialVerificationError,
   onVerificationChanged,
+  onContinueAsGuest,
   onBackupRestored,
   onClose,
 }) => {
   const [tab, setTab] = useState<AuthTab>('login');
+  const [showResetInline, setShowResetInline] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -138,7 +143,12 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
     clearFeedback();
     setBusy(true);
     try {
-      if (tab === 'login') {
+      if (showResetInline) {
+        await sendPasswordReset(email);
+        setSuccessMsg(
+          'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك — تفقد البريد الوارد أو الرسائل غير المرغوب فيها (Spam)'
+        );
+      } else if (tab === 'login') {
         const user = await signInWithEmail(email, password);
         onVerificationChanged(user, Boolean(user.emailVerified));
         if (user.emailVerified) {
@@ -146,7 +156,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
         } else {
           setSuccessMsg('تم الدخول — يرجى تفعيل بريدك الإلكتروني لإتاحة الحفظ السحابي');
         }
-      } else if (tab === 'register') {
+      } else {
         const { user, verificationError: sendErr } = await registerWithEmail(
           email,
           password,
@@ -159,14 +169,31 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
             'تم إنشاء الحساب وإرسال رابط التفعيل إلى بريدك الإلكتروني'
           );
         }
-      } else {
-        await sendPasswordReset(email);
-        setSuccessMsg(
-          'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك — تفقد البريد الوارد أو الرسائل غير المرغوب فيها (Spam)'
-        );
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر إتمام العملية');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQuickResetClick = async () => {
+    clearFeedback();
+    if (!email.trim()) {
+      setShowResetInline(true);
+      setErrorMsg('اكتب بريدك الإلكتروني أعلاه ثم اضغط «إرسال رابط الاستعادة»');
+      return;
+    }
+    setBusy(true);
+    try {
+      await sendPasswordReset(email.trim());
+      setSuccessMsg(
+        'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك — تفقد البريد الوارد أو Spam'
+      );
+      setShowResetInline(false);
+    } catch (err) {
+      setShowResetInline(true);
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إرسال رابط الاستعادة');
     } finally {
       setBusy(false);
     }
@@ -338,10 +365,10 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#1e242d] border border-blue-200/80 dark:border-[#303947] shadow-2xl p-5 space-y-4 text-slate-900 dark:text-slate-100"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#0a0a0c] border border-blue-200/80 dark:border-[#26262b] shadow-2xl p-5 space-y-4 text-slate-900 dark:text-slate-100"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-[#2f3744]">
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-[#26262b]">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
@@ -439,13 +466,12 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
         {/* STATE 1: Signed Out */}
         {!authUser && (
           <div className="space-y-4">
-            {/* Tabs */}
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-[#151a22]">
+            {/* Tabs: Login / Register only (forgot password lives inline below the password input) */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-[#151a22]">
               {(
                 [
                   { id: 'login', label: 'دخول' },
                   { id: 'register', label: 'حساب جديد' },
-                  { id: 'reset', label: 'نسيت الرمز' },
                 ] as const
               ).map((item) => (
                 <button
@@ -453,10 +479,11 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                   type="button"
                   onClick={() => {
                     setTab(item.id);
+                    setShowResetInline(false);
                     clearFeedback();
                   }}
                   className={`py-2 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                    tab === item.id
+                    tab === item.id && !showResetInline
                       ? 'bg-white dark:bg-[#2a313c] text-blue-600 dark:text-blue-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
@@ -477,7 +504,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="مثال: ورشة النور الكهربائية"
-                      className="w-full rounded-xl border border-slate-200 dark:border-[#303947] bg-slate-50 dark:bg-[#151a22] pr-9 pl-3 py-2.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                      className="w-full rounded-xl border border-slate-200 dark:border-[#26262b] bg-slate-50 dark:bg-[#151a22] pr-9 pl-3 py-2.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/40"
                     />
                   </div>
                 </label>
@@ -495,37 +522,65 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@example.com"
                     autoComplete="email"
-                    className="w-full rounded-xl border border-slate-200 dark:border-[#303947] bg-slate-50 dark:bg-[#151a22] pr-9 pl-3 py-2.5 text-sm font-semibold text-left focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    className="w-full rounded-xl border border-slate-200 dark:border-[#26262b] bg-slate-50 dark:bg-[#151a22] pr-9 pl-3 py-2.5 text-sm font-semibold text-left focus:outline-none focus:ring-2 focus:ring-blue-500/40"
                   />
                 </div>
               </label>
 
-              {tab !== 'reset' && (
-                <label className="block space-y-1 text-xs font-bold text-slate-700 dark:text-slate-300">
-                  <span>كلمة المرور</span>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      dir="ltr"
-                      minLength={tab === 'register' ? 6 : undefined}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••"
-                      autoComplete={tab === 'register' ? 'new-password' : 'current-password'}
-                      className="w-full rounded-xl border border-slate-200 dark:border-[#303947] bg-slate-50 dark:bg-[#151a22] pr-9 pl-10 py-2.5 text-sm font-semibold text-left focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                    />
+              {!showResetInline && (
+                <div className="space-y-1.5">
+                  <label className="block space-y-1 text-xs font-bold text-slate-700 dark:text-slate-300">
+                    <span>كلمة المرور</span>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        dir="ltr"
+                        minLength={tab === 'register' ? 6 : undefined}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••"
+                        autoComplete={tab === 'register' ? 'new-password' : 'current-password'}
+                        className="w-full rounded-xl border border-slate-200 dark:border-[#26262b] bg-slate-50 dark:bg-[#151a22] pr-9 pl-10 py-2.5 text-sm font-semibold text-left focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((s) => !s)}
+                        aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                        className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 absolute left-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </label>
+                  <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={() => setShowPassword((s) => !s)}
-                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                      className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 absolute left-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                      disabled={busy}
+                      onClick={() => void handleQuickResetClick()}
+                      className="text-[11px] font-extrabold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer disabled:opacity-60"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      نسيت كلمة المرور؟
                     </button>
                   </div>
-                </label>
+                </div>
+              )}
+
+              {showResetInline && (
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 dark:text-slate-400 bg-blue-50/70 dark:bg-[#151a22] border border-blue-200/70 dark:border-[#26262b] rounded-xl px-3 py-2">
+                  <span>سيُرسل رابط استعادة كلمة المرور إلى بريدك</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowResetInline(false);
+                      clearFeedback();
+                    }}
+                    className="text-blue-600 dark:text-blue-400 font-extrabold cursor-pointer shrink-0 mr-2"
+                  >
+                    رجوع
+                  </button>
+                </div>
               )}
 
               <button
@@ -535,19 +590,19 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
               >
                 {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>
-                  {tab === 'login'
+                  {showResetInline
+                    ? 'إرسال رابط الاستعادة'
+                    : tab === 'login'
                     ? 'تسجيل الدخول'
-                    : tab === 'register'
-                    ? 'إنشاء الحساب'
-                    : 'إرسال رابط الاستعادة'}
+                    : 'إنشاء الحساب'}
                 </span>
               </button>
             </form>
 
             <div className="flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-200 dark:bg-[#2f3744]" />
+              <div className="h-px flex-1 bg-slate-200 dark:bg-[#26262b]" />
               <span className="text-[11px] font-bold text-slate-400">أو</span>
-              <div className="h-px flex-1 bg-slate-200 dark:bg-[#2f3744]" />
+              <div className="h-px flex-1 bg-slate-200 dark:bg-[#26262b]" />
             </div>
 
             <button
@@ -564,6 +619,22 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
               </svg>
               <span>المتابعة بحساب Google</span>
             </button>
+
+            {onContinueAsGuest && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onContinueAsGuest}
+                className={`w-full py-2.5 px-4 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-60 ${
+                  isFirstLaunch
+                    ? 'bg-slate-100 dark:bg-[#1a2029] hover:bg-slate-200 dark:hover:bg-[#252d39] border-slate-300 dark:border-[#3b4555] text-slate-800 dark:text-slate-200'
+                    : 'bg-transparent hover:bg-slate-100 dark:hover:bg-[#252d39] border-slate-200 dark:border-[#26262b] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <UserIcon className="w-3.5 h-3.5" />
+                <span>الدخول كضيف (الأقسام المشتركة فقط)</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -728,7 +799,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
               )}
             </div>
 
-            <div className="pt-2 border-t border-slate-100 dark:border-[#2f3744]">
+            <div className="pt-2 border-t border-slate-100 dark:border-[#26262b]">
               <button
                 type="button"
                 onClick={handleSignOut}

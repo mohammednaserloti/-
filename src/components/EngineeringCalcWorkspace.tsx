@@ -29,7 +29,11 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { balanceSinglePhaseLoads } from '../engine/phaseBalancer';
+import {
+  LoadSeason,
+  balanceSinglePhaseLoads,
+  inferLoadSeason,
+} from '../engine/phaseBalancer';
 import { loadSavedProjects, SavedProjectMeta } from '../utils/projectStore';
 import { exportReportRowsToPdf, shareReportRowsPdf } from '../utils/exportHelpers';
 import { useSubBackHandler } from '../utils/subBackRegistry';
@@ -75,6 +79,7 @@ export interface HomeLoadEntry {
   nameAr: string;
   watts: number;
   qty: number;
+  season?: LoadSeason;
 }
 
 export interface EngineeringCalcSavedPayload {
@@ -278,10 +283,10 @@ const FloatingField: React.FC<{
   onChange: (val: number) => void;
 }> = ({ label, unit, value, min = 0, max, step = 'any', onChange }) => (
   <div className="relative pt-1">
-    <span className="absolute -top-1 right-3 z-10 px-1.5 text-[11px] font-bold bg-white dark:bg-[#222831] text-blue-600 dark:text-slate-300">
+    <span className="absolute -top-1 right-3 z-10 px-1.5 text-[11px] font-bold bg-white dark:bg-[#121215] text-blue-600 dark:text-slate-300">
       {label}
     </span>
-    <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/90 dark:border-[#3b4554] bg-white dark:bg-[#222831] px-3.5 py-2.5 focus-within:border-blue-500 transition-colors">
+    <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200/90 dark:border-[#3b4554] bg-white dark:bg-[#121215] px-3.5 py-2.5 focus-within:border-blue-500 transition-colors">
       <input
         type="number"
         min={min}
@@ -357,9 +362,23 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
   const [newHomeUnit, setNewHomeUnit] = useState<'W' | 'A'>('W');
   const [newHomeQty, setNewHomeQty] = useState<number>(1);
   const [showOpenPicker, setShowOpenPicker] = useState(false);
-  const [homeScreenMode, setHomeScreenMode] = useState<'saved_list' | 'editor'>(() =>
-    externalSeed ? 'editor' : 'saved_list'
-  );
+  const [homeScreenMode, setHomeScreenMode] = useState<'saved_list' | 'editor'>('editor');
+  const [phaseSeasonFilter, setPhaseSeasonFilter] = useState<'all' | 'summer' | 'winter'>('all');
+
+  const summerWinterTotals = useMemo(() => {
+    let summerW = 0;
+    let winterW = 0;
+    for (const item of homeLoads) {
+      const s = item.season ?? inferLoadSeason(item.nameAr);
+      const w = Math.max(0, item.watts) * Math.max(1, item.qty);
+      if (s === 'summer' || s === 'both') summerW += w;
+      if (s === 'winter' || s === 'both') winterW += w;
+    }
+    return {
+      summerKw: summerW / 1000,
+      winterKw: winterW / 1000,
+    };
+  }, [homeLoads]);
 
   // Live R/S/T balancing for the 3-Phase Home Loads mode using the same homeLoads list
   const homePhaseBalance = useMemo(() => {
@@ -373,11 +392,13 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
         power: item.watts,
         unit: 'W' as const,
         qty: item.qty,
+        season: item.season ?? inferLoadSeason(item.nameAr),
       })),
       phaseV,
-      0.85
+      0.85,
+      phaseSeasonFilter
     );
-  }, [homeLoads, homeVoltage]);
+  }, [homeLoads, homeVoltage, phaseSeasonFilter]);
   const [homeSavedFingerprint, setHomeSavedFingerprint] = useState<string>(() =>
     JSON.stringify({
       homePhase: initial.homePhase ?? '1ph',
@@ -632,13 +653,17 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
       setShowHomeExitConfirm(true);
       return;
     }
-    setHomeScreenMode('saved_list');
     setShowOpenPicker(false);
+    setViewMode('hub');
   };
 
   const handleBranchBack = () => {
     if (showHomeExitConfirm) {
       setShowHomeExitConfirm(false);
+      return;
+    }
+    if (viewMode === 'home_loads' && homeScreenMode === 'saved_list') {
+      setHomeScreenMode('editor');
       return;
     }
     if (viewMode === 'home_loads' && homeScreenMode === 'editor') {
@@ -1032,22 +1057,22 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
     branchItems.find((b) => b.id === viewMode)?.title ?? 'مساعد الكهربائي';
 
   const cardBase =
-    'rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] shadow-sm';
+    'rounded-2xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] shadow-sm';
   const innerBoxBase =
-    'rounded-xl bg-[#eef5ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#2a3340]';
+    'rounded-xl bg-[#eef5ff] dark:bg-[#0c0c0f] border border-blue-200/70 dark:border-[#2a3340]';
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 overflow-y-auto">
+    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100 overflow-y-auto">
       {/* Compact Branch Top Bar */}
       {viewMode !== 'hub' && (
-        <div className="relative flex items-center justify-between gap-2 px-3 sm:px-5 h-12 bg-white/90 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 z-30">
+        <div className="relative flex items-center justify-between gap-2 px-3 sm:px-5 h-12 bg-white/90 dark:bg-[#121215] border-b border-blue-200/80 dark:border-[#26262b] shrink-0 z-30">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={handleBranchBack}
               title="رجوع"
               aria-label="رجوع"
-              className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer shrink-0"
+              className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer shrink-0"
             >
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -1070,6 +1095,24 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
 
           {viewMode === 'home_loads' && homeScreenMode === 'editor' && (
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setHomeScreenMode('saved_list')}
+                title="فتح ملف محفوظ"
+                aria-label="فتح ملف محفوظ"
+                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+              >
+                <FolderOpen className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleNewHomeLoadsFile}
+                title="ملف جديد"
+                aria-label="ملف جديد"
+                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+              >
+                <FilePlus2 className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1106,7 +1149,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 disabled={homeLoads.length === 0}
                 title="تنزيل PDF"
                 aria-label="تنزيل PDF"
-                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
+                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
               >
                 <Download className="w-4 h-4" />
               </button>
@@ -1146,7 +1189,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 disabled={homeLoads.length === 0}
                 title="مشاركة PDF"
                 aria-label="مشاركة PDF"
-                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
+                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
               >
                 <Share2 className="w-4 h-4" />
               </button>
@@ -1188,7 +1231,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 type="button"
                 onClick={() => {
                   setViewMode(branch.id);
-                  if (branch.id === 'home_loads') setHomeScreenMode('saved_list');
+                  if (branch.id === 'home_loads') setHomeScreenMode('editor');
                 }}
                 className={`w-full flex items-center justify-between gap-3 px-4 py-4 min-h-[60px] ${cardBase} hover:border-blue-500/80 active:scale-[0.99] transition-all cursor-pointer group`}
               >
@@ -1295,7 +1338,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
         <div className="max-w-3xl w-full mx-auto px-3 sm:px-5 py-4 pb-16 space-y-4">
           <section className={`${cardBase} p-4 sm:p-5 space-y-4`}>
             {/* 1Ph / 3Ph Toggle */}
-            <div className="grid grid-cols-2 rounded-xl border border-blue-200/80 dark:border-[#3b4554] bg-[#f4f8ff] dark:bg-[#191f28] p-0.5 overflow-hidden">
+            <div className="grid grid-cols-2 rounded-xl border border-blue-200/80 dark:border-[#3b4554] bg-[#f4f8ff] dark:bg-[#0c0c0f] p-0.5 overflow-hidden">
               <button
                 type="button"
                 onClick={() => {
@@ -1364,7 +1407,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                   key={preset.nameAr}
                   type="button"
                   onClick={() => handleAddHomeLoad(preset.nameAr, preset.watts, 1)}
-                  className="px-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a3342] border border-blue-200/80 dark:border-[#303947] text-xs font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-50 dark:hover:bg-[#2a3342] border border-blue-200/80 dark:border-[#26262b] text-xs font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
                 >
                   + {preset.nameAr}
                 </button>
@@ -1393,14 +1436,14 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 setNewHomeName('');
                 setNewHomeQty(1);
               }}
-              className="space-y-2 p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947]"
+              className="space-y-2 p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b]"
             >
               <input
                 type="text"
                 value={newHomeName}
                 onChange={(e) => setNewHomeName(e.target.value)}
                 placeholder="اسم الغرفة أو الجهاز..."
-                className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white text-xs sm:text-sm font-bold"
+                className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] text-slate-900 dark:text-white text-xs sm:text-sm font-bold"
               />
               <div className="grid grid-cols-12 gap-1.5 items-center text-xs sm:text-sm">
                 <div className="col-span-5 flex items-center gap-1">
@@ -1411,9 +1454,9 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                     value={newHomeWatts}
                     onChange={(e) => setNewHomeWatts(Number(e.target.value))}
                     placeholder={newHomeUnit === 'A' ? 'أمبير' : 'واط'}
-                    className="w-full min-w-0 px-2 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full min-w-0 px-2 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
-                  <div className="grid grid-cols-2 rounded-xl border border-blue-200 dark:border-[#303947] overflow-hidden shrink-0">
+                  <div className="grid grid-cols-2 rounded-xl border border-blue-200 dark:border-[#26262b] overflow-hidden shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -1429,7 +1472,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                       className={`px-2 py-2 text-[11px] font-extrabold cursor-pointer ${
                         newHomeUnit === 'A'
                           ? 'bg-blue-600 text-white'
-                          : 'bg-white dark:bg-[#222831] text-slate-600 dark:text-slate-300'
+                          : 'bg-white dark:bg-[#121215] text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       A
@@ -1449,7 +1492,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                       className={`px-2 py-2 text-[11px] font-extrabold cursor-pointer ${
                         newHomeUnit === 'W'
                           ? 'bg-blue-600 text-white'
-                          : 'bg-white dark:bg-[#222831] text-slate-600 dark:text-slate-300'
+                          : 'bg-white dark:bg-[#121215] text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       W
@@ -1457,12 +1500,12 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                   </div>
                 </div>
 
-                <div className="col-span-4 flex items-center justify-between gap-1 px-1 py-1 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947]">
+                <div className="col-span-4 flex items-center justify-between gap-1 px-1 py-1 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b]">
                   <button
                     type="button"
                     onClick={() => setNewHomeQty((q) => Math.max(1, q - 1))}
                     aria-label="إنقاص العدد"
-                    className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex items-center justify-center text-slate-800 dark:text-white cursor-pointer shrink-0"
+                    className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] flex items-center justify-center text-slate-800 dark:text-white cursor-pointer shrink-0"
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
@@ -1473,7 +1516,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                     type="button"
                     onClick={() => setNewHomeQty((q) => q + 1)}
                     aria-label="زيادة العدد"
-                    className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex items-center justify-center text-slate-800 dark:text-white cursor-pointer shrink-0"
+                    className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] flex items-center justify-center text-slate-800 dark:text-white cursor-pointer shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -1500,11 +1543,41 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 {homeLoads.map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#f8fbff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#2a3340] text-xs sm:text-sm"
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#f8fbff] dark:bg-[#0c0c0f] border border-blue-200/70 dark:border-[#2a3340] text-xs sm:text-sm"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {item.nameAr}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {item.nameAr}
+                        </span>
+                        {(() => {
+                          const curSeason: LoadSeason = item.season ?? inferLoadSeason(item.nameAr);
+                          const nextSeason: LoadSeason =
+                            curSeason === 'both' ? 'summer' : curSeason === 'summer' ? 'winter' : 'both';
+                          const label = curSeason === 'summer' ? 'صيفي' : curSeason === 'winter' ? 'شتوي' : 'دائم';
+                          const cls =
+                            curSeason === 'summer'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border-amber-300/70 dark:border-amber-700/60'
+                              : curSeason === 'winter'
+                              ? 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300 border-sky-300/70 dark:border-sky-700/60'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+                          return (
+                            <button
+                              type="button"
+                              title="تبديل الموسم (دائم / صيفي / شتوي)"
+                              onClick={() =>
+                                setHomeLoads((prev) =>
+                                  prev.map((x) =>
+                                    x.id === item.id ? { ...x, season: nextSeason } : x
+                                  )
+                                )
+                              }
+                              className={`px-1.5 py-0.5 rounded-md border text-[9px] font-extrabold shrink-0 cursor-pointer ${cls}`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })()}
                       </div>
                       <div className="text-[11px] font-mono-tech text-blue-600 dark:text-blue-300">
                         {item.watts} W × {item.qty} = {(item.watts * item.qty).toLocaleString()} W
@@ -1521,7 +1594,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                           )
                         }
                         aria-label="إنقاص العدد"
-                        className="w-7 h-7 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] flex items-center justify-center cursor-pointer"
+                        className="w-7 h-7 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] flex items-center justify-center cursor-pointer"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
@@ -1538,7 +1611,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                           )
                         }
                         aria-label="زيادة العدد"
-                        className="w-7 h-7 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] flex items-center justify-center cursor-pointer"
+                        className="w-7 h-7 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] flex items-center justify-center cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
@@ -1600,7 +1673,15 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
             </div>
 
             {/* Live R/S/T 3-Phase Load Distribution (shown inside 3ph mode only) */}
-            {homePhase === '3ph' && <PhaseBalancerPanel result={homePhaseBalance} />}
+            {homePhase === '3ph' && (
+              <PhaseBalancerPanel
+                result={homePhaseBalance}
+                seasonFilter={phaseSeasonFilter}
+                onSeasonFilterChange={setPhaseSeasonFilter}
+                summerKw={summerWinterTotals.summerKw}
+                winterKw={summerWinterTotals.winterKw}
+              />
+            )}
 
             {onRequestSaveHomeLoads && (
               <button
@@ -1631,7 +1712,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
       {viewMode === 'cable_sizing' && (
         <div className="max-w-3xl w-full mx-auto px-3 sm:px-5 py-4 pb-16 space-y-5">
           <section className={`${cardBase} p-4 sm:p-5 space-y-4`}>
-            <div className="grid grid-cols-2 rounded-xl border border-blue-200/80 dark:border-[#3b4554] bg-[#f4f8ff] dark:bg-[#191f28] p-0.5 overflow-hidden">
+            <div className="grid grid-cols-2 rounded-xl border border-blue-200/80 dark:border-[#3b4554] bg-[#f4f8ff] dark:bg-[#0c0c0f] p-0.5 overflow-hidden">
               <button
                 type="button"
                 onClick={() => {
@@ -1714,7 +1795,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               />
             </div>
 
-            <div className="grid grid-cols-2 rounded-xl border border-blue-200/80 dark:border-[#3b4554] bg-[#f4f8ff] dark:bg-[#191f28] p-0.5 overflow-hidden">
+            <div className="grid grid-cols-2 rounded-xl border border-blue-200/80 dark:border-[#3b4554] bg-[#f4f8ff] dark:bg-[#0c0c0f] p-0.5 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setCableInsulation('xlpe90')}
@@ -1808,7 +1889,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                     className={`flex items-center gap-1.5 px-2.5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
                       active
                         ? 'bg-blue-600 border-blue-500 text-white'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/70 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200/70 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -1931,7 +2012,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                             field2Raw * unitMultiplier(field2Unit)
                           );
                         }}
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] font-mono-tech text-sm font-extrabold"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] font-mono-tech text-sm font-extrabold"
                       />
                     </div>
 
@@ -1992,7 +2073,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                             raw * unitMultiplier(field2Unit)
                           );
                         }}
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] font-mono-tech text-sm font-extrabold"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] font-mono-tech text-sm font-extrabold"
                       />
                     </div>
 
@@ -2089,7 +2170,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                         className={`px-3 py-1.5 rounded-xl text-xs font-mono-tech font-bold cursor-pointer ${
                           pfPhase === ph
                             ? 'bg-blue-600 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
+                            : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300'
                         }`}
                       >
                         {ph === '3ph' ? '3-Phase' : '1-Phase'}
@@ -2171,7 +2252,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                         className={`px-3 py-1.5 rounded-xl text-xs font-mono-tech font-bold cursor-pointer ${
                           trPhase === ph
                             ? 'bg-blue-600 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
+                            : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300'
                         }`}
                       >
                         {ph === '3ph' ? '3-Phase' : '1-Phase'}
@@ -2220,7 +2301,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                       type="button"
                       onClick={() => setResMode('series')}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                        resMode === 'series' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
+                        resMode === 'series' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       ربط توالي
@@ -2229,7 +2310,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                       type="button"
                       onClick={() => setResMode('parallel')}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                        resMode === 'parallel' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
+                        resMode === 'parallel' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       ربط توازي
@@ -2278,7 +2359,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                       type="button"
                       onClick={() => setMbTab('motor')}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                        mbTab === 'motor' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
+                        mbTab === 'motor' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       تيار المحركات
@@ -2287,7 +2368,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                       type="button"
                       onClick={() => setMbTab('battery')}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                        mbTab === 'battery' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
+                        mbTab === 'battery' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       زمن البطارية
@@ -2304,7 +2385,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                           <button
                             type="button"
                             onClick={() => setMotUnit(motUnit === 'HP' ? 'kW' : 'HP')}
-                            className="rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold cursor-pointer"
+                            className="rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-bold cursor-pointer"
                           >
                             {motUnit}
                           </button>
@@ -2315,7 +2396,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                               setMotPhase(p);
                               setMotV(p === '3ph' ? 400 : 230);
                             }}
-                            className="rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold cursor-pointer"
+                            className="rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-bold cursor-pointer"
                           >
                             {motPhase === '3ph' ? '3Ph' : '1Ph'}
                           </button>
@@ -2412,7 +2493,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                     setConvHp(hp);
                     setConvKw(Number((hp * 0.7457).toFixed(3)));
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947] text-xs font-mono-tech font-bold cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/70 dark:border-[#26262b] text-xs font-mono-tech font-bold cursor-pointer"
                   dir="ltr"
                 >
                   {hp} HP
@@ -2441,7 +2522,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 onChange={(v) => setConvMm2(Math.max(0.5, v))}
               />
               <div className="relative pt-1">
-                <span className="absolute -top-1 right-3 z-10 px-1.5 text-[11px] font-bold bg-white dark:bg-[#222831] text-blue-600 dark:text-slate-300">
+                <span className="absolute -top-1 right-3 z-10 px-1.5 text-[11px] font-bold bg-white dark:bg-[#121215] text-blue-600 dark:text-slate-300">
                   اختار قياس AWG
                 </span>
                 <AppSelect
@@ -2539,7 +2620,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
       {/* BRANCH 5: الجداول المرجعية (No Save Button) */}
       {viewMode === 'tables' && (
         <div className="max-w-4xl w-full mx-auto px-3 sm:px-5 py-4 pb-16 space-y-4">
-          <div className="grid grid-cols-3 rounded-xl border border-blue-200/80 dark:border-[#3b4554] bg-white dark:bg-[#222831] p-1">
+          <div className="grid grid-cols-3 rounded-xl border border-blue-200/80 dark:border-[#3b4554] bg-white dark:bg-[#121215] p-1">
             {(
               [
                 { id: 'cables', label: 'سعات الكيبلات' },
@@ -2562,11 +2643,11 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
 
           {tableTab === 'cables' && (
             <section className={`${cardBase} overflow-hidden`}>
-              <div className="p-4 border-b border-blue-100 dark:border-[#303947] flex flex-wrap items-center justify-between gap-2">
+              <div className="p-4 border-b border-blue-100 dark:border-[#26262b] flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                   سعات التيار للكيبلات حسب IEC 60364-5-52 (طريقة C)
                 </h3>
-                <div className="flex gap-1 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200/70 dark:border-[#303947]">
+                <div className="flex gap-1 bg-[#f4f8ff] dark:bg-[#0c0c0f] p-1 rounded-xl border border-blue-200/70 dark:border-[#26262b]">
                   <button
                     type="button"
                     onClick={() => setTableIns('pvc70')}
@@ -2590,7 +2671,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
 
               <div className="overflow-x-auto">
                 <table className="w-full text-right text-xs sm:text-sm">
-                  <thead className="bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300 font-bold">
+                  <thead className="bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 font-bold">
                     <tr>
                       <th className="py-2.5 px-3">المقطع (mm²)</th>
                       <th className="py-2.5 px-3">نحاس 1Ph</th>
@@ -2625,14 +2706,14 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
 
           {tableTab === 'breakers' && (
             <section className={`${cardBase} overflow-hidden`}>
-              <div className="p-4 border-b border-blue-100 dark:border-[#303947]">
+              <div className="p-4 border-b border-blue-100 dark:border-[#26262b]">
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                   قياسات القواطع القياسية (MCB / MCCB) والسلك المناسب
                 </h3>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-right text-xs sm:text-sm">
-                  <thead className="bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300 font-bold">
+                  <thead className="bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 font-bold">
                     <tr>
                       <th className="py-2.5 px-3">القاطع (A)</th>
                       <th className="py-2.5 px-3">السلك النحاسي الأدنى</th>
@@ -2669,13 +2750,13 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
           {tableTab === 'derating' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <section className={`${cardBase} overflow-hidden`}>
-                <div className="p-4 border-b border-blue-100 dark:border-[#303947]">
+                <div className="p-4 border-b border-blue-100 dark:border-[#26262b]">
                   <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     معامل تصحيح حرارة المحيط (k1)
                   </h3>
                 </div>
                 <table className="w-full text-right text-xs sm:text-sm">
-                  <thead className="bg-[#f4f8ff] dark:bg-[#191f28] font-bold">
+                  <thead className="bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold">
                     <tr>
                       <th className="py-2 px-3">الحرارة (°C)</th>
                       <th className="py-2 px-3">PVC 70°</th>
@@ -2695,13 +2776,13 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               </section>
 
               <section className={`${cardBase} overflow-hidden`}>
-                <div className="p-4 border-b border-blue-100 dark:border-[#303947]">
+                <div className="p-4 border-b border-blue-100 dark:border-[#26262b]">
                   <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     معامل التجميع للدوائر المتجاورة (k2)
                   </h3>
                 </div>
                 <table className="w-full text-right text-xs sm:text-sm">
-                  <thead className="bg-[#f4f8ff] dark:bg-[#191f28] font-bold">
+                  <thead className="bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold">
                     <tr>
                       <th className="py-2 px-3">عدد الدوائر</th>
                       <th className="py-2 px-3">المعامل</th>
@@ -2739,7 +2820,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
           onClick={() => setShowHomeExitConfirm(false)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] p-5 shadow-2xl space-y-4 text-right"
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] p-5 shadow-2xl space-y-4 text-right"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="space-y-1">
@@ -2776,7 +2857,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
                 type="button"
                 onClick={() => {
                   setShowHomeExitConfirm(false);
-                  setHomeScreenMode('saved_list');
+                  setViewMode('hub');
                 }}
                 className="w-full py-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 text-sm font-bold cursor-pointer"
               >
@@ -2785,7 +2866,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
               <button
                 type="button"
                 onClick={() => setShowHomeExitConfirm(false)}
-                className="w-full py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                className="w-full py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -2795,7 +2876,7 @@ export const EngineeringCalcWorkspace: React.FC<EngineeringCalcWorkspaceProps> =
       )}
 
       {homeStatusMsg && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl">
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-[#121215] border border-blue-500/60 text-white text-xs font-bold shadow-2xl">
           {homeStatusMsg}
         </div>
       )}

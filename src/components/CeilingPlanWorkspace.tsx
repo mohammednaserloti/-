@@ -13,6 +13,7 @@ import {
   Clipboard,
   Compass,
   Copy,
+  Crop,
   Download,
   Eye,
   EyeOff,
@@ -26,7 +27,9 @@ import {
   PackagePlus,
   Plus,
   Redo2,
+  RefreshCw,
   RotateCcw,
+  RotateCw,
   Route,
   Share2,
   SlidersHorizontal,
@@ -40,6 +43,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
 import {
   CEILING_ELEMENTS,
   computePolylineMeters,
@@ -75,7 +79,8 @@ import {
 } from '../types/ceiling';
 import type { InventoryProjectList } from '../types/inventory';
 import { IconActionButton } from './IconActionButton';
-import { ATTRIBUTION_TEXT, ProjectPointEntry } from '../types/points';
+import { ProjectPointEntry } from '../types/points';
+import { getBrandingFooterText } from '../config/branding';
 import {
   loadClientProfiles,
   loadSavedProjects,
@@ -83,7 +88,6 @@ import {
   SavedProjectMeta,
 } from '../utils/projectStore';
 import { useSubBackHandler } from '../utils/subBackRegistry';
-import { usePinchZoom } from '../utils/usePinchZoom';
 import { Ceiling360Viewer } from './Ceiling360Viewer';
 
 const CEILING_STORAGE_KEY = 'electrician_ceiling_plan_v1';
@@ -111,21 +115,77 @@ function getDefaultControlPoint(pipe: PipePath): { xM: number; yM: number } {
   };
 }
 
+function perpendicularDistM(
+  p: { xM: number; yM: number },
+  a: { xM: number; yM: number },
+  b: { xM: number; yM: number }
+): number {
+  const dx = b.xM - a.xM;
+  const dy = b.yM - a.yM;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) return Math.hypot(p.xM - a.xM, p.yM - a.yM);
+  const t = Math.max(0, Math.min(1, ((p.xM - a.xM) * dx + (p.yM - a.yM) * dy) / lenSq));
+  return Math.hypot(p.xM - (a.xM + t * dx), p.yM - (a.yM + t * dy));
+}
+
+/** Ramer-Douglas-Peucker simplification to eliminate hand-jitter bends while preserving overall path shape */
+function simplifyPolylineRdp(
+  pts: { xM: number; yM: number }[],
+  epsilonM = 0.14
+): { xM: number; yM: number }[] {
+  if (pts.length <= 2) return pts;
+  let maxDist = 0;
+  let index = 0;
+  const end = pts.length - 1;
+  for (let i = 1; i < end; i++) {
+    const d = perpendicularDistM(pts[i], pts[0], pts[end]);
+    if (d > maxDist) {
+      maxDist = d;
+      index = i;
+    }
+  }
+  if (maxDist > epsilonM) {
+    const left = simplifyPolylineRdp(pts.slice(0, index + 1), epsilonM);
+    const right = simplifyPolylineRdp(pts.slice(index), epsilonM);
+    return [...left.slice(0, -1), ...right];
+  }
+  return [pts[0], pts[end]];
+}
+
+/** One light moving-average pass keeps curves silky smooth without shrinking endpoints */
+function smoothPipePoints(pts: { xM: number; yM: number }[]): { xM: number; yM: number }[] {
+  const simplified = pts.length > 6 ? simplifyPolylineRdp(pts, 0.16) : pts;
+  if (simplified.length <= 2) return simplified;
+  const out: { xM: number; yM: number }[] = [simplified[0]];
+  for (let i = 1; i < simplified.length - 1; i++) {
+    const prev = simplified[i - 1];
+    const curr = simplified[i];
+    const next = simplified[i + 1];
+    out.push({
+      xM: Number((prev.xM * 0.2 + curr.xM * 0.6 + next.xM * 0.2).toFixed(2)),
+      yM: Number((prev.yM * 0.2 + curr.yM * 0.6 + next.yM * 0.2).toFixed(2)),
+    });
+  }
+  out.push(simplified[simplified.length - 1]);
+  return out;
+}
+
 function buildSmoothFreehandPath(pts: { xM: number; yM: number }[]): string {
   if (pts.length === 0) return '';
   if (pts.length === 1) return `M ${pts[0].xM * PX_PER_METER} ${pts[0].yM * PX_PER_METER}`;
-  if (pts.length === 2) {
-    return `M ${pts[0].xM * PX_PER_METER} ${pts[0].yM * PX_PER_METER} L ${pts[1].xM * PX_PER_METER} ${pts[1].yM * PX_PER_METER}`;
+  const clean = pts.length > 6 ? smoothPipePoints(pts) : pts;
+  if (clean.length === 2) {
+    return `M ${clean[0].xM * PX_PER_METER} ${clean[0].yM * PX_PER_METER} L ${clean[1].xM * PX_PER_METER} ${clean[1].yM * PX_PER_METER}`;
   }
-  let d = `M ${pts[0].xM * PX_PER_METER} ${pts[0].yM * PX_PER_METER}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const cx = pts[i].xM * PX_PER_METER;
-    const cy = pts[i].yM * PX_PER_METER;
-    const mx = ((pts[i].xM + pts[i + 1].xM) / 2) * PX_PER_METER;
-    const my = ((pts[i].yM + pts[i + 1].yM) / 2) * PX_PER_METER;
+  let d = `M ${clean[0].xM * PX_PER_METER} ${clean[0].yM * PX_PER_METER}`;
+  for (let i = 1; i < clean.length - 1; i++) {
+    const cx = clean[i].xM * PX_PER_METER;
+    const cy = clean[i].yM * PX_PER_METER;
+    const mx = ((clean[i].xM + clean[i + 1].xM) / 2) * PX_PER_METER;
+    const my = ((clean[i].yM + clean[i + 1].yM) / 2) * PX_PER_METER;
     d += ` Q ${cx} ${cy} ${mx} ${my}`;
   }
-  const last = pts[pts.length - 1];
+  const last = clean[clean.length - 1];
   d += ` L ${last.xM * PX_PER_METER} ${last.yM * PX_PER_METER}`;
   return d;
 }
@@ -197,6 +257,8 @@ export interface BackgroundImageLayer {
   yM: number;
   widthM: number;
   opacity: number;
+  rotationDeg?: number;
+  cropPct?: { top: number; right: number; bottom: number; left: number };
 }
 
 export interface CeilingSavedPayload {
@@ -250,6 +312,7 @@ interface CeilingPlanWorkspaceProps {
   onStateSnapshot?: (payload: CeilingSavedPayload) => void;
   onSaveCurrentProject?: () => void;
   onResetUnsavedBaseline?: () => void;
+  onScreenModeChange?: (mode: 'saved_list' | 'editor') => void;
 }
 
 export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
@@ -265,6 +328,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   onStateSnapshot,
   onSaveCurrentProject,
   onResetUnsavedBaseline,
+  onScreenModeChange,
 }) => {
   const initial = useMemo<CeilingSavedPayload>(() => {
     if (externalSeed) return externalSeed;
@@ -321,6 +385,36 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   const [bgMoveMode, setBgMoveMode] = useState(false);
   const [showBgPopover, setShowBgPopover] = useState(false);
 
+  const [isDark, setIsDark] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
+  );
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const update = () => setIsDark(document.documentElement.classList.contains('dark'));
+    update();
+    const obs = new MutationObserver(update);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => obs.disconnect();
+  }, []);
+
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
+  const [pipeMultiVertexMode, setPipeMultiVertexMode] = useState(false);
+  const replaceBgInputRef = useRef<HTMLInputElement>(null);
+  const didDragPushUndoRef = useRef(false);
+  const twoFingerRef = useRef<{
+    startDist: number;
+    startAngle: number;
+    startMidX: number;
+    startMidY: number;
+    startZoom: number;
+    startPanX: number;
+    startPanY: number;
+    startBgW: number;
+    startBgRot: number;
+    bgId: string | null;
+  } | null>(null);
+
   const [screenMode, setScreenMode] = useState<'saved_list' | 'editor'>(() =>
     externalSeed ? 'editor' : 'saved_list'
   );
@@ -329,10 +423,22 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   const editorBaselinePayloadRef = useRef<CeilingSavedPayload | null>(null);
   const didDragRef = useRef(false);
   const [undoStack, setUndoStack] = useState<
-    { rooms: CeilingRoom[]; walls: CeilingWall[]; elements: CeilingElement[]; pipes: PipePath[] }[]
+    {
+      rooms: CeilingRoom[];
+      walls: CeilingWall[];
+      elements: CeilingElement[];
+      pipes: PipePath[];
+      bgLayers: BackgroundImageLayer[];
+    }[]
   >([]);
   const [redoStack, setRedoStack] = useState<
-    { rooms: CeilingRoom[]; walls: CeilingWall[]; elements: CeilingElement[]; pipes: PipePath[] }[]
+    {
+      rooms: CeilingRoom[];
+      walls: CeilingWall[];
+      elements: CeilingElement[];
+      pipes: PipePath[];
+      bgLayers: BackgroundImageLayer[];
+    }[]
   >([]);
   const snapshotState = () => ({
     rooms: rooms.map((r) => ({ ...r })),
@@ -343,34 +449,45 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       points: p.points.map((pt) => ({ ...pt })),
       controlPoint: p.controlPoint ? { ...p.controlPoint } : undefined,
     })),
+    bgLayers: bgLayers.map((b) => ({
+      ...b,
+      cropPct: b.cropPct ? { ...b.cropPct } : undefined,
+    })),
   });
   const pushUndo = () => {
-    setUndoStack((prev) => [...prev.slice(-19), snapshotState()]);
+    const snap = snapshotState();
+    setUndoStack((prev) => [...prev.slice(-29), snap]);
     setRedoStack([]);
   };
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
-    setRedoStack((r) => [...r.slice(-19), snapshotState()]);
+    const currentSnap = snapshotState();
+    setRedoStack((r) => [...r.slice(-29), currentSnap]);
     setUndoStack((s) => s.slice(0, -1));
     setRooms(prev.rooms);
     setWalls(prev.walls);
     setElements(prev.elements);
     setPipes(prev.pipes);
+    setBgLayers(prev.bgLayers);
     setSelectedElementId(null);
     setSelectedPipeId(null);
+    setSelectedWallId(null);
   };
   const handleRedo = () => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
-    setUndoStack((u) => [...u.slice(-19), snapshotState()]);
+    const currentSnap = snapshotState();
+    setUndoStack((u) => [...u.slice(-29), currentSnap]);
     setRedoStack((r) => r.slice(0, -1));
     setRooms(next.rooms);
     setWalls(next.walls);
     setElements(next.elements);
     setPipes(next.pipes);
+    setBgLayers(next.bgLayers);
     setSelectedElementId(null);
     setSelectedPipeId(null);
+    setSelectedWallId(null);
   };
 
   // Inline Transfer-to-Points modal state (saves directly WITHOUT leaving Ceiling Plan)
@@ -421,7 +538,6 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   // Smooth Pan + 2-finger Pinch-Zoom on Blueprint
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const pinchHandlers = usePinchZoom(zoom, setZoom, 0.45, 2.5);
 
   // 360° Viewer Modal & Lighting feedback
   const [show360, setShow360] = useState(false);
@@ -548,6 +664,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       }
     | { kind: 'pipe_move'; id: string; startXM: number; startYM: number; startClientX: number; startClientY: number; origPts: { xM: number; yM: number }[]; origCp?: { xM: number; yM: number } }
     | { kind: 'pipe_end'; id: string; end: 'start' | 'end' }
+    | { kind: 'pipe_vertex'; id: string; index: number }
     | { kind: 'pipe_cp'; id: string }
     | { kind: 'wall_move'; id: string; startXM: number; startYM: number; startClientX: number; startClientY: number; origXM: number; origYM: number }
     | { kind: 'pan'; startClientX: number; startClientY: number; origPanX: number; origPanY: number }
@@ -731,6 +848,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       // ignore
     }
   }, [rooms, walls, activeStage, elements, pipes, checklist, bgLayers, screenMode, onStateSnapshot]);
+
+  useEffect(() => {
+    onScreenModeChange?.(screenMode);
+  }, [screenMode, onScreenModeChange]);
 
   // Dynamic SVG bounds so arbitrarily large rooms & background layers always fit cleanly
   const svgWorld = useMemo(() => {
@@ -1227,11 +1348,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
     }
     const pos = clientToMeters(e.clientX, e.clientY);
     const hitRoom = findRoomAtPoint(pos.xM, pos.yM);
-    if (hitRoom) {
-      setSelectedRoomId(hitRoom.id);
-    }
 
     if (activeTool.kind === 'element') {
+      if (hitRoom) setSelectedRoomId(hitRoom.id);
       pushUndo();
       const def =
         allElementDefs.find((d) => d.type === activeTool.type) ??
@@ -1269,10 +1388,30 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       setSelectedElementId(null);
       setSelectedPipeId(null);
       setSelectedWallId(null);
+      setSelectedRoomId(null);
+      setShowBgPopover(false);
     } else {
+      // Tapping a room selects it immediately on the first tap; tapping empty space deselects everything
+      const hitPos = clientToMetersRaw(e.clientX, e.clientY);
+      const hitRoom = findRoomAtPoint(hitPos.xM, hitPos.yM);
+      if (hitRoom) {
+        setSelectedRoomId(hitRoom.id);
+        setSelectedElementId(null);
+        setSelectedPipeId(null);
+        setSelectedWallId(null);
+        setShowBgPopover(false);
+        setPipeMultiVertexMode(false);
+        return;
+      }
       setSelectedElementId(null);
       setSelectedPipeId(null);
       setSelectedWallId(null);
+      setSelectedRoomId(null);
+      setShowBgPopover(false);
+      setPipeMultiVertexMode(false);
+      if (multiSelectMode) {
+        setSelectedElementIds([]);
+      }
     }
   };
 
@@ -1631,80 +1770,32 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         return;
       }
 
-      ctx.fillStyle = '#0f172a';
+      const footerTxt = getBrandingFooterText();
+      ctx.fillStyle = isDark ? '#0f172a' : '#f8fafc';
       ctx.fillRect(0, 0, w, h);
 
-      ctx.fillStyle = '#020617';
+      ctx.fillStyle = isDark ? '#020617' : '#0f172a';
       ctx.fillRect(0, 0, w, 64);
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 22px Cairo, Tahoma, Arial';
       ctx.textAlign = 'right';
       ctx.fillText('مخطط السقف قبل الصب — الجرد الهندسي ومسارات الأنابيب', w - 28, 40);
 
-      ctx.drawImage(img, 80, 80, 960, 640);
-      ctx.strokeStyle = '#334155';
-      ctx.strokeRect(80, 80, 960, 640);
+      ctx.drawImage(img, 36, 76, w - 72, 718);
+      ctx.strokeStyle = isDark ? '#334155' : '#cbd5e1';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(36, 76, w - 72, 718);
 
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = 'bold 14px Cairo, Tahoma, Arial';
-      const usedElSummaryParts = allElementDefs
-        .filter((def) => (inventory.counts[def.type] || 0) > 0)
-        .map((def) =>
-          def.type === 'profile_led'
-            ? `${def.nameAr} (${inventory.counts[def.type]} / ${inventory.profileMeters}م)`
-            : `${def.nameAr} (${inventory.counts[def.type]})`
-        );
-      const usedPipeSummaryParts = inventory.pipeBreakdown.map(
-        (grp) => `${grp.nameAr} (${grp.meters}م)`
-      );
-      const summaryLine = [...usedElSummaryParts, ...usedPipeSummaryParts].join(' · ');
-      ctx.fillText(
-        summaryLine ? `المستخدم: ${summaryLine.slice(0, 120)}` : 'لا توجد عناصر أو أنابيب موضوعة بعد',
-        w - 30,
-        758
-      );
-
-      ctx.fillStyle = '#020617';
-      ctx.fillRect(0, h - 48, w, 48);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 15px Cairo, Tahoma, Arial';
-      ctx.textAlign = 'center';
-      ctx.fillText(ATTRIBUTION_TEXT, w / 2, h - 19);
-
-      URL.revokeObjectURL(url);
-      const dataUrl = canvas.toDataURL('image/png');
-      const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-      const pdfW = pdf.internal.pageSize.getWidth();
-      const pdfH = pdf.internal.pageSize.getHeight();
-      const margin = 6;
-      const maxW = pdfW - margin * 2;
-      const maxH = pdfH - margin * 2;
-      const imgAspect = w / h;
-      let drawW = maxW;
-      let drawH = drawW / imgAspect;
-      if (drawH > maxH) {
-        drawH = maxH;
-        drawW = drawH * imgAspect;
-      }
-      pdf.addImage(dataUrl, 'PNG', (pdfW - drawW) / 2, (pdfH - drawH) / 2, drawW, drawH);
-
-      // Append Used-Symbols-Only Table page(s) strictly inside the exported PDF
+      // Build compact used-symbols legend drawn DIRECTLY in the bottom corner of the blueprint sheet
       interface LegendRow {
         kind: 'element' | 'pipe';
         color: string;
         shortCode?: string;
         dashed?: boolean;
         nameAr: string;
-        categoryAr: string;
         qtyText: string;
       }
-      const stageLabelMap: Record<CeilingWorkflowStage, string> = {
-        ceiling: 'السقف قبل الصب',
-        finishing: 'التشطيب الجداري',
-        closure: 'التقفيل النهائي',
-      };
       const usedRows: LegendRow[] = [];
-
       allElementDefs.forEach((def) => {
         const count = inventory.counts[def.type] || 0;
         if (count > 0) {
@@ -1713,15 +1804,11 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             color: def.color,
             shortCode: def.shortCode,
             nameAr: def.nameAr,
-            categoryAr: stageLabelMap[def.stage] ?? 'عنصر كهربائي',
             qtyText:
-              def.type === 'profile_led'
-                ? `${count} قطعة (${inventory.profileMeters} م)`
-                : `${count} قطعة`,
+              def.type === 'profile_led' ? `${count} (${inventory.profileMeters}م)` : `${count}`,
           });
         }
       });
-
       const pipeGroupCountMap = new Map<
         string,
         { nameAr: string; color: string; dashed: boolean; count: number; meters: number }
@@ -1750,146 +1837,109 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           color: grp.color,
           dashed: grp.dashed,
           nameAr: grp.nameAr,
-          categoryAr: 'مسار أنبوب',
-          qtyText: `${grp.count} خط · ${grp.meters} م`,
+          qtyText: `${grp.meters}م`,
         });
       });
 
       if (usedRows.length > 0) {
-        const rowsPerPage = 10;
-        const totalLegendPages = Math.ceil(usedRows.length / rowsPerPage);
-        for (let pageIdx = 0; pageIdx < totalLegendPages; pageIdx++) {
-          const chunk = usedRows.slice(pageIdx * rowsPerPage, (pageIdx + 1) * rowsPerPage);
-          const lc = document.createElement('canvas');
-          lc.width = w;
-          lc.height = h;
-          const lctx = lc.getContext('2d');
-          if (!lctx) continue;
+        const maxRows = Math.min(usedRows.length, 10);
+        const displayRows = usedRows.slice(0, maxRows);
+        const boxW = 286;
+        const headerH = 26;
+        const rowH = 22;
+        const boxH = headerH + displayRows.length * rowH + (usedRows.length > maxRows ? 18 : 6);
+        const boxX = w - 46 - boxW;
+        const boxY = 786 - boxH;
 
-          lctx.fillStyle = '#f8fafc';
-          lctx.fillRect(0, 0, w, h);
+        ctx.save();
+        ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
+        ctx.strokeStyle = isDark ? '#475569' : '#64748b';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
 
-          // Header
-          lctx.fillStyle = '#0f172a';
-          lctx.fillRect(0, 0, w, 74);
-          lctx.fillStyle = '#ffffff';
-          lctx.font = 'bold 24px Cairo, Tahoma, Arial';
-          lctx.textAlign = 'right';
-          lctx.fillText(
-            `جدول دليل الرموز المستخدمة في المخطط${totalLegendPages > 1 ? ` (${pageIdx + 1}/${totalLegendPages})` : ''}`,
-            w - 36,
-            46
-          );
-          lctx.fillStyle = '#94a3b8';
-          lctx.font = 'bold 14px Cairo, Tahoma, Arial';
-          lctx.textAlign = 'left';
-          lctx.fillText(`عدد البنود المستخدمة: ${usedRows.length}`, 36, 45);
+        // Compact legend header
+        ctx.fillStyle = isDark ? '#1e293b' : '#0f172a';
+        ctx.fillRect(boxX, boxY, boxW, headerH);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 12px Cairo, Tahoma, Arial';
+        ctx.textAlign = 'right';
+        ctx.fillText('دليل الرموز', boxX + boxW - 10, boxY + 17);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = 'bold 10px Cairo, Tahoma, Arial';
+        ctx.fillText(`${usedRows.length} بند`, boxX + 8, boxY + 17);
 
-          // Table Dimensions
-          const tblX = 48;
-          const tblY = 108;
-          const tblW = w - 96;
-          const headerH = 52;
-          const rowH = 56;
+        displayRows.forEach((row, idx) => {
+          const ry = boxY + headerH + idx * rowH;
+          if (idx % 2 === 1) {
+            ctx.fillStyle = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)';
+            ctx.fillRect(boxX + 1, ry, boxW - 2, rowH);
+          }
+          const symCx = boxX + boxW - 18;
+          const symCy = ry + rowH / 2;
+          if (row.kind === 'pipe') {
+            ctx.save();
+            ctx.strokeStyle = row.color;
+            ctx.lineWidth = 3;
+            if (row.dashed) ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(symCx - 10, symCy);
+            ctx.lineTo(symCx + 10, symCy);
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            ctx.fillStyle = row.color;
+            ctx.beginPath();
+            ctx.arc(symCx, symCy, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 7px Cairo, Tahoma, Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText((row.shortCode || '').slice(0, 3), symCx, symCy + 2.5);
+          }
+          ctx.fillStyle = isDark ? '#f1f5f9' : '#0f172a';
+          ctx.font = 'bold 10.5px Cairo, Tahoma, Arial';
+          ctx.textAlign = 'right';
+          ctx.fillText(row.nameAr.slice(0, 26), boxX + boxW - 34, symCy + 3.5);
+          ctx.fillStyle = isDark ? '#38bdf8' : '#0369a1';
+          ctx.font = 'bold 10px Cairo, Tahoma, Arial';
+          ctx.textAlign = 'left';
+          ctx.fillText(row.qtyText, boxX + 8, symCy + 3.5);
+        });
 
-          // Column edges (right-to-left layout inside table)
-          const colSymbolX = tblX + tblW - 150;
-          const colNameX = tblX + tblW - 560;
-          const colCatX = tblX + tblW - 810;
-
-          // Table Header
-          lctx.fillStyle = '#1e293b';
-          lctx.fillRect(tblX, tblY, tblW, headerH);
-          lctx.fillStyle = '#f8fafc';
-          lctx.font = 'bold 17px Cairo, Tahoma, Arial';
-          lctx.textAlign = 'center';
-          lctx.fillText('الرمز', tblX + tblW - 75, tblY + 32);
-          lctx.textAlign = 'right';
-          lctx.fillText('الاسم / الوصف', tblX + tblW - 175, tblY + 32);
-          lctx.fillText('النوع / المرحلة', tblX + tblW - 585, tblY + 32);
-          lctx.fillText('الكمية / الطول', colCatX - 24, tblY + 32);
-
-          chunk.forEach((row, idx) => {
-            const ry = tblY + headerH + idx * rowH;
-            lctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f1f5f9';
-            lctx.fillRect(tblX, ry, tblW, rowH);
-            lctx.strokeStyle = '#cbd5e1';
-            lctx.lineWidth = 1;
-            lctx.strokeRect(tblX, ry, tblW, rowH);
-
-            // Vertical dividers
-            lctx.beginPath();
-            lctx.moveTo(colSymbolX, ry);
-            lctx.lineTo(colSymbolX, ry + rowH);
-            lctx.moveTo(colNameX, ry);
-            lctx.lineTo(colNameX, ry + rowH);
-            lctx.moveTo(colCatX, ry);
-            lctx.lineTo(colCatX, ry + rowH);
-            lctx.stroke();
-
-            // Symbol swatch
-            const symCx = tblX + tblW - 75;
-            const symCy = ry + rowH / 2;
-            if (row.kind === 'pipe') {
-              lctx.save();
-              lctx.strokeStyle = row.color;
-              lctx.lineWidth = 6;
-              lctx.lineCap = 'round';
-              if (row.dashed) lctx.setLineDash([12, 8]);
-              lctx.beginPath();
-              lctx.moveTo(symCx - 42, symCy);
-              lctx.lineTo(symCx + 42, symCy);
-              lctx.stroke();
-              lctx.restore();
-            } else {
-              lctx.fillStyle = row.color;
-              lctx.beginPath();
-              lctx.arc(symCx, symCy, 20, 0, Math.PI * 2);
-              lctx.fill();
-              lctx.strokeStyle = '#0f172a';
-              lctx.lineWidth = 1.5;
-              lctx.stroke();
-              lctx.fillStyle = '#ffffff';
-              lctx.font = 'bold 11px Cairo, Tahoma, Arial';
-              lctx.textAlign = 'center';
-              lctx.fillText(row.shortCode || '', symCx, symCy + 4);
-            }
-
-            // Name
-            lctx.fillStyle = '#0f172a';
-            lctx.font = 'bold 17px Cairo, Tahoma, Arial';
-            lctx.textAlign = 'right';
-            lctx.fillText(row.nameAr, tblX + tblW - 175, ry + 34);
-
-            // Category
-            lctx.fillStyle = '#475569';
-            lctx.font = 'bold 15px Cairo, Tahoma, Arial';
-            lctx.fillText(row.categoryAr, tblX + tblW - 585, ry + 34);
-
-            // Quantity
-            lctx.fillStyle = '#0369a1';
-            lctx.font = 'bold 16px Cairo, Tahoma, Arial';
-            lctx.fillText(row.qtyText, colCatX - 24, ry + 34);
-          });
-
-          // Table outer border
-          lctx.strokeStyle = '#334155';
-          lctx.lineWidth = 2;
-          lctx.strokeRect(tblX, tblY, tblW, headerH + chunk.length * rowH);
-
-          // Footer
-          lctx.fillStyle = '#0f172a';
-          lctx.fillRect(0, h - 48, w, 48);
-          lctx.fillStyle = '#ffffff';
-          lctx.font = 'bold 15px Cairo, Tahoma, Arial';
-          lctx.textAlign = 'center';
-          lctx.fillText(ATTRIBUTION_TEXT, w / 2, h - 19);
-
-          pdf.addPage('a4', 'landscape');
-          const legendDataUrl = lc.toDataURL('image/png');
-          pdf.addImage(legendDataUrl, 'PNG', (pdfW - drawW) / 2, (pdfH - drawH) / 2, drawW, drawH);
+        if (usedRows.length > maxRows) {
+          ctx.fillStyle = isDark ? '#94a3b8' : '#475569';
+          ctx.font = 'bold 9.5px Cairo, Tahoma, Arial';
+          ctx.textAlign = 'center';
+          ctx.fillText(`+ ${usedRows.length - maxRows} بنود أخرى`, boxX + boxW / 2, boxY + boxH - 6);
         }
+        ctx.restore();
       }
+
+      ctx.fillStyle = isDark ? '#020617' : '#0f172a';
+      ctx.fillRect(0, h - 48, w, 48);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 15px Cairo, Tahoma, Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText(footerTxt, w / 2, h - 19);
+
+      URL.revokeObjectURL(url);
+      const dataUrl = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const pdfW = pdf.internal.pageSize.getWidth();
+      const pdfH = pdf.internal.pageSize.getHeight();
+      const margin = 6;
+      const maxW = pdfW - margin * 2;
+      const maxH = pdfH - margin * 2;
+      const imgAspect = w / h;
+      let drawW = maxW;
+      let drawH = drawW / imgAspect;
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = drawH * imgAspect;
+      }
+      pdf.addImage(dataUrl, 'PNG', (pdfW - drawW) / 2, (pdfH - drawH) / 2, drawW, drawH);
 
       const fileName = `ceiling_plan_${Date.now()}.pdf`;
       if (mode === 'share') {
@@ -1897,11 +1947,11 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           pdf,
           fileName,
           'مخطط السقف قبل الصب',
-          `مخطط السقف قبل الصب — ${ATTRIBUTION_TEXT}`
+          `مخطط السقف قبل الصب — ${footerTxt}`
         );
       } else {
         downloadPdfBlob(pdf, fileName);
-        showNotice('تم تنزيل مخطط السقف مع جدول الرموز المستخدمة بصيغة PDF');
+        showNotice('تم تنزيل مخطط السقف مع دليل الرموز في الزاوية بصيغة PDF');
       }
     };
     img.src = url;
@@ -1962,7 +2012,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
 
   if (screenMode === 'saved_list') {
     return (
-      <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 overflow-y-auto">
+      <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100 overflow-y-auto">
         <div className="max-w-2xl w-full mx-auto px-3 sm:px-5 py-4 pb-20 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -1986,7 +2036,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           </div>
 
           {ceilingSavedList.length === 0 ? (
-            <div className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3 shadow-sm">
+            <div className="bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-8 text-center space-y-3 shadow-sm">
               <Layers className="w-11 h-11 text-blue-500/70 mx-auto" />
               <div className="space-y-1">
                 <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
@@ -2007,57 +2057,17 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             </div>
           ) : (
             <div className="space-y-2">
-              {ceilingSavedList.map((proj) => {
-                const isFav = favoriteProjectIds.includes(proj.id);
-                return (
-                  <div
-                    key={proj.id}
-                    onClick={() => handleOpenSavedCeiling(proj)}
-                    className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-blue-500/80 rounded-2xl p-3.5 flex items-center justify-between gap-2 cursor-pointer shadow-xs"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                          {proj.nameAr}
-                        </span>
-                        {isFav && <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                        {proj.customerName ? `${proj.customerName} · ` : ''}
-                        {new Date(proj.updatedAt).toLocaleDateString('ar-IQ')}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleFavoriteProject?.(proj.id);
-                        }}
-                        className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-blue-50 dark:hover:bg-[#2a3340] cursor-pointer"
-                      >
-                        <Star
-                          className={`w-4 h-4 ${
-                            isFav ? 'text-amber-400 fill-amber-400' : 'text-slate-400'
-                          }`}
-                        />
-                      </button>
-                      {onDeleteSavedProject && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteSavedProject(proj);
-                          }}
-                          className="w-9 h-9 rounded-xl flex items-center justify-center text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {ceilingSavedList.map((proj) => (
+                <SwipeableSavedProjectCard
+                  key={proj.id}
+                  project={proj}
+                  isFavorite={favoriteProjectIds.includes(proj.id)}
+                  subtitle={new Date(proj.updatedAt).toLocaleDateString('ar-IQ')}
+                  onOpen={handleOpenSavedCeiling}
+                  onToggleFavorite={(id) => onToggleFavoriteProject?.(id)}
+                  onDelete={(p) => onDeleteSavedProject?.(p)}
+                />
+              ))}
             </div>
           )}
         </div>
@@ -2066,9 +2076,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
+    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100">
       {/* Mobile-Safe Scrollable Compact Icon-Only Top Action Toolbar */}
-      <div className="relative flex items-center gap-1 px-2 py-1 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 overflow-x-auto no-scrollbar print:hidden">
+      <div className="relative flex items-center gap-1 px-2 py-1 bg-white/95 dark:bg-[#121215] border-b border-blue-200/80 dark:border-[#26262b] shrink-0 overflow-x-auto no-scrollbar print:hidden">
         <div className="flex items-center gap-1 shrink-0">
           <IconActionButton
             size="sm"
@@ -2080,9 +2090,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
 
           <IconActionButton
             size="sm"
-            icon={<Plus className="w-3.5 h-3.5" />}
+            icon={<Plus className="w-4 h-4" />}
             label="إضافة غرفة أو جدار أو عنصر أو أنبوب"
-            variant={showAddDrawer ? 'primary' : 'save'}
+            variant="neutral"
+            className="!bg-indigo-600 hover:!bg-indigo-500 !border-indigo-500 !text-white"
             onClick={() => setShowAddDrawer((s) => !s)}
           />
 
@@ -2145,9 +2156,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           <label
             title={bgLayers.length > 0 ? 'إضافة صورة خارطة أخرى' : 'رفع صورة خارطة البيت'}
             aria-label={bgLayers.length > 0 ? 'إضافة صورة خارطة أخرى' : 'رفع صورة خارطة البيت'}
-            className="flex items-center justify-center w-7 h-7 min-w-[28px] min-h-[28px] sm:w-8 sm:h-8 sm:min-w-[32px] sm:min-h-[32px] rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 cursor-pointer shrink-0"
+            className="flex items-center justify-center w-8 h-8 min-w-[32px] min-h-[32px] rounded-xl bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white cursor-pointer shrink-0"
           >
-            <ImagePlus className="w-3.5 h-3.5" />
+            <ImagePlus className="w-4 h-4" />
             <input
               type="file"
               accept="image/*"
@@ -2281,18 +2292,53 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           <IconActionButton
             size="sm"
             icon={<CheckSquare className="w-3.5 h-3.5" />}
-            label={showSummaryDrawer ? 'إخفاء الجرد والفحص' : 'إظهار الجرد والفحص'}
-            variant={showSummaryDrawer ? 'save' : 'neutral'}
-            onClick={() => setShowSummaryDrawer((s) => !s)}
+            label={multiSelectMode ? 'إيقاف التحديد المتعدد' : 'تحديد أكثر من عنصر'}
+            variant={multiSelectMode ? 'save' : 'neutral'}
+            onClick={() => {
+              setMultiSelectMode((prev) => {
+                const next = !prev;
+                if (!next) setSelectedElementIds([]);
+                else if (selectedElementId) setSelectedElementIds([selectedElementId]);
+                return next;
+              });
+            }}
           />
         </div>
 
-        {/* Floating Background Image Controls Popover */}
-        {activeBgLayer && showBgPopover && (
-          <div className="fixed top-24 right-3 z-[120] w-76 max-w-[calc(100vw-24px)] rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-2xl p-3.5 space-y-3 text-xs">
+        {/* Floating Background Image Controls Popover — anchored near the selected image */}
+        {activeBgLayer && showBgPopover && (() => {
+          const svgRect = svgRef.current?.getBoundingClientRect();
+          const vbX = -pan.x / zoom;
+          const vbY = -pan.y / zoom;
+          const vbW = Math.max(120, viewportSize.w / zoom);
+          const vbH = Math.max(120, viewportSize.h / zoom);
+          const bx = activeBgLayer.xM * PX_PER_METER;
+          const by = activeBgLayer.yM * PX_PER_METER;
+          const bw = activeBgLayer.widthM * PX_PER_METER;
+          const bh = bw * 0.72;
+          const cx = bx + bw / 2;
+          const cy = by + bh / 2;
+          const popW = Math.min(260, (typeof window !== 'undefined' ? window.innerWidth : 380) - 24);
+          let popLeft = 12;
+          let popTop = 96;
+          if (svgRect && vbW > 0 && vbH > 0) {
+            const sx = svgRect.left + ((cx - vbX) / vbW) * svgRect.width;
+            const sy = svgRect.top + ((cy - vbY) / vbH) * svgRect.height;
+            const maxW = typeof window !== 'undefined' ? window.innerWidth : 380;
+            const maxH = typeof window !== 'undefined' ? window.innerHeight : 700;
+            popLeft = Math.min(Math.max(12, maxW - popW - 12), Math.max(12, sx - popW / 2));
+            popTop = Math.min(Math.max(64, maxH - 180), Math.max(64, sy + 18));
+          }
+          return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{ left: popLeft, top: popTop, width: popW }}
+            className="fixed z-[120] rounded-2xl bg-white/95 dark:bg-[#121215]/95 backdrop-blur-md border border-blue-200 dark:border-[#26262b] shadow-2xl p-3 space-y-2.5 text-xs"
+          >
             <div className="flex items-center justify-between">
               <span className="font-extrabold text-slate-900 dark:text-white">
-                التحكم بصورة الخلفية ({bgLayers.length})
+                خيارات الصورة ({bgLayers.length})
               </span>
               <IconActionButton
                 size="sm"
@@ -2313,7 +2359,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     className={`px-2 py-1 rounded-lg font-bold cursor-pointer ${
                       layer.id === activeBgLayer.id
                         ? 'bg-blue-600 text-white'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     صورة {idx + 1}
@@ -2321,48 +2367,6 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 ))}
               </div>
             )}
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between font-bold text-slate-700 dark:text-slate-300">
-                <span>التكبير والتصغير (متر)</span>
-                <span className="font-mono-tech text-blue-600 dark:text-blue-400">
-                  {activeBgLayer.widthM} م
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateActiveBgLayer({
-                      widthM: Math.max(2, Number((activeBgLayer.widthM - 1).toFixed(1))),
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold cursor-pointer"
-                >
-                  -
-                </button>
-                <input
-                  type="range"
-                  min={2}
-                  max={60}
-                  step={0.5}
-                  value={activeBgLayer.widthM}
-                  onChange={(e) => updateActiveBgLayer({ widthM: Number(e.target.value) })}
-                  className="flex-1 accent-blue-600 cursor-pointer"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateActiveBgLayer({
-                      widthM: Math.min(60, Number((activeBgLayer.widthM + 1).toFixed(1))),
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold cursor-pointer"
-                >
-                  +
-                </button>
-              </div>
-            </div>
 
             <div className="space-y-1">
               <div className="flex items-center justify-between font-bold text-slate-700 dark:text-slate-300">
@@ -2380,55 +2384,75 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2 font-bold">
-              <label className="text-slate-700 dark:text-slate-300">
-                أفقي X (م)
-                <input
-                  type="number"
-                  step={0.25}
-                  value={activeBgLayer.xM}
-                  onChange={(e) => updateActiveBgLayer({ xM: Number(e.target.value) })}
-                  className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-mono-tech"
-                />
-              </label>
-              <label className="text-slate-700 dark:text-slate-300">
-                عمودي Y (م)
-                <input
-                  type="number"
-                  step={0.25}
-                  value={activeBgLayer.yM}
-                  onChange={(e) => updateActiveBgLayer({ yM: Number(e.target.value) })}
-                  className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-mono-tech"
-                />
-              </label>
-            </div>
-
-            <div className="flex items-center gap-1.5 pt-1">
+            <div className="flex items-center justify-between gap-1.5 pt-1">
               <button
                 type="button"
-                onClick={() => setBgMoveMode((m) => !m)}
-                className={`flex-1 py-1.5 rounded-xl font-bold flex items-center justify-center gap-1 cursor-pointer ${
-                  bgMoveMode
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-[#f4f8ff] dark:bg-[#191f28] text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-[#303947]'
-                }`}
+                onClick={() =>
+                  updateActiveBgLayer({
+                    rotationDeg: ((activeBgLayer.rotationDeg ?? 0) + 90) % 360,
+                  })
+                }
+                title="تدوير الصورة 90°"
+                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-[#26262b] cursor-pointer"
               >
-                <Move className="w-3.5 h-3.5" />
-                <span>{bgMoveMode ? 'جاري التحريك' : 'تحريك'}</span>
+                <RotateCw className="w-4 h-4" />
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cur = activeBgLayer.cropPct;
+                  const nextCrop =
+                    cur && (cur.top > 0 || cur.left > 0)
+                      ? { top: 0, right: 0, bottom: 0, left: 0 }
+                      : { top: 10, right: 10, bottom: 10, left: 10 };
+                  pushUndo();
+                  updateActiveBgLayer({ cropPct: nextCrop });
+                }}
+                title="قص حواف الصورة / استعادة"
+                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] text-amber-700 dark:text-amber-300 border border-blue-200 dark:border-[#26262b] cursor-pointer"
+              >
+                <Crop className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => replaceBgInputRef.current?.click()}
+                title="استبدال الصورة"
+                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] text-emerald-700 dark:text-emerald-300 border border-blue-200 dark:border-[#26262b] cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+              <input
+                ref={replaceBgInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file || !activeBgLayer) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === 'string') {
+                      pushUndo();
+                      updateActiveBgLayer({ url: reader.result });
+                    }
+                  };
+                  reader.readAsDataURL(file);
+                  e.target.value = '';
+                }}
+              />
               <button
                 type="button"
                 onClick={handleDuplicateActiveBgLayer}
                 title="نسخ الصورة"
-                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-[#303947] cursor-pointer"
+                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-[#26262b] cursor-pointer"
               >
                 <Copy className="w-4 h-4" />
               </button>
               <button
                 type="button"
-                onClick={() => updateActiveBgLayer({ xM: 0, yM: 0 })}
-                title="تصفير الموقع"
-                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300 border border-blue-200 dark:border-[#303947] cursor-pointer"
+                onClick={() => updateActiveBgLayer({ xM: 0, yM: 0, rotationDeg: 0, cropPct: undefined })}
+                title="تصفير الموقع والتدوير"
+                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 border border-blue-200 dark:border-[#26262b] cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -2442,26 +2466,27 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               </button>
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Main Split: Icon-Toggled Drawers + Maximized Canvas */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden print:block print:overflow-visible">
         {/* Right Column (RTL): Stage Switcher, Tools, Layers, Rooms & Walls */}
         {showToolsDrawer && (
-          <aside className="fixed inset-0 top-12 lg:static lg:inset-auto z-40 lg:z-auto w-full lg:w-76 shrink-0 h-full bg-white dark:bg-[#222831] border-l border-blue-200/80 dark:border-[#303947] overflow-y-auto p-3.5 space-y-4 print:hidden">
-            <div className="flex lg:hidden items-center justify-between pb-2 border-b border-blue-200/80 dark:border-[#303947]">
+          <aside className="fixed inset-0 top-12 lg:static lg:inset-auto z-40 lg:z-auto w-full lg:w-76 shrink-0 h-full bg-white dark:bg-[#121215] border-l border-blue-200/80 dark:border-[#26262b] overflow-y-auto p-3.5 space-y-4 print:hidden">
+            <div className="flex lg:hidden items-center justify-between pb-2 border-b border-blue-200/80 dark:border-[#26262b]">
               <span className="text-xs font-extrabold text-blue-950 dark:text-blue-200">العناصر والغرف</span>
               <button
                 type="button"
                 onClick={() => setShowToolsDrawer(false)}
-                className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold cursor-pointer"
               >
                 إغلاق ✕
               </button>
             </div>
           {/* Distinct Color-Coded 3-Stage Workflow Stepper */}
-          <div className="p-2.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] space-y-2">
+          <div className="p-2.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] space-y-2">
             <div className="text-xs font-extrabold text-slate-900 dark:text-blue-200">
               مراحل تنفيذ الكهرباء:
             </div>
@@ -2472,7 +2497,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 className={`py-2 px-1 rounded-xl text-center cursor-pointer transition-colors ${
                   activeStage === 'ceiling'
                     ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-[#222831] text-slate-700 dark:text-slate-300 border border-blue-200/80 dark:border-[#303947]'
+                    : 'bg-white dark:bg-[#121215] text-slate-700 dark:text-slate-300 border border-blue-200/80 dark:border-[#26262b]'
                 }`}
               >
                 ١. السقف
@@ -2483,7 +2508,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 className={`py-2 px-1 rounded-xl text-center cursor-pointer transition-colors ${
                   activeStage === 'finishing'
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-[#222831] text-slate-700 dark:text-slate-300 border border-blue-200/80 dark:border-[#303947]'
+                    : 'bg-white dark:bg-[#121215] text-slate-700 dark:text-slate-300 border border-blue-200/80 dark:border-[#26262b]'
                 }`}
               >
                 ٢. التشطيب
@@ -2494,7 +2519,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 className={`py-2 px-1 rounded-xl text-center cursor-pointer transition-colors ${
                   activeStage === 'closure'
                     ? 'bg-amber-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-[#222831] text-slate-700 dark:text-slate-300 border border-blue-200/80 dark:border-[#303947]'
+                    : 'bg-white dark:bg-[#121215] text-slate-700 dark:text-slate-300 border border-blue-200/80 dark:border-[#26262b]'
                 }`}
               >
                 ٣. التقفيل
@@ -2506,7 +2531,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 onClick={() =>
                   setActiveStage((s) => (s === 'ceiling' ? 'finishing' : 'closure'))
                 }
-                className="w-full py-2 rounded-xl bg-white dark:bg-[#222831] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-blue-200 dark:border-[#303947] text-xs font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
+                className="w-full py-2 rounded-xl bg-white dark:bg-[#121215] hover:bg-blue-50 dark:hover:bg-[#222226] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
               >
                 {activeStage === 'ceiling'
                   ? 'أكملت نشر السقف؟ انتقل للتشطيب ←'
@@ -2516,7 +2541,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           </div>
 
           {/* Mode Select + Pipe Tools */}
-          <div className="p-2.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] space-y-2">
+          <div className="p-2.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] space-y-2">
             <button
               type="button"
               onClick={() => {
@@ -2526,7 +2551,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               className={`w-full py-2 px-3 rounded-xl text-xs sm:text-sm font-bold border cursor-pointer ${
                 activeTool.kind === 'select'
                   ? 'bg-blue-600 text-white border-blue-500 shadow-xs'
-                  : 'bg-white dark:bg-[#222831] text-slate-800 dark:text-slate-200 border-blue-200/80 dark:border-[#303947]'
+                  : 'bg-white dark:bg-[#121215] text-slate-800 dark:text-slate-200 border-blue-200/80 dark:border-[#26262b]'
               }`}
             >
               وضع التحريك والتحديد (السهم)
@@ -2554,7 +2579,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     className={`flex items-center gap-1.5 py-2 px-2 rounded-xl text-[11px] font-bold border cursor-pointer min-w-0 ${
                       isSelectedPipe
                         ? 'bg-slate-900 text-white border-white/70 ring-1 ring-blue-400'
-                        : 'bg-white dark:bg-[#222831] text-slate-800 dark:text-slate-100 border-blue-200/80 dark:border-[#303947]'
+                        : 'bg-white dark:bg-[#121215] text-slate-800 dark:text-slate-100 border-blue-200/80 dark:border-[#26262b]'
                     }`}
                   >
                     <span
@@ -2595,7 +2620,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       className={`flex items-center gap-1.5 rounded-xl border p-2 ${
                         isSelected
                           ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-500 ring-1 ring-blue-400/50'
-                          : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/80 dark:border-[#303947]'
+                          : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200/80 dark:border-[#26262b]'
                       }`}
                     >
                       <button
@@ -2636,7 +2661,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                           setVisibleTypes((v) => ({ ...v, [def.type]: !v[def.type] }))
                         }
                         title="إظهار / إخفاء الطبقة"
-                        className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-blue-100 dark:hover:bg-[#2a323e] cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-blue-100 dark:hover:bg-[#222226] cursor-pointer"
                       >
                         {isVisible ? (
                           <Eye className="w-4 h-4" />
@@ -2651,12 +2676,12 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           </section>
 
           {/* On-demand + Add Room or Wall & Selected Room Editor */}
-          <section className="pt-3 border-t border-blue-200/80 dark:border-[#303947] space-y-2.5">
+          <section className="pt-3 border-t border-blue-200/80 dark:border-[#26262b] space-y-2.5">
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={() => setAddModalTab('room')}
-                className="py-2 px-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                className="py-2 px-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-50 dark:hover:bg-[#222226] border border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>إضافة غرفة</span>
@@ -2664,7 +2689,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setAddModalTab('wall')}
-                className="py-2 px-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                className="py-2 px-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-50 dark:hover:bg-[#222226] border border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>إضافة جدار</span>
@@ -2673,7 +2698,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
 
             {/* Live Selected Room Custom Size Editor */}
             {selectedRoom && (
-              <div className="p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2.5">
+              <div className="p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs sm:text-sm font-extrabold text-blue-700 dark:text-blue-300">
                     الغرفة المحددة
@@ -2696,7 +2721,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   type="text"
                   value={selectedRoom.nameAr}
                   onChange={(e) => updateSelectedRoom({ nameAr: e.target.value })}
-                  className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 text-xs sm:text-sm font-bold"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 text-xs sm:text-sm font-bold"
                 />
                 <div className="grid grid-cols-3 gap-1.5 text-xs font-bold">
                   <label className="text-slate-600 dark:text-slate-400">
@@ -2710,7 +2735,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       onChange={(e) =>
                         updateSelectedRoom({ widthM: Math.max(0.5, Number(e.target.value)) })
                       }
-                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech"
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech"
                     />
                   </label>
                   <label className="text-slate-600 dark:text-slate-400">
@@ -2724,7 +2749,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       onChange={(e) =>
                         updateSelectedRoom({ lengthM: Math.max(0.5, Number(e.target.value)) })
                       }
-                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech"
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech"
                     />
                   </label>
                   <label className="text-slate-600 dark:text-slate-400">
@@ -2738,17 +2763,17 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       onChange={(e) =>
                         updateSelectedRoom({ heightM: Math.max(2.2, Number(e.target.value)) })
                       }
-                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech"
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech"
                     />
                   </label>
                 </div>
 
-                <div className="pt-2 border-t border-blue-200/80 dark:border-[#303947] space-y-2">
+                <div className="pt-2 border-t border-blue-200/80 dark:border-[#26262b] space-y-2">
                   <div className="text-xs font-extrabold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                     <Lightbulb className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                     <span>توزيع إنارة متناسق</span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1 bg-white dark:bg-[#222831] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+                  <div className="grid grid-cols-2 gap-1 bg-white dark:bg-[#121215] p-1 rounded-xl border border-blue-200 dark:border-[#26262b]">
                     <button
                       type="button"
                       onClick={() => setLightingDensity('normal')}
@@ -2780,12 +2805,12 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             )}
 
             {walls.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-blue-200/80 dark:border-[#303947]">
+              <div className="space-y-1.5 pt-2 border-t border-blue-200/80 dark:border-[#26262b]">
                 <div className="text-xs font-extrabold text-blue-700 dark:text-blue-300">الجدران المضافة ({walls.length})</div>
                 {walls.map((w) => (
                   <div
                     key={w.id}
-                    className="flex items-center justify-between text-xs bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] px-2.5 py-1.5 rounded-lg"
+                    className="flex items-center justify-between text-xs bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] px-2.5 py-1.5 rounded-lg"
                   >
                     <span className="truncate text-slate-800 dark:text-slate-200 font-semibold">
                       {w.nameAr} ({w.lengthM}م)
@@ -2810,16 +2835,57 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           onTouchStart={(e) => {
             if (e.touches.length === 2) {
               dragRef.current = null;
-              pinchHandlers.onTouchStart(e);
+              const t1 = e.touches[0];
+              const t2 = e.touches[1];
+              twoFingerRef.current = {
+                startDist: Math.max(10, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY)),
+                startAngle: Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX),
+                startMidX: (t1.clientX + t2.clientX) / 2,
+                startMidY: (t1.clientY + t2.clientY) / 2,
+                startZoom: zoom,
+                startPanX: pan.x,
+                startPanY: pan.y,
+                startBgW: activeBgLayer?.widthM ?? 10,
+                startBgRot: activeBgLayer?.rotationDeg ?? 0,
+                bgId: bgMoveMode && activeBgLayer ? activeBgLayer.id : null,
+              };
             }
           }}
           onTouchMove={(e) => {
-            if (e.touches.length === 2) {
-              pinchHandlers.onTouchMove(e);
+            if (e.touches.length === 2 && twoFingerRef.current) {
+              e.preventDefault();
+              const g = twoFingerRef.current;
+              const t1 = e.touches[0];
+              const t2 = e.touches[1];
+              const dist = Math.max(10, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+              const angle = Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX);
+              const midX = (t1.clientX + t2.clientX) / 2;
+              const midY = (t1.clientY + t2.clientY) / 2;
+              const scale = dist / g.startDist;
+
+              if (g.bgId) {
+                const degDelta = ((angle - g.startAngle) * 180) / Math.PI;
+                updateActiveBgLayer(
+                  {
+                    widthM: Math.max(2, Math.min(60, Number((g.startBgW * scale).toFixed(1)))),
+                    rotationDeg: Math.round(g.startBgRot + degDelta),
+                  },
+                  g.bgId
+                );
+              } else {
+                const nextZoom = Math.max(0.45, Math.min(2.6, Number((g.startZoom * scale).toFixed(2))));
+                setZoom(nextZoom);
+                setPan({
+                  x: g.startPanX + (midX - g.startMidX),
+                  y: g.startPanY + (midY - g.startMidY),
+                });
+              }
             }
           }}
-          onTouchEnd={pinchHandlers.onTouchEnd}
-          className="relative flex flex-1 flex-col w-full h-full min-h-0 bg-[#0f172a] p-0 overflow-hidden items-center justify-center print:block print:p-2 print:bg-white"
+          onTouchEnd={() => {
+            twoFingerRef.current = null;
+          }}
+          className="relative flex flex-1 flex-col w-full h-full min-h-0 bg-slate-100 dark:bg-[#0f172a] p-0 overflow-hidden items-center justify-center print:block print:p-2 print:bg-white"
         >
           {lightToast && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-extrabold shadow-lg flex items-center gap-1.5">
@@ -2840,7 +2906,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold border backdrop-blur-sm cursor-pointer transition-colors ${
                       isActive
                         ? 'bg-sky-500 text-white border-sky-300 shadow-md'
-                        : 'bg-slate-900/80 text-slate-200 border-slate-600/80 hover:bg-slate-800'
+                        : 'bg-white/90 dark:bg-slate-900/80 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600/80 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
                     {rm.nameAr}
@@ -2860,11 +2926,11 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           )}
 
           {/* Compact Floating Zoom Controls */}
-          <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] rounded-xl p-1 shadow-md backdrop-blur-sm print:hidden">
+          <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1 bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#26262b] rounded-xl p-1 shadow-md backdrop-blur-sm print:hidden">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
-              className="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-[#2a323e] text-slate-800 dark:text-slate-200 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-[#222226] text-slate-800 dark:text-slate-200 cursor-pointer"
               title="تكبير"
             >
               <ZoomIn className="w-4 h-4" />
@@ -2875,7 +2941,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))}
-              className="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-[#2a323e] text-slate-800 dark:text-slate-200 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-[#222226] text-slate-800 dark:text-slate-200 cursor-pointer"
               title="تصغير"
             >
               <ZoomOut className="w-4 h-4" />
@@ -2896,7 +2962,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
 
           <div
             ref={viewportRef}
-            className="w-full h-full flex-1 bg-[#0f172a] overflow-hidden"
+            className="w-full h-full flex-1 bg-slate-100 dark:bg-[#0f172a] overflow-hidden"
           >
             {(() => {
               const vbX = -pan.x / zoom;
@@ -3070,6 +3136,27 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   );
                   return;
                 }
+                if (drag.kind === 'pipe_vertex') {
+                  if (!didDragPushUndoRef.current) {
+                    pushUndo();
+                    didDragPushUndoRef.current = true;
+                  }
+                  didDragRef.current = true;
+                  setPipes((prev) =>
+                    prev.map((p) => {
+                      if (p.id !== drag.id) return p;
+                      const nextPts = [...p.points];
+                      if (nextPts[drag.index]) {
+                        nextPts[drag.index] = {
+                          xM: snapM(pos.xM, snapToGrid),
+                          yM: snapM(pos.yM, snapToGrid),
+                        };
+                      }
+                      return { ...p, points: nextPts };
+                    })
+                  );
+                  return;
+                }
                 if (drag.kind === 'pipe_cp') {
                   didDragRef.current = true;
                   setPipes((prev) =>
@@ -3088,6 +3175,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   return;
                 }
                 if (drag.kind === 'resize_room') {
+                  if (!didDragPushUndoRef.current) {
+                    pushUndo();
+                    didDragPushUndoRef.current = true;
+                  }
                   didDragRef.current = true;
                   setRooms((prev) =>
                     prev.map((rm) =>
@@ -3106,6 +3197,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 const dy = pos.yM - drag.startYM;
                 if (drag.kind === 'element') {
                   if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+                    if (!didDragPushUndoRef.current) {
+                      pushUndo();
+                      didDragPushUndoRef.current = true;
+                    }
                     drag.moved = true;
                     didDragRef.current = true;
                   }
@@ -3122,6 +3217,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   );
                 } else {
                   if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+                    if (!didDragPushUndoRef.current) {
+                      pushUndo();
+                      didDragPushUndoRef.current = true;
+                    }
                     didDragRef.current = true;
                   }
                   setRooms((prev) =>
@@ -3141,6 +3240,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                   e.currentTarget.releasePointerCapture(e.pointerId);
                 }
+                didDragPushUndoRef.current = false;
                 const drag = dragRef.current;
                 if (drag?.kind === 'pipe_draw') {
                   const pts = pendingPipePtsRef.current;
@@ -3152,7 +3252,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     const last = pts[pts.length - 1];
                     const totalLen = Math.hypot(last.xM - first.xM, last.yM - first.yM);
                     const finalPts =
-                      pipeRouteMode === 'straight' ? [first, last] : pts;
+                      pipeRouteMode === 'straight' ? [first, last] : smoothPipePoints(pts);
                     const polyLen = computePolylineMeters(finalPts);
                     if (Math.max(totalLen, polyLen) >= 0.15) {
                       pushUndo();
@@ -3169,8 +3269,6 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       setSelectedPipeId(newPipe.id);
                       setSelectedElementId(null);
                       setSelectedWallId(null);
-                      // Switch back to select/move mode so user can immediately edit/move this pipe
-                      // or tap any other element without getting stuck in pipe-draw mode
                       setActiveTool({ kind: 'select' });
                     }
                   }
@@ -3197,7 +3295,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             >
               <defs>
                 <pattern
-                  id="meterGridDark"
+                  id="meterGridTheme"
                   width={PX_PER_METER}
                   height={PX_PER_METER}
                   patternUnits="userSpaceOnUse"
@@ -3205,61 +3303,109 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   <path
                     d={`M ${PX_PER_METER} 0 L 0 0 0 ${PX_PER_METER}`}
                     fill="none"
-                    stroke="#1e293b"
+                    stroke={isDark ? '#1e293b' : '#cbd5e1'}
                     strokeWidth="1"
                   />
                 </pattern>
+                {bgLayers.map((bg) => {
+                  const cp = bg.cropPct;
+                  if (!cp || (cp.top === 0 && cp.right === 0 && cp.bottom === 0 && cp.left === 0)) return null;
+                  const bx = bg.xM * PX_PER_METER;
+                  const by = bg.yM * PX_PER_METER;
+                  const bw = bg.widthM * PX_PER_METER;
+                  const bh = bw * 0.72;
+                  return (
+                    <clipPath key={`clip_${bg.id}`} id={`bg_clip_${bg.id}`}>
+                      <rect
+                        x={bx + (bw * cp.left) / 100}
+                        y={by + (bh * cp.top) / 100}
+                        width={Math.max(4, (bw * (100 - cp.left - cp.right)) / 100)}
+                        height={Math.max(4, (bh * (100 - cp.top - cp.bottom)) / 100)}
+                      />
+                    </clipPath>
+                  );
+                })}
               </defs>
-              <rect x={vbX - 3000} y={vbY - 3000} width={vbW + 6000} height={vbH + 6000} fill="#0f172a" />
+              <rect
+                x={vbX - 3000}
+                y={vbY - 3000}
+                width={vbW + 6000}
+                height={vbH + 6000}
+                fill={isDark ? '#0f172a' : '#f1f5f9'}
+              />
               {showGrid && (
-                <rect x={vbX - 3000} y={vbY - 3000} width={vbW + 6000} height={vbH + 6000} fill="url(#meterGridDark)" />
+                <rect
+                  x={vbX - 3000}
+                  y={vbY - 3000}
+                  width={vbW + 6000}
+                  height={vbH + 6000}
+                  fill="url(#meterGridTheme)"
+                />
               )}
 
-              {bgLayers.map((bg) => (
-                <image
-                  key={bg.id}
-                  href={bg.url}
-                  x={bg.xM * PX_PER_METER}
-                  y={bg.yM * PX_PER_METER}
-                  width={bg.widthM * PX_PER_METER}
-                  height={bg.widthM * PX_PER_METER * 0.72}
-                  opacity={bg.opacity}
-                  preserveAspectRatio="xMinYMin meet"
-                  onClick={(e) => {
-                    if (!bgMoveMode) return;
-                    e.stopPropagation();
-                    setSelectedBgId(bg.id);
-                  }}
-                  onPointerDown={(e) => {
-                    if (!bgMoveMode) return;
-                    e.stopPropagation();
-                    setSelectedBgId(bg.id);
-                    const pos = clientToMeters(e.clientX, e.clientY);
-                    dragRef.current = {
-                      kind: 'bg',
-                      id: bg.id,
-                      startXM: pos.xM,
-                      startYM: pos.yM,
-                      origXM: bg.xM,
-                      origYM: bg.yM,
-                    };
-                  }}
-                  className={bgMoveMode ? 'cursor-move' : 'pointer-events-none'}
-                />
-              ))}
+              {bgLayers.map((bg) => {
+                const bx = bg.xM * PX_PER_METER;
+                const by = bg.yM * PX_PER_METER;
+                const bw = bg.widthM * PX_PER_METER;
+                const bh = bw * 0.72;
+                const cx = bx + bw / 2;
+                const cy = by + bh / 2;
+                const rot = bg.rotationDeg ?? 0;
+                const hasCrop =
+                  bg.cropPct &&
+                  (bg.cropPct.top > 0 || bg.cropPct.right > 0 || bg.cropPct.bottom > 0 || bg.cropPct.left > 0);
+                return (
+                  <g
+                    key={bg.id}
+                    transform={rot ? `rotate(${rot} ${cx} ${cy})` : undefined}
+                    clipPath={hasCrop ? `url(#bg_clip_${bg.id})` : undefined}
+                  >
+                    <image
+                      href={bg.url}
+                      x={bx}
+                      y={by}
+                      width={bw}
+                      height={bh}
+                      opacity={bg.opacity}
+                      preserveAspectRatio="xMidYMid meet"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedBgId(bg.id);
+                        setShowBgPopover(true);
+                      }}
+                      onPointerDown={(e) => {
+                        if (!bgMoveMode) return;
+                        e.stopPropagation();
+                        setSelectedBgId(bg.id);
+                        setShowBgPopover(true);
+                        const pos = clientToMeters(e.clientX, e.clientY);
+                        dragRef.current = {
+                          kind: 'bg',
+                          id: bg.id,
+                          startXM: pos.xM,
+                          startYM: pos.yM,
+                          origXM: bg.xM,
+                          origYM: bg.yM,
+                        };
+                      }}
+                      className={bgMoveMode ? 'cursor-move' : 'cursor-pointer'}
+                    />
+                  </g>
+                );
+              })}
 
               {/* Scale Bar (1m) */}
               <g transform={`translate(20, ${svgWorld.hPx - 28})`}>
-                <line x1="0" y1="0" x2={PX_PER_METER} y2="0" stroke="#94a3b8" strokeWidth="2.5" />
-                <line x1="0" y1="-5" x2="0" y2="5" stroke="#94a3b8" strokeWidth="2" />
-                <line x1={PX_PER_METER} y1="-5" x2={PX_PER_METER} y2="5" stroke="#94a3b8" strokeWidth="2" />
+                <line x1="0" y1="0" x2={PX_PER_METER} y2="0" stroke={isDark ? '#94a3b8' : '#334155'} strokeWidth="2.5" />
+                <line x1="0" y1="-5" x2="0" y2="5" stroke={isDark ? '#94a3b8' : '#334155'} strokeWidth="2" />
+                <line x1={PX_PER_METER} y1="-5" x2={PX_PER_METER} y2="5" stroke={isDark ? '#94a3b8' : '#334155'} strokeWidth="2" />
                 <text
                   x={PX_PER_METER / 2}
                   y="-7"
                   textAnchor="middle"
                   direction="rtl"
                   unicodeBidi="plaintext"
-                  className="fill-slate-300 text-[10px] font-bold"
+                  className={`${isDark ? 'fill-slate-300' : 'fill-slate-700'} text-[10px] font-bold`}
                 >
                   1 متر (مقياس الرسم)
                 </text>
@@ -3276,6 +3422,15 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 return (
                   <g
                     key={rm.id}
+                    onClick={(e) => {
+                      if (activeTool.kind !== 'select') return;
+                      e.stopPropagation();
+                      setSelectedRoomId(rm.id);
+                      setSelectedPipeId(null);
+                      setSelectedWallId(null);
+                      setSelectedElementId(null);
+                      setShowBgPopover(false);
+                    }}
                     onPointerDown={(e) => {
                       if (activeTool.kind !== 'select') return;
                       e.stopPropagation();
@@ -3285,6 +3440,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       setSelectedPipeId(null);
                       setSelectedWallId(null);
                       setSelectedElementId(null);
+                      setShowBgPopover(false);
                       const pos = clientToMeters(e.clientX, e.clientY);
                       dragRef.current = {
                         kind: 'room',
@@ -3302,8 +3458,16 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       y={y}
                       width={w}
                       height={h}
-                      fill={isSel ? 'rgba(56, 189, 248, 0.08)' : 'rgba(30, 41, 59, 0.5)'}
-                      stroke={isSel ? '#38bdf8' : '#64748b'}
+                      fill={
+                        isSel
+                          ? isDark
+                            ? 'rgba(56, 189, 248, 0.10)'
+                            : 'rgba(14, 165, 233, 0.12)'
+                          : isDark
+                          ? 'rgba(30, 41, 59, 0.5)'
+                          : 'rgba(255, 255, 255, 0.85)'
+                      }
+                      stroke={isSel ? '#0284c7' : isDark ? '#64748b' : '#475569'}
                       strokeWidth={isSel ? 2.5 : 1.8}
                     />
                     <text
@@ -3312,7 +3476,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       textAnchor="middle"
                       direction="rtl"
                       unicodeBidi="plaintext"
-                      className="fill-slate-100 text-[12px] font-extrabold pointer-events-none"
+                      className={`${isDark ? 'fill-slate-100' : 'fill-slate-900'} text-[12px] font-extrabold pointer-events-none`}
                     >
                       {rm.nameAr} ({rm.widthM}×{rm.lengthM}م)
                     </text>
@@ -3589,6 +3753,59 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                             />
                           </>
                         )}
+                        {/* Multi-Point Vertex Handles (edit multiple waypoints along straight/polyline conduits) */}
+                        {pipeMultiVertexMode && (
+                          <>
+                            {pipe.points.map((pt, vIdx) => (
+                              <circle
+                                key={`v_${vIdx}`}
+                                cx={pt.xM * PX_PER_METER}
+                                cy={pt.yM * PX_PER_METER}
+                                r={9}
+                                fill="#f97316"
+                                stroke="#ffffff"
+                                strokeWidth={2.5}
+                                className="cursor-grab"
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  captureSvgPointer(e.pointerId);
+                                  didDragPushUndoRef.current = false;
+                                  dragRef.current = { kind: 'pipe_vertex', id: pipe.id, index: vIdx };
+                                }}
+                              />
+                            ))}
+                            {pipe.points.slice(0, -1).map((pt, sIdx) => {
+                              const nxt = pipe.points[sIdx + 1];
+                              const mx = ((pt.xM + nxt.xM) / 2) * PX_PER_METER;
+                              const my = ((pt.yM + nxt.yM) / 2) * PX_PER_METER;
+                              return (
+                                <g
+                                  key={`mid_${sIdx}`}
+                                  transform={`translate(${mx}, ${my})`}
+                                  className="cursor-pointer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    pushUndo();
+                                    setPipes((prev) =>
+                                      prev.map((px) => {
+                                        if (px.id !== pipe.id) return px;
+                                        const nextPts = [...px.points];
+                                        nextPts.splice(sIdx + 1, 0, {
+                                          xM: Number(((pt.xM + nxt.xM) / 2).toFixed(2)),
+                                          yM: Number(((pt.yM + nxt.yM) / 2).toFixed(2)),
+                                        });
+                                        return { ...px, points: nextPts };
+                                      })
+                                    );
+                                  }}
+                                >
+                                  <circle r={7} fill="#0ea5e9" stroke="#ffffff" strokeWidth={1.5} />
+                                  <text y={3.5} textAnchor="middle" className="fill-white text-[10px] font-black pointer-events-none">+</text>
+                                </g>
+                              );
+                            })}
+                          </>
+                        )}
                       </>
                     )}
                   </g>
@@ -3617,7 +3834,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 const def = resolveCeilingElementDef(el, customElements);
                 const cx = el.xM * PX_PER_METER;
                 const cy = el.yM * PX_PER_METER;
-                const isSel = selectedElementId === el.id;
+                const isSel = selectedElementId === el.id || (multiSelectMode && selectedElementIds.includes(el.id));
                 const isWallSquare = def.stage === 'finishing';
 
                 return (
@@ -3629,11 +3846,18 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       e.stopPropagation();
                       setSelectedPipeId(null);
                       setSelectedWallId(null);
-                      setSelectedElementId(el.id);
+                      setShowBgPopover(false);
+                      if (multiSelectMode) {
+                        setSelectedElementIds((prev) =>
+                          prev.includes(el.id) ? prev.filter((id) => id !== el.id) : [...prev, el.id]
+                        );
+                        setSelectedElementId(el.id);
+                      } else {
+                        setSelectedElementId(el.id);
+                      }
                     }}
                     onPointerDown={(e) => {
                       if (activeTool.kind === 'pipe' && !isSel) {
-                        // Let pipe finger-drag start right on top of unselected elements
                         return;
                       }
                       e.stopPropagation();
@@ -3641,7 +3865,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       captureSvgPointer(e.pointerId);
                       setSelectedPipeId(null);
                       setSelectedWallId(null);
-                      setSelectedElementId(el.id);
+                      setShowBgPopover(false);
+                      if (!multiSelectMode) {
+                        setSelectedElementId(el.id);
+                      }
                       const pos = clientToMeters(e.clientX, e.clientY);
                       dragRef.current = {
                         kind: 'element',
@@ -3656,7 +3883,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     className={activeTool.kind === 'pipe' && !isSel ? 'cursor-crosshair' : 'cursor-move'}
                   >
                     {isSel && (
-                      <circle r="20" fill="none" stroke="#38bdf8" strokeWidth="2.5" />
+                      <circle r="20" fill="none" stroke={multiSelectMode ? '#10b981' : '#38bdf8'} strokeWidth="2.5" strokeDasharray={multiSelectMode ? '4 2' : undefined} />
                     )}
                     {isWallSquare ? (
                       <rect
@@ -3666,11 +3893,11 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                         height="26"
                         rx="5"
                         fill={def.color}
-                        stroke="#0f172a"
+                        stroke={isDark ? '#0f172a' : '#1e293b'}
                         strokeWidth="2"
                       />
                     ) : (
-                      <circle r="14" fill={def.color} stroke="#0f172a" strokeWidth="2" />
+                      <circle r="14" fill={def.color} stroke={isDark ? '#0f172a' : '#1e293b'} strokeWidth="2" />
                     )}
                     <text
                       y="3.5"
@@ -3684,7 +3911,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       textAnchor="middle"
                       direction="rtl"
                       unicodeBidi="plaintext"
-                      className="fill-slate-200 text-[9px] font-bold pointer-events-none"
+                      className={`${isDark ? 'fill-slate-200' : 'fill-slate-800'} text-[9px] font-bold pointer-events-none`}
                     >
                       {el.label}
                       {el.type === 'profile_led'
@@ -3701,13 +3928,26 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             })()}
           </div>
 
-          {/* Floating Selected Element Quick Move / Duplicate / Delete Bar */}
+          {/* Floating Selected Element Quick Move / Duplicate / Delete Bar — anchored near selected element */}
           {selectedElementId && (() => {
             const selEl = elements.find((x) => x.id === selectedElementId);
             if (!selEl) return null;
             const selDef = resolveCeilingElementDef(selEl, customElements);
+            const popW = 248;
+            const popH = 92;
+            const sx = selEl.xM * PX_PER_METER * zoom + pan.x;
+            const sy = selEl.yM * PX_PER_METER * zoom + pan.y;
+            const maxX = Math.max(8, (viewportSize.w || 360) - popW - 8);
+            const maxY = Math.max(8, (viewportSize.h || 480) - popH - 8);
+            const clampedLeft = Math.min(maxX, Math.max(8, sx - popW / 2));
+            const aboveY = sy - popH - 28;
+            const clampedTop = Math.min(maxY, Math.max(8, aboveY >= 8 ? aboveY : sy + 28));
             return (
-              <div className="absolute bottom-4 right-3 z-25 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-xl backdrop-blur-sm space-y-2 max-w-[250px] print:hidden">
+              <div
+                style={{ left: clampedLeft, top: clampedTop }}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute z-25 bg-white/95 dark:bg-[#121215]/95 border border-blue-300 dark:border-blue-500/70 rounded-2xl p-2.5 shadow-xl backdrop-blur-sm space-y-2 w-[248px] print:hidden"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span
@@ -3731,7 +3971,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                             if (prevEl) setSelectedElementId(prevEl.id);
                           }}
                           title="العنصر السابق"
-                          className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-200 hover:bg-blue-600 hover:text-white cursor-pointer"
+                          className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-200 hover:bg-blue-600 hover:text-white cursor-pointer"
                         >
                           <ChevronRight className="w-3.5 h-3.5" />
                         </button>
@@ -3743,7 +3983,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                             if (nextEl) setSelectedElementId(nextEl.id);
                           }}
                           title="العنصر التالي"
-                          className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-200 hover:bg-blue-600 hover:text-white cursor-pointer"
+                          className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-200 hover:bg-blue-600 hover:text-white cursor-pointer"
                         >
                           <ChevronLeft className="w-3.5 h-3.5" />
                         </button>
@@ -3785,7 +4025,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       type="button"
                       onClick={() => setSelectedElementId(null)}
                       title="إغلاق"
-                      className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                      className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -3806,7 +4046,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       )
                     }
                     title="تحريك يسار"
-                    className="py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -3822,7 +4062,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       )
                     }
                     title="تحريك للأعلى"
-                    className="py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
                   >
                     <ChevronUp className="w-4 h-4" />
                   </button>
@@ -3836,7 +4076,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       )
                     }
                     title="تحريك للأسفل"
-                    className="py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
                   >
                     <ChevronDown className="w-4 h-4" />
                   </button>
@@ -3850,7 +4090,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       )
                     }
                     title="تحريك يمين"
-                    className="py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -3859,12 +4099,27 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             );
           })()}
 
-          {/* Floating Selected Wall Bar (real 25cm thickness + Delete Wall) */}
+          {/* Floating Selected Wall Bar — anchored near the wall */}
           {selectedWallId && !selectedElementId && !selectedPipeId && (() => {
             const selWall = walls.find((w) => w.id === selectedWallId);
             if (!selWall) return null;
+            const wMidX =
+              selWall.orientation === 'horizontal'
+                ? (selWall.xM + selWall.lengthM / 2) * PX_PER_METER * zoom + pan.x
+                : selWall.xM * PX_PER_METER * zoom + pan.x;
+            const wMidY =
+              selWall.orientation === 'vertical'
+                ? (selWall.yM + selWall.lengthM / 2) * PX_PER_METER * zoom + pan.y
+                : selWall.yM * PX_PER_METER * zoom + pan.y;
+            const popW = 240;
+            const clampedLeft = Math.min(Math.max(8, (viewportSize.w || 360) - popW - 8), Math.max(8, wMidX - popW / 2));
+            const clampedTop = Math.min(Math.max(8, (viewportSize.h || 480) - 68), Math.max(8, wMidY - 62));
             return (
-              <div className="absolute bottom-4 right-3 z-25 bg-white/95 dark:bg-[#222831]/95 border border-amber-300 dark:border-amber-500/70 rounded-2xl p-2.5 shadow-xl backdrop-blur-sm flex items-center gap-2.5 max-w-[280px] print:hidden">
+              <div
+                style={{ left: clampedLeft, top: clampedTop }}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute z-25 bg-white/95 dark:bg-[#121215]/95 border border-amber-300 dark:border-amber-500/70 rounded-2xl p-2.5 shadow-xl backdrop-blur-sm flex items-center gap-2.5 max-w-[260px] print:hidden"
+              >
                 <div className="min-w-0">
                   <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
                     {selWall.nameAr}
@@ -3891,7 +4146,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   onClick={() => setSelectedWallId(null)}
                   title="إغلاق"
                   aria-label="إغلاق"
-                  className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                  className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -3899,12 +4154,21 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             );
           })()}
 
-          {/* Floating Selected Room Bar (Delete Room icon + dimensions) */}
-          {selectedRoomId && !selectedElementId && !selectedPipeId && !selectedWallId && (() => {
+          {/* Floating Selected Room Bar — anchored near the selected room */}
+          {selectedRoomId && !selectedElementId && !selectedPipeId && !selectedWallId && !multiSelectMode && (() => {
             const selRm = rooms.find((r) => r.id === selectedRoomId);
             if (!selRm) return null;
+            const rCx = (selRm.xM + selRm.widthM / 2) * PX_PER_METER * zoom + pan.x;
+            const rTop = selRm.yM * PX_PER_METER * zoom + pan.y;
+            const popW = 228;
+            const clampedLeft = Math.min(Math.max(8, (viewportSize.w || 360) - popW - 8), Math.max(8, rCx - popW / 2));
+            const clampedTop = Math.min(Math.max(8, (viewportSize.h || 480) - 68), Math.max(8, rTop - 54));
             return (
-              <div className="absolute bottom-4 right-3 z-20 bg-white/95 dark:bg-[#222831]/95 border border-sky-200 dark:border-sky-500/50 rounded-2xl p-2 shadow-lg backdrop-blur-sm flex items-center gap-2 max-w-[260px] print:hidden">
+              <div
+                style={{ left: clampedLeft, top: clampedTop }}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute z-20 bg-white/95 dark:bg-[#121215]/95 border border-sky-200 dark:border-sky-500/50 rounded-2xl p-2 shadow-lg backdrop-blur-sm flex items-center gap-2 max-w-[240px] print:hidden"
+              >
                 <div className="min-w-0 px-1">
                   <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
                     {selRm.nameAr}
@@ -3919,7 +4183,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     pushUndo();
                     setRooms((prev) => {
                       const next = prev.filter((r) => r.id !== selRm.id);
-                      setSelectedRoomId(next[0]?.id ?? null);
+                      setSelectedRoomId(null);
                       return next;
                     });
                   }}
@@ -3934,30 +4198,84 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   onClick={() => setSelectedRoomId(null)}
                   title="إلغاء تحديد الغرفة"
                   aria-label="إلغاء تحديد الغرفة"
-                  className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                  className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             );
           })()}
+
+          {/* Multi-Select Floating Action Bar */}
+          {multiSelectMode && selectedElementIds.length > 0 && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-16 left-1/2 -translate-x-1/2 z-30 bg-white/95 dark:bg-[#121215]/95 border border-emerald-400 dark:border-emerald-500/70 rounded-2xl px-3 py-2 shadow-2xl flex items-center gap-2 print:hidden"
+            >
+              <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                تم تحديد {selectedElementIds.length} عنصر
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  pushUndo();
+                  const clones = elements
+                    .filter((el) => selectedElementIds.includes(el.id))
+                    .map((el) => ({
+                      ...el,
+                      id: `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                      xM: Number((el.xM + 0.5).toFixed(2)),
+                      yM: Number((el.yM + 0.5).toFixed(2)),
+                    }));
+                  setElements((prev) => [...prev, ...clones]);
+                  setSelectedElementIds(clones.map((c) => c.id));
+                }}
+                title="نسخ المحدد"
+                className="p-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  pushUndo();
+                  const setDel = new Set(selectedElementIds);
+                  setElements((prev) => prev.filter((el) => !setDel.has(el.id)));
+                  setSelectedElementIds([]);
+                  setSelectedElementId(null);
+                }}
+                title="حذف المحدد"
+                className="p-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedElementIds([])}
+                title="إلغاء التحديد"
+                className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </main>
 
         {/* Left Column (RTL): Auto Inventory, Selected Item, & Pre-Pour Checklist */}
         {showSummaryDrawer && (
-          <aside className="fixed inset-0 top-12 lg:static lg:inset-auto z-40 lg:z-auto w-full lg:w-80 shrink-0 h-full bg-white dark:bg-[#222831] border-r border-blue-200/80 dark:border-[#303947] overflow-y-auto p-4 space-y-5 print:block print:w-full print:border-0 print:bg-white print:text-slate-900">
-            <div className="flex lg:hidden items-center justify-between pb-2 border-b border-blue-200/80 dark:border-[#303947] print:hidden">
+          <aside className="fixed inset-0 top-12 lg:static lg:inset-auto z-40 lg:z-auto w-full lg:w-80 shrink-0 h-full bg-white dark:bg-[#121215] border-r border-blue-200/80 dark:border-[#26262b] overflow-y-auto p-4 space-y-5 print:block print:w-full print:border-0 print:bg-white print:text-slate-900">
+            <div className="flex lg:hidden items-center justify-between pb-2 border-b border-blue-200/80 dark:border-[#26262b] print:hidden">
               <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300">الجرد وقائمة الفحص</span>
               <button
                 type="button"
                 onClick={() => setShowSummaryDrawer(false)}
-                className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold cursor-pointer"
               >
                 إغلاق ✕
               </button>
             </div>
           {selectedElementId && (
-            <div className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-300 dark:border-blue-500/50 space-y-2.5 print:hidden">
+            <div className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-300 dark:border-blue-500/50 space-y-2.5 print:hidden">
               {(() => {
                 const el = elements.find((x) => x.id === selectedElementId);
                 if (!el) return null;
@@ -3995,7 +4313,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                               )
                             )
                           }
-                          className="w-full mt-1 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech"
+                          className="w-full mt-1 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech"
                         />
                       </label>
                     )}
@@ -4017,7 +4335,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                               )
                             )
                           }
-                          className="w-full mt-1 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech"
+                          className="w-full mt-1 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech"
                         />
                       </label>
                     )}
@@ -4028,7 +4346,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           )}
 
           {/* Auto Inventory */}
-          <section className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] space-y-2.5">
+          <section className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 print:text-slate-900">
                 الجرد التلقائي للسقف
@@ -4047,7 +4365,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               )}
             </div>
 
-            <div className="space-y-1.5 text-xs sm:text-sm bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-xl p-3 print:bg-slate-50 print:border-slate-300">
+            <div className="space-y-1.5 text-xs sm:text-sm bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-xl p-3 print:bg-slate-50 print:border-slate-300">
               {allElementDefs.map((def) => (
                 <div key={def.type} className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 print:text-slate-700">
@@ -4065,7 +4383,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 </div>
               ))}
               {inventory.pipeBreakdown.length > 0 && (
-                <div className="pt-2 border-t border-blue-100 dark:border-[#303947] space-y-1">
+                <div className="pt-2 border-t border-blue-100 dark:border-[#26262b] space-y-1">
                   {inventory.pipeBreakdown.map((grp) => (
                     <div key={grp.key} className="flex items-center justify-between font-bold">
                       <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 min-w-0">
@@ -4082,7 +4400,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   ))}
                 </div>
               )}
-              <div className="pt-2 border-t border-blue-100 dark:border-[#303947] flex justify-between font-bold text-red-600 dark:text-red-400">
+              <div className="pt-2 border-t border-blue-100 dark:border-[#26262b] flex justify-between font-bold text-red-600 dark:text-red-400">
                 <span className="whitespace-nowrap">أنابيب القدرة:</span>
                 <span className="font-mono-tech whitespace-nowrap">{inventory.powerPipeMeters} م</span>
               </div>
@@ -4090,7 +4408,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 <span className="whitespace-nowrap">أنابيب الإشارة:</span>
                 <span className="font-mono-tech whitespace-nowrap">{inventory.signalPipeMeters} م</span>
               </div>
-              <div className="flex justify-between font-extrabold text-emerald-700 dark:text-emerald-300 pt-1 border-t border-blue-100/70 dark:border-[#303947]">
+              <div className="flex justify-between font-extrabold text-emerald-700 dark:text-emerald-300 pt-1 border-t border-blue-100/70 dark:border-[#26262b]">
                 <span className="whitespace-nowrap">المجموع الكلي للأنابيب:</span>
                 <span className="font-mono-tech whitespace-nowrap">
                   {(inventory.powerPipeMeters + inventory.signalPipeMeters).toFixed(1)} م
@@ -4112,7 +4430,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           </section>
 
           {/* Pre-Pour Checklist */}
-          <section className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] space-y-2.5">
+          <section className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 print:text-slate-900 flex items-center gap-1.5">
                 <CheckSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -4130,7 +4448,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs sm:text-sm cursor-pointer transition-colors ${
                     item.checked
                       ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-700 text-emerald-950 dark:text-emerald-100'
-                      : 'bg-white dark:bg-[#222831] border-blue-200/80 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                      : 'bg-white dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <input
@@ -4152,7 +4470,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           </section>
 
           <div className="hidden print:block text-center text-xs font-extrabold text-slate-900 pt-4 border-t border-slate-300">
-            {ATTRIBUTION_TEXT}
+            {getBrandingFooterText()}
           </div>
         </aside>
         )}
@@ -4166,20 +4484,20 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-md bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-5 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-slate-900 dark:text-white">إضافة إلى مخطط السقف</h3>
               <button
                 type="button"
                 onClick={() => setAddModalTab(null)}
-                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200/80 dark:border-[#303947] text-xs sm:text-sm font-bold">
+            <div className="grid grid-cols-2 gap-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] p-1 rounded-xl border border-blue-200/80 dark:border-[#26262b] text-xs sm:text-sm font-bold">
               <button
                 type="button"
                 onClick={() => setAddModalTab('room')}
@@ -4216,7 +4534,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     value={newRoomName}
                     onChange={(e) => setNewRoomName(e.target.value)}
                     placeholder="صالة، مطبخ، غرفة نوم..."
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white text-sm font-bold"
+                    className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white text-sm font-bold"
                   />
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -4229,7 +4547,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       step="any"
                       value={newRoomW}
                       onChange={(e) => setNewRoomW(Math.max(0.5, Number(e.target.value)))}
-                      className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech"
+                      className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech"
                     />
                   </label>
                   <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">
@@ -4241,7 +4559,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       step="any"
                       value={newRoomL}
                       onChange={(e) => setNewRoomL(Math.max(0.5, Number(e.target.value)))}
-                      className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech"
+                      className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech"
                     />
                   </label>
                 </div>
@@ -4267,7 +4585,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     value={newWallName}
                     onChange={(e) => setNewWallName(e.target.value)}
                     placeholder="حائط فاصل"
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white text-sm font-bold"
+                    className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white text-sm font-bold"
                   />
                 </label>
                 <div className="grid grid-cols-2 gap-2 text-xs sm:text-sm font-bold">
@@ -4280,7 +4598,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       step="any"
                       value={newWallLen}
                       onChange={(e) => setNewWallLen(Math.max(0.5, Number(e.target.value)))}
-                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech"
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech"
                     />
                   </label>
                   <label className="text-slate-700 dark:text-slate-300">
@@ -4292,7 +4610,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       step={0.1}
                       value={newWallHeight}
                       onChange={(e) => setNewWallHeight(Math.max(1, Number(e.target.value)))}
-                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech"
+                      className="w-full mt-0.5 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech"
                     />
                   </label>
                 </div>
@@ -4301,7 +4619,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     type="button"
                     onClick={() => setNewWallOri('horizontal')}
                     className={`py-2 rounded-xl font-bold cursor-pointer ${
-                      newWallOri === 'horizontal' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300'
+                      newWallOri === 'horizontal' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     أفقي
@@ -4310,7 +4628,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     type="button"
                     onClick={() => setNewWallOri('vertical')}
                     className={`py-2 rounded-xl font-bold cursor-pointer ${
-                      newWallOri === 'vertical' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300'
+                      newWallOri === 'vertical' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     عمودي
@@ -4362,10 +4680,10 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
           onClick={() => setTransferModalItems(null)}
         >
           <div
-            className="w-full max-w-md max-h-[85vh] flex flex-col rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-2xl overflow-hidden text-right"
+            className="w-full max-w-md max-h-[85vh] flex flex-col rounded-2xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] shadow-2xl overflow-hidden text-right"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-100 dark:border-[#303947]">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-100 dark:border-[#26262b]">
               <h3 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                 تحويل وحفظ في حاسبة النقاط
               </h3>
@@ -4385,7 +4703,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   type="text"
                   value={transferProjectTitle}
                   onChange={(e) => setTransferProjectTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold"
+                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] font-bold"
                 />
               </div>
 
@@ -4398,24 +4716,40 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   value={transferCustomerName}
                   onChange={(e) => setTransferCustomerName(e.target.value)}
                   placeholder="مثال: أبو محمد"
-                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-bold"
+                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] font-bold"
                 />
                 {savedClientNames.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {savedClientNames.map((cn) => (
-                      <button
-                        key={cn}
-                        type="button"
-                        onClick={() => setTransferCustomerName(cn)}
-                        className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
-                          transferCustomerName === cn
-                            ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {cn}
-                      </button>
-                    ))}
+                  <div className="space-y-1.5 pt-1">
+                    <select
+                      value={savedClientNames.includes(transferCustomerName) ? transferCustomerName : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setTransferCustomerName(e.target.value);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] font-bold text-slate-800 dark:text-slate-100"
+                    >
+                      <option value="">-- اختر من قائمة الزبائن المحفوظة --</option>
+                      {savedClientNames.map((cn) => (
+                        <option key={cn} value={cn}>
+                          {cn}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex flex-wrap gap-1">
+                      {savedClientNames.map((cn) => (
+                        <button
+                          key={cn}
+                          type="button"
+                          onClick={() => setTransferCustomerName(cn)}
+                          className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
+                            transferCustomerName === cn
+                              ? 'bg-blue-600 border-blue-500 text-white'
+                              : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {cn}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -4427,7 +4761,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 {transferModalItems.map((entry, idx) => (
                   <div
                     key={entry.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947]"
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b]"
                   >
                     <div className="min-w-0 flex-1 font-bold text-slate-800 dark:text-slate-100 truncate">
                       {entry.nameAr}
@@ -4447,7 +4781,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                           );
                         }}
                         title="الكمية"
-                        className="w-14 px-1.5 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-center font-mono-tech font-bold"
+                        className="w-14 px-1.5 py-1 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-center font-mono-tech font-bold"
                       />
                       <span className="text-[10px] text-slate-500">×</span>
                       <input
@@ -4466,7 +4800,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                           );
                         }}
                         title="النقاط"
-                        className="w-14 px-1.5 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-center font-mono-tech font-bold text-blue-600 dark:text-blue-400"
+                        className="w-14 px-1.5 py-1 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-center font-mono-tech font-bold text-blue-600 dark:text-blue-400"
                       />
                     </div>
                   </div>
@@ -4474,7 +4808,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               </div>
             </div>
 
-            <div className="p-3 border-t border-blue-100 dark:border-[#303947] flex gap-2">
+            <div className="p-3 border-t border-blue-100 dark:border-[#26262b] flex gap-2">
               <button
                 type="button"
                 onClick={handleConfirmInlineTransfer}
@@ -4485,7 +4819,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setTransferModalItems(null)}
-                className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -4494,13 +4828,29 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Floating Selected Pipe Editor Bar */}
+      {/* Floating Selected Pipe Editor Bar — anchored near selected pipe */}
       {selectedPipeId && (() => {
         const p = pipes.find((x) => x.id === selectedPipeId);
         if (!p) return null;
         const app = getPipeAppearance(p);
+        const midPt = getPipeLabelPoint(p);
+        const vpRect = viewportRef.current?.getBoundingClientRect();
+        const pxX = (vpRect?.left ?? 0) + midPt.xM * PX_PER_METER * zoom + pan.x;
+        const pxY = (vpRect?.top ?? 80) + midPt.yM * PX_PER_METER * zoom + pan.y;
+        const barW = Math.min(360, (typeof window !== 'undefined' ? window.innerWidth : 400) - 20);
+        const barLeft = Math.min(
+          Math.max(10, (typeof window !== 'undefined' ? window.innerWidth : 400) - barW - 10),
+          Math.max(10, pxX - barW / 2)
+        );
+        const barTop = Math.min(
+          Math.max(64, (typeof window !== 'undefined' ? window.innerHeight : 700) - 165),
+          Math.max(64, pxY + 26)
+        );
         return (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] w-[92vw] max-w-md bg-white/95 dark:bg-[#222831]/95 border border-yellow-400/80 rounded-2xl p-2.5 shadow-2xl space-y-2 backdrop-blur-md print:hidden">
+          <div
+            style={{ left: barLeft, top: barTop, width: barW }}
+            className="fixed z-[120] bg-white/95 dark:bg-[#121215]/95 border border-yellow-400/80 rounded-2xl p-2.5 shadow-2xl space-y-2 backdrop-blur-md print:hidden"
+          >
             <div className="flex items-center gap-1.5">
               <span
                 className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/20"
@@ -4515,7 +4865,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   )
                 }
                 placeholder="اسم الخط"
-                className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-slate-100"
+                className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-slate-100"
               />
               <span className="text-[11px] font-mono-tech font-extrabold text-amber-600 dark:text-yellow-300 px-1 whitespace-nowrap">
                 {computePipeLengthMeters(p)}م
@@ -4587,7 +4937,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     className={`shrink-0 px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                       active
                         ? 'bg-slate-900 text-white border-white/80'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                     }`}
                   >
                     <span
@@ -4618,6 +4968,8 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                               points:
                                 mode === 'straight' && x.points.length > 2
                                   ? [x.points[0], x.points[x.points.length - 1]]
+                                  : mode === 'curved' && x.points.length > 4
+                                  ? smoothPipePoints(x.points)
                                   : x.points,
                               controlPoint:
                                 mode === 'curved' && x.points.length === 2
@@ -4631,28 +4983,63 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                   className={`flex-1 min-h-[34px] px-2 rounded-xl text-[11px] font-extrabold border cursor-pointer whitespace-nowrap ${
                     (p.routeMode ?? 'straight') === mode
                       ? 'bg-blue-600 border-blue-500 text-white'
-                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                      : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                   }`}
                 >
                   {mode === 'straight' ? '╱ مستقيم' : '〰 حر / منحنيات'}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!pipeMultiVertexMode && p.points.length === 2) {
+                    const a = p.points[0];
+                    const b = p.points[1];
+                    pushUndo();
+                    setPipes((prev) =>
+                      prev.map((x) =>
+                        x.id === p.id
+                          ? {
+                              ...x,
+                              points: [
+                                a,
+                                {
+                                  xM: Number(((a.xM + b.xM) / 2).toFixed(2)),
+                                  yM: Number(((a.yM + b.yM) / 2).toFixed(2)),
+                                },
+                                b,
+                              ],
+                            }
+                          : x
+                      )
+                    );
+                  }
+                  setPipeMultiVertexMode((v) => !v);
+                }}
+                className={`flex-1 min-h-[34px] px-2 rounded-xl text-[11px] font-extrabold border cursor-pointer whitespace-nowrap ${
+                  pipeMultiVertexMode
+                    ? 'bg-orange-500 border-orange-400 text-white'
+                    : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                تحرير نقاط متعدد
+              </button>
             </div>
           </div>
         );
       })()}
 
-      {/* Single Slide-Over "إضافة" Drawer (Rooms / Walls / Pipes / Elements) */}
+      {/* Compact Dropdown "إضافة" List anchored directly below the + button with narrower width */}
       {showAddDrawer && (
         <div
-          className="fixed inset-0 z-[150] bg-slate-950/50 backdrop-blur-[2px] flex justify-end print:hidden"
+          className="fixed inset-0 z-[150] bg-slate-950/35 backdrop-blur-[1px] print:hidden"
           onClick={() => setShowAddDrawer(false)}
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="w-80 max-w-[90vw] h-full bg-white dark:bg-[#222831] border-r border-blue-200 dark:border-[#303947] p-4 overflow-y-auto space-y-4 shadow-2xl"
+            className="fixed top-[88px] right-2 w-[min(60vw,216px)] max-h-[68vh] rounded-2xl bg-white dark:bg-[#121215] border border-blue-300 dark:border-[#3b4759] p-2.5 overflow-y-auto space-y-3 shadow-2xl animate-popover-in"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#303947]">
+            <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#26262b]">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
                 إضافة إلى المخطط
               </h3>
@@ -4674,7 +5061,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     setShowAddDrawer(false);
                     setAddModalTab('room');
                   }}
-                  className="min-h-[44px] rounded-xl bg-blue-50 dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-extrabold text-blue-700 dark:text-blue-300 cursor-pointer whitespace-nowrap px-2"
+                  className="min-h-[44px] rounded-xl bg-blue-50 dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-extrabold text-blue-700 dark:text-blue-300 cursor-pointer whitespace-nowrap px-2"
                 >
                   + غرفة
                 </button>
@@ -4684,7 +5071,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     setShowAddDrawer(false);
                     setAddModalTab('wall');
                   }}
-                  className="min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#191f28] border border-slate-200 dark:border-[#303947] text-xs font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap px-2"
+                  className="min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#0c0c0f] border border-slate-200 dark:border-[#26262b] text-xs font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap px-2"
                 >
                   + جدار
                 </button>
@@ -4708,7 +5095,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     className={`min-h-[38px] rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                       pipeRouteMode === m
                         ? 'bg-blue-600 border-blue-500 text-white'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                     }`}
                   >
                     {m === 'straight' ? 'مستقيم' : 'حر (منحنيات متعددة)'}
@@ -4731,7 +5118,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       });
                       setShowAddDrawer(false);
                     }}
-                    className="min-h-[42px] px-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 flex items-center gap-2 text-right cursor-pointer min-w-0"
+                    className="min-h-[42px] px-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] hover:border-blue-500 flex items-center gap-2 text-right cursor-pointer min-w-0"
                   >
                     <span
                       className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/20"
@@ -4761,7 +5148,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               </div>
 
               {showCustomElForm && (
-                <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-[#191f28] border border-emerald-300/70 dark:border-emerald-700/60 space-y-2">
+                <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-[#0c0c0f] border border-emerald-300/70 dark:border-emerald-700/60 space-y-2">
                   <div className="text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300">
                     إنشاء عنصر مخصص جديد
                   </div>
@@ -4770,7 +5157,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                     value={customElName}
                     onChange={(e) => setCustomElName(e.target.value)}
                     placeholder="اسم العنصر (مثلاً: كاشف دخان)"
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-slate-100"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-slate-100"
                   />
                   <div className="grid grid-cols-2 gap-1.5">
                     <input
@@ -4779,12 +5166,12 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                       value={customElCode}
                       onChange={(e) => setCustomElCode(e.target.value)}
                       placeholder="رمز مختصر (SMK)"
-                      className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-mono-tech font-bold text-slate-900 dark:text-slate-100"
+                      className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-mono-tech font-bold text-slate-900 dark:text-slate-100"
                     />
                     <select
                       value={customElStage}
                       onChange={(e) => setCustomElStage(e.target.value as CeilingWorkflowStage)}
-                      className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-[11px] font-bold text-slate-900 dark:text-slate-100"
+                      className="px-2 py-1.5 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-[11px] font-bold text-slate-900 dark:text-slate-100"
                     >
                       <option value="ceiling">سقف قبل الصب</option>
                       <option value="finishing">تشطيب جداري</option>
@@ -4830,7 +5217,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 {allElementDefs.map((def) => (
                   <div
                     key={def.type}
-                    className="flex items-center gap-1 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 min-w-0 pr-2"
+                    className="flex items-center gap-1 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] hover:border-blue-500 min-w-0 pr-2"
                   >
                     <button
                       type="button"
@@ -4875,9 +5262,9 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[80vh] bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 flex flex-col space-y-3 shadow-2xl"
+            className="w-full max-w-md max-h-[80vh] bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 flex flex-col space-y-3 shadow-2xl"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#303947]">
+            <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#26262b]">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
                 دليل الرموز وألوان الأنابيب
               </h3>
@@ -4893,7 +5280,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 {PIPE_TYPE_DEFS.map((pt) => (
                   <div
                     key={pt.id}
-                    className="flex items-center gap-2 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]"
+                    className="flex items-center gap-2 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-100 dark:border-[#26262b]"
                   >
                     <span
                       className="w-6 shrink-0"
@@ -4913,7 +5300,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
                 {allElementDefs.map((def) => (
                   <div
                     key={def.type}
-                    className="flex items-center gap-2.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]"
+                    className="flex items-center gap-2.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-100 dark:border-[#26262b]"
                   >
                     <span
                       style={{ backgroundColor: def.color }}
@@ -4939,7 +5326,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl text-right"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl text-right"
           >
             <div className="space-y-1">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -4967,7 +5354,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setShowExitConfirm(false)}
-                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-800 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-800 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
               >
                 بقاء
               </button>

@@ -64,31 +64,42 @@ export interface AtsTemplatePreset {
   payload: AtsSavedPayload;
 }
 
-const HOME_ATS_NODES: AtsNode[] = [
-  { id: 'n_grid', type: 'grid_source', label: 'دخول الوطنية', x: -1.15, y: 1.55, z: 0.08, ratedAmps: 100, voltage: 230 },
+const TWO_LINE_ATS_NODES: AtsNode[] = [
+  { id: 'n_grid', type: 'grid_source', label: 'دخول الوطنية', x: -0.95, y: 1.55, z: 0.08, ratedAmps: 100, voltage: 230 },
+  { id: 'n_gen', type: 'gen_source', label: 'دخول المولدة', x: 0.95, y: 1.55, z: 0.08, ratedAmps: 100, voltage: 230 },
   { id: 'n_ats', type: 'ats_4p_cb', label: 'ATS 4P', x: 0, y: 0.65, z: 0.1, ratedAmps: 63, closed: true, interlockEnabled: true },
   { id: 'n_rcd', type: 'rccb_4p', label: 'RCCB 63A', x: 0, y: -0.35, z: 0.1, ratedAmps: 63, sensitivityMa: 30, closed: true },
   { id: 'n_volt', type: 'meter_volt', label: 'V', x: -1.1, y: -0.35, z: 0.1 },
   { id: 'n_pm', type: 'phase_monitor', label: 'PM', x: 1.1, y: -0.35, z: 0.1 },
   { id: 'n_bb_pe', type: 'busbar_pe', label: 'بار إيرث PE', x: 0, y: -1.05, z: 0.08 },
-  { id: 'n_sub', type: 'load_sub_panel', label: 'خروج البدي سيركت', x: 0, y: -1.65, z: 0.08, powerWatts: 5200, voltage: 230 },
+  { id: 'n_sub', type: 'load_sub_panel', label: 'خروج اللوحة الفرعية', x: 0, y: -1.65, z: 0.08, powerWatts: 5200, voltage: 230 },
 ];
 
-const HOME_ATS_WIRES: AtsWire[] = [
-  makeWire('w_g1', 'n_grid', 'L1', 'n_ats', 'S1_L1', 10, 'L1', 4),
-  makeWire('w_g2', 'n_grid', 'L2', 'n_ats', 'S1_L2', 10, 'L2', 4),
-  makeWire('w_g3', 'n_grid', 'L3', 'n_ats', 'S1_L3', 10, 'L3', 4),
-  makeWire('w_gn', 'n_grid', 'N', 'n_ats', 'S1_N', 10, 'N', 4),
-  makeWire('w_gpe', 'n_grid', 'PE', 'n_bb_pe', 'T1', 10, 'PE', 5),
+const TWO_LINE_ATS_WIRES: AtsWire[] = [
+  // Grid incoming -> ATS S1
+  makeWire('w_g1', 'n_grid', 'L1', 'n_ats', 'S1_L1', 10, 'L1', 3),
+  makeWire('w_g2', 'n_grid', 'L2', 'n_ats', 'S1_L2', 10, 'L2', 3),
+  makeWire('w_g3', 'n_grid', 'L3', 'n_ats', 'S1_L3', 10, 'L3', 3),
+  makeWire('w_gn', 'n_grid', 'N', 'n_ats', 'S1_N', 10, 'N', 3),
+  makeWire('w_gpe', 'n_grid', 'PE', 'n_bb_pe', 'T1', 10, 'PE', 4),
+  // Generator incoming -> ATS S2
+  makeWire('w_gen1', 'n_gen', 'L1', 'n_ats', 'S2_L1', 10, 'L1', 3),
+  makeWire('w_gen2', 'n_gen', 'L2', 'n_ats', 'S2_L2', 10, 'L2', 3),
+  makeWire('w_gen3', 'n_gen', 'L3', 'n_ats', 'S2_L3', 10, 'L3', 3),
+  makeWire('w_genn', 'n_gen', 'N', 'n_ats', 'S2_N', 10, 'N', 3),
+  makeWire('w_genpe', 'n_gen', 'PE', 'n_bb_pe', 'T2', 10, 'PE', 4),
+  // ATS output -> RCCB 4P
   makeWire('w_a1', 'n_ats', 'OUT_L1', 'n_rcd', 'IN_L1', 10, 'L1', 1.5),
   makeWire('w_a2', 'n_ats', 'OUT_L2', 'n_rcd', 'IN_L2', 10, 'L2', 1.5),
   makeWire('w_a3', 'n_ats', 'OUT_L3', 'n_rcd', 'IN_L3', 10, 'L3', 1.5),
   makeWire('w_an', 'n_ats', 'OUT_N', 'n_rcd', 'IN_N', 10, 'N', 1.5),
+  // RCCB output -> Sub-panel feeder
   makeWire('w_r1', 'n_rcd', 'OUT_L1', 'n_sub', 'L1', 10, 'L1', 2.5),
   makeWire('w_r2', 'n_rcd', 'OUT_L2', 'n_sub', 'L2', 10, 'L2', 2.5),
   makeWire('w_r3', 'n_rcd', 'OUT_L3', 'n_sub', 'L3', 10, 'L3', 2.5),
   makeWire('w_rn', 'n_rcd', 'OUT_N', 'n_sub', 'N', 10, 'N', 2.5),
   makeWire('w_spe', 'n_bb_pe', 'T3', 'n_sub', 'PE', 10, 'PE', 2),
+  // Meters & phase monitor
   makeWire('w_vl', 'n_rcd', 'OUT_L1', 'n_volt', 'L', 1.5, 'L1', 1.2),
   makeWire('w_vn', 'n_rcd', 'OUT_N', 'n_volt', 'N', 1.5, 'N', 1.2),
   makeWire('w_pm1', 'n_rcd', 'OUT_L1', 'n_pm', 'L1', 1.5, 'L1', 1.2),
@@ -99,66 +110,73 @@ const HOME_ATS_WIRES: AtsWire[] = [
 
 export const ATS_TEMPLATES: AtsTemplatePreset[] = [
   {
-    id: 'ats_iraqi_home',
-    titleAr: 'لوحة تحويل منزلي عراقي (50×60)',
-    subtitleAr: 'جهاز تحويل منزلي + قاطع رئيسي + حماية فولتية + جوزات فرعية',
+    id: 'ats_two_line_changeover',
+    titleAr: 'تحويل خطين: وطنية + مولدة (70×80)',
+    subtitleAr: 'مخطط أسلاك كامل لمدخلين (وطنية + مولدة) مع ATS 4P وRCCB ومراقب أطوار',
     payload: {
       version: 2,
-      titleAr: 'تحويل منزلي عراقي 50×60',
+      titleAr: 'تحويل خطين وطنية + مولدة',
+      panelWidthCm: 70,
+      panelHeightCm: 80,
+      showDinRails: true,
+      showWiringDucts: true,
+      nodes: TWO_LINE_ATS_NODES,
+      wires: TWO_LINE_ATS_WIRES,
+      config: { ...DEFAULT_ATS_CONFIG, solarOn: false },
+    },
+  },
+  {
+    id: 'ats_iraqi_home',
+    titleAr: 'لوحة تحويل أحادية خطين (50×60)',
+    subtitleAr: 'وطنية + مولدة + جهاز تحويل منزلي + حماية فولتية + إيرث ليكج',
+    payload: {
+      version: 2,
+      titleAr: 'تحويل أحادي خطين 50×60',
       panelWidthCm: 50,
       panelHeightCm: 60,
-      showDinRails: false,
+      showDinRails: true,
       showWiringDucts: false,
       nodes: [
-        { id: 'iq_grid', type: 'grid_source', label: 'دخول الوطنية', x: -0.9, y: 1.25, z: 0.08, ratedAmps: 63, voltage: 230 },
-        { id: 'iq_ats', type: 'ats_home_iq', label: 'تحويل منزلي', x: -0.55, y: 0.35, z: 0.1, ratedAmps: 63, closed: true, interlockEnabled: true },
+        { id: 'iq_grid', type: 'grid_source', label: 'دخول الوطنية', x: -0.78, y: 1.25, z: 0.08, ratedAmps: 63, voltage: 230 },
+        { id: 'iq_gen', type: 'gen_source', label: 'دخول المولدة', x: 0.78, y: 1.25, z: 0.08, ratedAmps: 63, voltage: 230 },
+        { id: 'iq_ats', type: 'ats_home_iq', label: 'تحويل ATS', x: -0.45, y: 0.35, z: 0.1, ratedAmps: 63, closed: true, interlockEnabled: true },
         { id: 'iq_vp', type: 'voltage_protector', label: 'حماية فولتية', x: 0.55, y: 0.35, z: 0.1, ratedAmps: 63, closed: true },
-        { id: 'iq_mcb1', type: 'mcb_1p', label: 'جوزة سبلت', x: -0.55, y: -0.55, z: 0.1, ratedAmps: 25, closed: true },
-        { id: 'iq_rcd', type: 'rccb_2p', label: 'إيرث ليكج', x: 0.45, y: -0.55, z: 0.1, ratedAmps: 40, sensitivityMa: 30, closed: true },
-        { id: 'iq_pe', type: 'busbar_pe', label: 'بار إيرث', x: 0, y: -1.18, z: 0.08 },
+        { id: 'iq_rcd', type: 'rccb_2p', label: 'إيرث ليكج 40A', x: 0, y: -0.48, z: 0.1, ratedAmps: 40, sensitivityMa: 30, closed: true },
+        { id: 'iq_pe', type: 'busbar_pe', label: 'بار إيرث', x: 0, y: -1.05, z: 0.08 },
+        { id: 'iq_sub', type: 'load_sub_panel', label: 'خروج اللوحة الفرعية', x: 0, y: -1.52, z: 0.08, powerWatts: 4200, voltage: 230 },
       ],
       wires: [
         makeWire('iqw1', 'iq_grid', 'L1', 'iq_ats', 'S1_L1', 6, 'L1', 2),
         makeWire('iqw2', 'iq_grid', 'N', 'iq_ats', 'S1_N', 6, 'N', 2),
+        makeWire('iqw3', 'iq_gen', 'L1', 'iq_ats', 'S2_L1', 6, 'L1', 2),
+        makeWire('iqw4', 'iq_gen', 'N', 'iq_ats', 'S2_N', 6, 'N', 2),
         makeWire('iqw5', 'iq_ats', 'OUT_L1', 'iq_vp', 'IN_L1', 6, 'L1', 1),
         makeWire('iqw6', 'iq_ats', 'OUT_N', 'iq_vp', 'IN_N', 6, 'N', 1),
-        makeWire('iqw7', 'iq_vp', 'OUT_L1', 'iq_mcb1', 'IN', 4, 'L1', 1),
-        makeWire('iqw8', 'iq_vp', 'OUT_L1', 'iq_rcd', 'IN_L1', 6, 'L1', 1),
-        makeWire('iqw9', 'iq_vp', 'OUT_N', 'iq_rcd', 'IN_N', 6, 'N', 1),
-        makeWire('iqw10', 'iq_grid', 'PE', 'iq_pe', 'T1', 6, 'PE', 2),
+        makeWire('iqw7', 'iq_vp', 'OUT_L1', 'iq_rcd', 'IN_L1', 6, 'L1', 1),
+        makeWire('iqw8', 'iq_vp', 'OUT_N', 'iq_rcd', 'IN_N', 6, 'N', 1),
+        makeWire('iqw9', 'iq_rcd', 'OUT_L1', 'iq_sub', 'L1', 6, 'L1', 2),
+        makeWire('iqw10', 'iq_rcd', 'OUT_N', 'iq_sub', 'N', 6, 'N', 2),
+        makeWire('iqw11', 'iq_grid', 'PE', 'iq_pe', 'T1', 6, 'PE', 2),
+        makeWire('iqw12', 'iq_gen', 'PE', 'iq_pe', 'T2', 6, 'PE', 2),
+        makeWire('iqw13', 'iq_pe', 'T3', 'iq_sub', 'PE', 6, 'PE', 2),
       ],
       config: { ...DEFAULT_ATS_CONFIG, solarOn: false },
     },
   },
   {
-    id: 'ats_home_residential',
-    titleAr: 'لوحة بيت سكني 3 فاز (60×70)',
-    subtitleAr: 'تحويل أوتوماتيك 4P مع حماية تفاضلية وتأريض ومراقب أطوار',
-    payload: {
-      version: 2,
-      titleAr: 'ATS بيت سكني 60×70',
-      panelWidthCm: 60,
-      panelHeightCm: 70,
-      showDinRails: false,
-      showWiringDucts: false,
-      nodes: HOME_ATS_NODES,
-      wires: HOME_ATS_WIRES,
-      config: { ...DEFAULT_ATS_CONFIG },
-    },
-  },
-  {
     id: 'ats_pump_generator',
-    titleAr: 'مضخة ماء بمولدة (1 فاز + RCD)',
+    titleAr: 'مضخة صناعية بمولدة ووطنية (50×60)',
     subtitleAr: 'مدخل وطنية + مولدة + ATS قطبين + تفاضلي 30mA + خروج مضخة',
     payload: {
       version: 2,
-      titleAr: 'ATS مضخة ماء مع مولدة',
+      titleAr: 'ATS مضخة مع وطنية ومولدة',
       panelWidthCm: 50,
       panelHeightCm: 60,
-      showDinRails: false,
+      showDinRails: true,
       showWiringDucts: false,
       nodes: [
-        { id: 'p_grid', type: 'grid_source', label: 'دخول الوطنية', x: -0.9, y: 1.25, z: 0.08, ratedAmps: 63, voltage: 230 },
+        { id: 'p_grid', type: 'grid_source', label: 'دخول الوطنية', x: -0.78, y: 1.25, z: 0.08, ratedAmps: 63, voltage: 230 },
+        { id: 'p_gen', type: 'gen_source', label: 'دخول المولدة', x: 0.78, y: 1.25, z: 0.08, ratedAmps: 63, voltage: 230 },
         { id: 'p_ats', type: 'ats_2p_cb', label: 'ATS 2P', x: 0, y: 0.45, z: 0.1, ratedAmps: 40, closed: true, interlockEnabled: true },
         { id: 'p_rcd', type: 'rccb_2p', label: 'RCCB 40A', x: 0, y: -0.45, z: 0.1, ratedAmps: 40, sensitivityMa: 30, closed: true },
         { id: 'p_pe', type: 'busbar_pe', label: 'بار إيرث PE', x: 0, y: -1.05, z: 0.08 },
@@ -167,55 +185,17 @@ export const ATS_TEMPLATES: AtsTemplatePreset[] = [
       wires: [
         makeWire('pw1', 'p_grid', 'L1', 'p_ats', 'S1_L1', 6, 'L1', 3),
         makeWire('pw2', 'p_grid', 'N', 'p_ats', 'S1_N', 6, 'N', 3),
+        makeWire('pw3', 'p_gen', 'L1', 'p_ats', 'S2_L1', 6, 'L1', 3),
+        makeWire('pw4', 'p_gen', 'N', 'p_ats', 'S2_N', 6, 'N', 3),
         makeWire('pw5', 'p_ats', 'OUT_L1', 'p_rcd', 'IN_L1', 4, 'L1', 1.5),
         makeWire('pw6', 'p_ats', 'OUT_N', 'p_rcd', 'IN_N', 4, 'N', 1.5),
         makeWire('pw7', 'p_rcd', 'OUT_L1', 'p_pump', 'L', 2.5, 'L1', 4),
         makeWire('pw8', 'p_rcd', 'OUT_N', 'p_pump', 'N', 2.5, 'N', 4),
         makeWire('pw9', 'p_grid', 'PE', 'p_pe', 'T1', 4, 'PE', 3),
-        makeWire('pw10', 'p_pe', 'T2', 'p_pump', 'PE', 2.5, 'PE', 3),
+        makeWire('pw10', 'p_gen', 'PE', 'p_pe', 'T2', 4, 'PE', 3),
+        makeWire('pw11', 'p_pe', 'T3', 'p_pump', 'PE', 2.5, 'PE', 3),
       ],
       config: { ...DEFAULT_ATS_CONFIG, solarOn: false },
-    },
-  },
-  {
-    id: 'ats_solar_grid',
-    titleAr: 'منظومة شمسية مع وطنية (70×80)',
-    subtitleAr: 'مدخل وطنية + انفرتر + ATS قطبين + تفاضلي + 3 خطوط خروج',
-    payload: {
-      version: 2,
-      titleAr: 'ATS طاقة شمسية وشبكة',
-      panelWidthCm: 70,
-      panelHeightCm: 80,
-      showDinRails: false,
-      showWiringDucts: false,
-      nodes: [
-        { id: 's_grid', type: 'grid_source', label: 'دخول الوطنية', x: -1.1, y: 1.75, z: 0.08, ratedAmps: 63, voltage: 230 },
-        { id: 's_inv', type: 'solar_inverter', label: 'دخول الانفرتر', x: 1.1, y: 1.75, z: 0.08, ratedAmps: 40, voltage: 230 },
-        { id: 's_ats', type: 'ats_2p_cb', label: 'ATS 2P', x: 0, y: 0.85, z: 0.1, ratedAmps: 63, closed: true, interlockEnabled: true },
-        { id: 's_rcd', type: 'rccb_2p', label: 'RCCB 63A', x: 0, y: -0.05, z: 0.1, ratedAmps: 63, sensitivityMa: 30, closed: true },
-        { id: 's_pe', type: 'busbar_pe', label: 'بار إيرث PE', x: 0, y: -0.82, z: 0.08 },
-        { id: 's_ac', type: 'load_ac', label: 'خط سبلت', x: -1.15, y: -1.5, z: 0.08, powerWatts: 2600, phase: 'L1' },
-        { id: 's_frg', type: 'load_fridge', label: 'خط ثلاجة', x: 0, y: -1.5, z: 0.08, powerWatts: 450, phase: 'L1' },
-        { id: 's_lgt', type: 'load_lighting', label: 'خط إنارة', x: 1.15, y: -1.5, z: 0.08, powerWatts: 350, phase: 'L1' },
-      ],
-      wires: [
-        makeWire('sw1', 's_grid', 'L1', 's_ats', 'S1_L1', 6, 'L1', 3),
-        makeWire('sw2', 's_grid', 'N', 's_ats', 'S1_N', 6, 'N', 3),
-        makeWire('sw3', 's_inv', 'L1', 's_ats', 'S2_L1', 6, 'L1', 3),
-        makeWire('sw4', 's_inv', 'N', 's_ats', 'S2_N', 6, 'N', 3),
-        makeWire('sw5', 's_ats', 'OUT_L1', 's_rcd', 'IN_L1', 6, 'L1', 1.5),
-        makeWire('sw6', 's_ats', 'OUT_N', 's_rcd', 'IN_N', 6, 'N', 1.5),
-        makeWire('sw7', 's_rcd', 'OUT_L1', 's_ac', 'L', 4, 'L1', 5),
-        makeWire('sw8', 's_rcd', 'OUT_N', 's_ac', 'N', 4, 'N', 5),
-        makeWire('sw9', 's_rcd', 'OUT_L1', 's_frg', 'L', 2.5, 'L1', 4),
-        makeWire('sw10', 's_rcd', 'OUT_N', 's_frg', 'N', 2.5, 'N', 4),
-        makeWire('sw11', 's_rcd', 'OUT_L1', 's_lgt', 'L', 1.5, 'L1', 4),
-        makeWire('sw12', 's_rcd', 'OUT_N', 's_lgt', 'N', 1.5, 'N', 4),
-        makeWire('sw13', 's_grid', 'PE', 's_pe', 'T1', 6, 'PE', 3),
-        makeWire('sw14', 's_pe', 'T2', 's_ac', 'PE', 4, 'PE', 4),
-        makeWire('sw15', 's_pe', 'T3', 's_frg', 'PE', 2.5, 'PE', 4),
-      ],
-      config: { ...DEFAULT_ATS_CONFIG, genOn: false, solarOn: true },
     },
   },
   {
@@ -226,53 +206,20 @@ export const ATS_TEMPLATES: AtsTemplatePreset[] = [
     payload: {
       version: 2,
       titleAr: 'تحدي #1: خطر الـ Interlock',
-      panelWidthCm: 60,
-      panelHeightCm: 70,
-      showDinRails: false,
-      showWiringDucts: false,
-      nodes: [
-        ...HOME_ATS_NODES.map((n) =>
-          n.id === 'n_ats' ? { ...n, interlockEnabled: false } : { ...n }
-        ),
-      ],
-      wires: HOME_ATS_WIRES.map((w) => ({ ...w })),
+      panelWidthCm: 70,
+      panelHeightCm: 80,
+      showDinRails: true,
+      showWiringDucts: true,
+      nodes: TWO_LINE_ATS_NODES.map((n) =>
+        n.id === 'n_ats' ? { ...n, interlockEnabled: false } : { ...n }
+      ),
+      wires: TWO_LINE_ATS_WIRES.map((w) => ({ ...w })),
       config: { ...DEFAULT_ATS_CONFIG, injectedFault: 'interlock_fail' },
       quizMeta: {
         id: 'quiz_interlock',
         titleAr: 'اختبار #1: ليش الدائرة بيها خطر انفجار؟',
         hintAr: 'افحص الـ ATS وحالة الـ Interlock بين الوطنية والمولدة.',
         expectedIssueCode: 'DUAL_SOURCE_BACKFEED',
-      },
-    },
-  },
-  {
-    id: 'ats_quiz_wire_earth',
-    titleAr: 'اختبار الكهربائي #2: سلك ضعيف وبدون أرضي',
-    subtitleAr: 'مكيف سبلت مربوط بسلك 1.5 ملم² وبدون حماية تفاضلية',
-    isQuiz: true,
-    payload: {
-      version: 2,
-      titleAr: 'تحدي #2: سلك ضعيف وحماية ناقصة',
-      panelWidthCm: 50,
-      panelHeightCm: 60,
-      showDinRails: false,
-      showWiringDucts: false,
-      nodes: [
-        { id: 'q_grid', type: 'grid_source', label: 'دخول الوطنية', x: -0.6, y: 1.15, z: 0.08, ratedAmps: 63, voltage: 230 },
-        { id: 'q_mcb', type: 'mcb_1p', label: 'MCB 32A', x: 0, y: 0.1, z: 0.1, ratedAmps: 32, closed: true },
-        { id: 'q_ac', type: 'load_ac', label: 'خط سبلت', x: 0, y: -1.1, z: 0.08, powerWatts: 3200, phase: 'L1' },
-      ],
-      wires: [
-        makeWire('qw1', 'q_grid', 'L1', 'q_mcb', 'IN', 1.5, 'L1', 4),
-        makeWire('qw2', 'q_mcb', 'OUT', 'q_ac', 'L', 1.5, 'L1', 12),
-        makeWire('qw3', 'q_grid', 'N', 'q_ac', 'N', 1.5, 'N', 12),
-      ],
-      config: { ...DEFAULT_ATS_CONFIG, genOn: false, solarOn: false },
-      quizMeta: {
-        id: 'quiz_wire_earth',
-        titleAr: 'اختبار #2: وين الخطأ بتغذية المكيف؟',
-        hintAr: 'باوع على مقطع السلك (1.5 ملم²) مقارنةً بقيمة الجوزة (32A) ووجود الأرضي.',
-        expectedIssueCode: 'WIRE_OVERLOAD',
       },
     },
   },
@@ -312,8 +259,10 @@ export function buildSmartAutoWires(nodes: AtsNode[]): AtsWire[] {
   const loads = nodes.filter((n) => ATS_CATALOG[n.type]?.category === 'loads');
   const meters = nodes.filter((n) => ATS_CATALOG[n.type]?.category === 'meters');
 
-  const s1 = sources[0];
-  const s2 = sources[1];
+  const s1 = sources.find((s) => s.type === 'grid_source') ?? sources[0];
+  const s2 =
+    sources.find((s) => s.type === 'gen_source') ??
+    sources.find((s) => s.id !== s1?.id);
 
   if (atsNode) {
     if (s1) {

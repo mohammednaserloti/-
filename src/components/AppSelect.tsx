@@ -53,7 +53,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
       <button
         type="button"
         onClick={() => setOpen((s) => !s)}
-        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white text-xs sm:text-sm font-bold text-right cursor-pointer hover:border-blue-400 transition-colors ${buttonClassName}`}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white text-xs sm:text-sm font-bold text-right cursor-pointer hover:border-blue-400 transition-colors ${buttonClassName}`}
       >
         <span className="truncate">{selected?.label ?? placeholder}</span>
         <ChevronDown
@@ -64,7 +64,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
       </button>
 
       {open && (
-        <div className="absolute right-0 left-0 top-full mt-1.5 z-50 max-h-60 overflow-y-auto bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#3b4759] rounded-xl p-1 shadow-2xl space-y-0.5 animate-popover-in">
+        <div className="absolute right-0 top-full mt-1.5 z-50 min-w-full w-max max-w-[min(82vw,230px)] max-h-60 overflow-y-auto bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#3b4759] rounded-xl p-1 shadow-2xl space-y-0.5 animate-popover-in">
           {options.map((opt) => {
             const isSel = opt.value === value;
             return (

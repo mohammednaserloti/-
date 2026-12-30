@@ -130,9 +130,37 @@ export async function adminFetchAllSubscriptions(): Promise<SubscriptionRecord[]
   return data.items ?? [];
 }
 
+export async function fetchServerSubscriptionPricing(): Promise<{
+  electrician_pro: number;
+  company_monthly: number;
+  updatedAt: number;
+}> {
+  const res = await fetch(buildApiUrl('/api/subscriptions/pricing'));
+  if (!res.ok) {
+    return { electrician_pro: 2000, company_monthly: 10000, updatedAt: 0 };
+  }
+  return res.json();
+}
+
+export async function adminSaveServerSubscriptionPricing(pricing: {
+  electrician_pro: number;
+  company_monthly: number;
+}): Promise<{ electrician_pro: number; company_monthly: number; updatedAt: number }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(buildApiUrl('/api/subscriptions/pricing'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(pricing),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error || 'تعذر حفظ أسعار الاشتراك');
+  return data;
+}
+
 export async function adminUpdateUserSubscription(params: {
   uid: string;
-  action: 'activate_30d' | 'expire' | 'reject';
+  action: 'activate_30d' | 'grant_months' | 'expire' | 'reject';
+  months?: number;
   planId?: SubscriptionPlanInfo['id'];
 }): Promise<SubscriptionRecord> {
   const headers = await getAuthHeaders();

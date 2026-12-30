@@ -18,7 +18,7 @@ export const PlcToolbox: React.FC<PlcToolboxProps> = ({ activeTool, onSelectTool
     tone: 'contacts' | 'outputs'
   ) => (
     <section
-      className="rounded-2xl p-2.5 border bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947]"
+      className="rounded-2xl p-2.5 border bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b]"
     >
       <h3
         className={`text-xs sm:text-sm font-extrabold px-1.5 mb-2.5 ${
@@ -45,15 +45,15 @@ export const PlcToolbox: React.FC<PlcToolboxProps> = ({ activeTool, onSelectTool
               className={`group flex items-center gap-3 w-full text-right p-2.5 rounded-xl border transition-all cursor-pointer min-h-[60px] ${
                 isSelected
                   ? 'bg-blue-100 dark:bg-blue-950/60 border-blue-500 ring-1 ring-blue-500/40'
-                  : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] hover:border-blue-500'
+                  : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b] hover:border-blue-500'
               }`}
             >
               <div
                 dir="ltr"
                 className={`w-16 h-11 shrink-0 rounded-lg border flex items-center justify-center font-mono-tech text-xs font-extrabold ${
                   tone === 'contacts'
-                    ? 'bg-blue-50 dark:bg-[#181c22] border-blue-200 dark:border-[#303947] text-blue-800 dark:text-blue-300'
-                    : 'bg-emerald-50 dark:bg-[#181c22] border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                    ? 'bg-blue-50 dark:bg-[#000000] border-blue-200 dark:border-[#26262b] text-blue-800 dark:text-blue-300'
+                    : 'bg-emerald-50 dark:bg-[#000000] border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
                 }`}
               >
                 {item.symbolText}
@@ -81,8 +81,8 @@ export const PlcToolbox: React.FC<PlcToolboxProps> = ({ activeTool, onSelectTool
   );
 
   return (
-    <aside className="flex flex-col h-full bg-white dark:bg-[#222831] border-l border-blue-200 dark:border-[#303947] select-none">
-      <div className="px-4 py-3.5 border-b border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28]">
+    <aside className="flex flex-col h-full bg-white dark:bg-[#121215] border-l border-blue-200 dark:border-[#26262b] select-none">
+      <div className="px-4 py-3.5 border-b border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f]">
         <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
           أدوات برمجة السلم (Ladder)
         </h2>

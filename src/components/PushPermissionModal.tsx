@@ -39,7 +39,7 @@ export const PushPermissionModal: React.FC<PushPermissionModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#1e242d] border border-blue-200/80 dark:border-[#303947] shadow-2xl p-5 space-y-4 text-slate-900 dark:text-slate-100 animate-popover-in"
+        className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#0a0a0c] border border-blue-200/80 dark:border-[#26262b] shadow-2xl p-5 space-y-4 text-slate-900 dark:text-slate-100 animate-popover-in"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">

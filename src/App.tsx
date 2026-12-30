@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  ArrowRight,
   Bell,
   Box,
   Calculator,
@@ -27,7 +26,6 @@ import {
   Type,
   Undo2,
   Upload,
-  Wrench,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -53,10 +51,10 @@ import { InspectorCalculatorPanel } from './components/InspectorCalculatorPanel'
 import { InventoryWorkspace } from './components/InventoryWorkspace';
 import { MathCalculatorWorkspace } from './components/MathCalculatorModal';
 import { NotesWorkspace } from './components/NotesWorkspace';
-const AtsWorkspace = React.lazy(() =>
-  import('./components/AtsWorkspace').then((m) => ({ default: m.AtsWorkspace }))
-);
 import { PlcSavedPayload, PlcWorkspace } from './components/PlcWorkspace';
+import { ClassicControlWorkspace } from './classicControl/ClassicControlWorkspace';
+import { CLASSIC_CONTROL_PRESETS } from './classicControl/presets';
+import { CCProjectData } from './classicControl/types';
 import { PointsCalculatorWorkspace } from './components/PointsCalculatorWorkspace';
 import { QuickFabActionId, QuickFabMenu } from './components/QuickFabMenu';
 import { QuickNoteModal } from './components/QuickNoteModal';
@@ -64,10 +62,10 @@ import { RecycleBinModal, TrashFilterId } from './components/RecycleBinModal';
 import { SolarSavedPayload, SolarWorkspace } from './components/SolarWorkspace';
 import { StartLaunchAction, StartScreen } from './components/StartScreen';
 import { SwipeableSavedProjectCard } from './components/SwipeableSavedProjectCard';
+import { ToggleSwitch } from './components/ToggleSwitch';
 import { DEFAULT_PRE_POUR_CHECKLIST } from './data/ceilingCatalog';
 import { COMPONENT_CATALOG, createPlacedComponent } from './data/componentCatalog';
 import { EXERCISES } from './data/exercises';
-import { ATS_TEMPLATES, migratePanelToAtsPayload } from './data/atsPresets';
 import { PLC_EXERCISES } from './data/plcExercises';
 import { PLC_GUIDED_STAGES } from './data/plcGuidedStages';
 import {
@@ -93,8 +91,6 @@ import {
   Wire,
   WireColor,
 } from './types/circuit';
-import type { AtsSavedPayload } from './types/ats';
-import { PanelSavedPayload } from './types/panel';
 import { ProjectPointEntry } from './types/points';
 import type { ElectricalFaultItem, FaultUsageMap } from './types/faults';
 import type { FieldNote, NoteTemplate } from './types/notes';
@@ -163,6 +159,8 @@ import { ElectriciansWorkspace } from './components/ElectriciansWorkspace';
 import { MarketWorkspace } from './components/MarketWorkspace';
 import { CompanyInventoryWorkspace } from './components/CompanyInventoryWorkspace';
 import { HomeownerToolsWorkspace } from './components/HomeownerToolsWorkspace';
+import { HomeFileWorkspace } from './components/HomeFileWorkspace';
+import { HomeownerEmergencyButton } from './components/HomeownerEmergencyButton';
 import { AdminWorkspace } from './components/AdminWorkspace';
 import { SubscriptionModal } from './components/SubscriptionModal';
 import { AccountAuthModal } from './components/AccountAuthModal';
@@ -225,8 +223,8 @@ const WIRE_COLORS: { color: WireColor; label: string }[] = [
 ];
 
 const UNIFIED_LIGHT_THEME = {
-  bg: 'bg-[#eef5ff] dark:bg-[#181c22]',
-  header: 'bg-white/95 dark:bg-[#222831] border-blue-200/80 dark:border-[#303947]',
+  bg: 'bg-[#eef5ff] dark:bg-[#000000]',
+  header: 'bg-white/95 dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b]',
   toolbar: 'bg-[#f4f8ff] dark:bg-[#1c222b] border-blue-200/70 dark:border-[#2c3442]',
   accentText: 'text-blue-700 dark:text-blue-400',
 };
@@ -255,7 +253,33 @@ const SECTION_THEMES: Record<
   orders_inbox: UNIFIED_LIGHT_THEME,
   cost_estimator: UNIFIED_LIGHT_THEME,
   request_electrician: UNIFIED_LIGHT_THEME,
+  home_file: UNIFIED_LIGHT_THEME,
   admin: UNIFIED_LIGHT_THEME,
+};
+
+const SECTION_ACCENT_PALETTE: Record<AppSectionId, string> = {
+  circuits: 'orange',
+  plc: 'emerald',
+  solar: 'amber',
+  points: 'rose',
+  ceiling: 'indigo',
+  calculator: 'sky',
+  ledger: 'blue',
+  clients: 'cyan',
+  panel: 'blue',
+  inventory: 'teal',
+  math_calc: 'emerald',
+  notes: 'amber',
+  faults: 'red',
+  market: 'emerald',
+  electricians: 'cyan',
+  company_inventory: 'teal',
+  market_manage: 'sky',
+  orders_inbox: 'indigo',
+  cost_estimator: 'indigo',
+  request_electrician: 'amber',
+  home_file: 'teal',
+  admin: 'blue',
 };
 
 function cloneExercise(ex: ExerciseDefinition): {
@@ -362,12 +386,13 @@ export default function App() {
   const [showCircuitsHub, setShowCircuitsHub] = useState(false);
   const [showPlcHub, setShowPlcHub] = useState(false);
   const [showSolarHub, setShowSolarHub] = useState(false);
+  const [homeResetNonce, setHomeResetNonce] = useState(0);
   const returnHubRef = useRef<'circuits' | 'plc' | 'solar' | null>(null);
-  const [returnCircuitBranch, setReturnCircuitBranch] = useState<'residential' | 'industrial' | 'panel'>('residential');
+  const [returnCircuitBranch, setReturnCircuitBranch] = useState<'residential' | 'industrial'>('residential');
   const [activeSection, setActiveSection] = useState<AppSectionId>('circuits');
   const [activeCircuitBranch, setActiveCircuitBranch] = useState<'residential' | 'industrial' | null>(null);
   const [circuitsSaveTarget, setCircuitsSaveTarget] = useState<'current_sheet' | 'new_file'>('current_sheet');
-  const [pointsLaunchViewMode, setPointsLaunchViewMode] = useState<'saved_list' | 'editor'>('saved_list');
+  const [pointsLaunchViewMode, setPointsLaunchViewMode] = useState<'saved_list' | 'editor'>('editor');
   const [pointsLaunchNonce, setPointsLaunchNonce] = useState(0);
   const [recentProjects, setRecentProjects] = useState<SavedProjectMeta[]>(() =>
     loadSavedProjects()
@@ -423,6 +448,20 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [showAccountModal, setShowAccountModal] = useState(false);
+  const [guestMode, setGuestMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kahrabji_guest_mode_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [firstLaunchPromptDone, setFirstLaunchPromptDone] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kahrabji_first_launch_auth_seen_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [initialVerificationError, setInitialVerificationError] = useState<string | null>(null);
   const verifiedCloudSyncUidRef = useRef<string | null>(null);
   const [workshopSettings, setWorkshopSettings] = useState<WorkshopSettings>(() =>
@@ -481,6 +520,14 @@ export default function App() {
       setAuthReady(true);
       if (user) {
         setAuthError(null);
+        setGuestMode(false);
+        setFirstLaunchPromptDone(true);
+        try {
+          localStorage.removeItem('kahrabji_guest_mode_v1');
+          localStorage.setItem('kahrabji_first_launch_auth_seen_v1', '1');
+        } catch {
+          // ignore
+        }
         // If a cover photo belonged to a different account, automatically clear it
         const curSettings = loadWorkshopSettings();
         if (
@@ -744,9 +791,16 @@ export default function App() {
   });
   const [solarSeed, setSolarSeed] = useState<SolarSavedPayload | null>(null);
   const [ceilingSeed, setCeilingSeed] = useState<CeilingSavedPayload | null>(null);
+  const [ceilingScreenMode, setCeilingScreenMode] = useState<'saved_list' | 'editor'>('saved_list');
   const [calcSeed, setCalcSeed] = useState<EngineeringCalcSavedPayload | null>(null);
   const [ledgerSeed, setLedgerSeed] = useState<DebtLedgerSavedPayload | null>(null);
-  const [panelSeed, setPanelSeed] = useState<AtsSavedPayload | PanelSavedPayload | null>(null);
+  const [classicSeed, setClassicSeed] = useState<CCProjectData | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setRecentProjects(loadSavedProjects());
+    window.addEventListener('kahrabji-projects-changed', refresh);
+    return () => window.removeEventListener('kahrabji-projects-changed', refresh);
+  }, []);
   const [pointsTitleSeed, setPointsTitleSeed] = useState<string | undefined>(undefined);
   const [pointsPriceSeed, setPointsPriceSeed] = useState<number | undefined>(undefined);
 
@@ -1021,10 +1075,10 @@ export default function App() {
   // Live snapshots from child workspaces for Save Project
   const plcLiveRef = useRef<PlcSavedPayload | null>(null);
   const solarLiveRef = useRef<SolarSavedPayload | null>(null);
+  const classicLiveRef = useRef<CCProjectData | null>(null);
   const ceilingLiveRef = useRef<CeilingSavedPayload | null>(null);
   const calcLiveRef = useRef<EngineeringCalcSavedPayload | null>(null);
   const ledgerLiveRef = useRef<DebtLedgerSavedPayload | null>(null);
-  const panelLiveRef = useRef<AtsSavedPayload | PanelSavedPayload | null>(null);
   const pointsMetaRef = useRef<{ title: string; pointPrice: number }>({
     title: (() => {
       try {
@@ -1278,15 +1332,19 @@ export default function App() {
   }, [showStartScreen, activeSection, pointsEntries]);
 
   const handleChildSnapshot = useCallback(
-    (sec: 'plc' | 'solar' | 'ceiling' | 'calculator' | 'ledger' | 'panel', snap: unknown) => {
+    (sec: 'plc' | 'solar' | 'ceiling' | 'calculator' | 'ledger', snap: unknown) => {
       if (sec === 'plc') plcLiveRef.current = snap as PlcSavedPayload;
       if (sec === 'solar') solarLiveRef.current = snap as SolarSavedPayload;
       if (sec === 'ceiling') ceilingLiveRef.current = snap as CeilingSavedPayload;
       if (sec === 'calculator') calcLiveRef.current = snap as EngineeringCalcSavedPayload;
       if (sec === 'ledger') ledgerLiveRef.current = snap as DebtLedgerSavedPayload;
-      if (sec === 'panel') panelLiveRef.current = snap as AtsSavedPayload | PanelSavedPayload;
 
       if (showStartScreen || activeSection !== sec) return;
+      if (sec === 'calculator') {
+        // Home Load Calculator handles its own save/discard prompt when leaving the calculator
+        setHasUnsavedChanges(false);
+        return;
+      }
       const fp = JSON.stringify(snap);
       if (baselineJsonRef.current === null) {
         baselineJsonRef.current = fp;
@@ -1392,13 +1450,14 @@ export default function App() {
             itemChanged = true;
           }
 
-          if (c.type === 'contactor' || c.type === 'timer') {
+          const kind = COMPONENT_CATALOG[c.type].interactiveKind;
+          if (kind === 'contactor' || kind === 'relay' || kind === 'timer') {
             const shouldEnergize = Boolean(simNow.energizedCoils[c.id]);
             if (Boolean(st.energized) !== shouldEnergize) {
               st.energized = shouldEnergize;
               itemChanged = true;
             }
-            if (c.type === 'timer') {
+            if (kind === 'timer') {
               const target = c.settings.timerSec ?? 3;
               if (shouldEnergize) {
                 if (!st.timerDone) {
@@ -1415,7 +1474,7 @@ export default function App() {
             }
           }
 
-          if (c.type === 'overload' && !st.tripped) {
+          if (kind === 'overload' && !st.tripped) {
             const overloadFault = simNow.faults.some(
               (f) => f.type === 'overload' && f.componentIds.includes(c.id)
             );
@@ -1609,11 +1668,12 @@ export default function App() {
     const fromComp = components.find((c) => c.id === fromCompId);
     const toComp = components.find((c) => c.id === toCompId);
     let chosenColor = activeWireColor;
-    if (fromTermId === 'N' || toTermId === 'N') chosenColor = '#0284c7';
-    else if (fromComp?.type === 'source_3ph' && fromTermId === 'L1') chosenColor = '#92400e';
-    else if (fromComp?.type === 'source_3ph' && fromTermId === 'L2') chosenColor = '#1e293b';
-    else if (fromComp?.type === 'source_3ph' && fromTermId === 'L3') chosenColor = '#64748b';
-    else if (toComp?.type === 'source_3ph' && toTermId === 'L1') chosenColor = '#92400e';
+    if (fromTermId === 'N' || toTermId === 'N' || fromTermId === 'N_IN' || fromTermId === 'N_OUT') chosenColor = '#0284c7';
+    else if (fromComp && COMPONENT_CATALOG[fromComp.type]?.sourceKind === 'ac_3ph' && fromTermId === 'L1') chosenColor = '#92400e';
+    else if (fromComp && COMPONENT_CATALOG[fromComp.type]?.sourceKind === 'ac_3ph' && fromTermId === 'L2') chosenColor = '#1e293b';
+    else if (fromComp && COMPONENT_CATALOG[fromComp.type]?.sourceKind === 'ac_3ph' && fromTermId === 'L3') chosenColor = '#64748b';
+    else if (toComp && COMPONENT_CATALOG[toComp.type]?.sourceKind === 'ac_3ph' && toTermId === 'L1') chosenColor = '#92400e';
+    else if (fromTermId === 'E' || toTermId === 'E' || fromTermId === 'PE' || toTermId === 'PE') chosenColor = '#d97706';
 
     const newWire: Wire = {
       id: `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1630,6 +1690,10 @@ export default function App() {
     pushHistory();
     setWires((prev) => prev.filter((w) => w.id !== wireId));
     if (selectedWireId === wireId) setSelectedWireId(null);
+  };
+
+  const handleUpdateWire = (wireId: string, patch: Partial<Wire>) => {
+    setWires((prev) => prev.map((w) => (w.id === wireId ? { ...w, ...patch } : w)));
   };
 
   const handleUpdateComponent = (id: string, patch: Partial<PlacedComponent>) => {
@@ -1765,15 +1829,17 @@ export default function App() {
         titleBlock.drawingNo || titleBlock.projectName || 'circuit',
         format
       );
-      announceIconBenefit(
+      const confirmMsg =
         format === 'share'
           ? result === 'shared'
-            ? 'تم فتح خيارات الإرسال'
-            : 'تم تنزيل ملف PDF للمشاركة'
+            ? 'تمت مشاركة المخطط بنجاح ✓'
+            : 'تم تنزيل ملف PDF للمشاركة ✓'
           : format === 'pdf'
-          ? 'تم تنزيل ملف PDF الهندسي بنجاح'
-          : 'تم تنزيل صورة المخطط بنجاح'
-      );
+          ? 'تم تنزيل ملف PDF الهندسي بنجاح ✓'
+          : 'تم تنزيل صورة المخطط PNG بنجاح ✓';
+      setSaveSuccessMsg(confirmMsg);
+      window.setTimeout(() => setSaveSuccessMsg(null), 2600);
+      announceIconBenefit(confirmMsg);
     } catch {
       announceIconBenefit('تعذر تجهيز ملف المخطط حالياً، حاول مرة أخرى');
     } finally {
@@ -1796,7 +1862,10 @@ export default function App() {
     a.download = `${(titleBlock.projectName || 'circuit').replace(/\s+/g, '-')}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    announceIconBenefit('تصدير المشروع: تم تنزيل ملف المشروع بصيغة JSON');
+    const msg = 'تم حفظ وتنزيل ملف المشروع JSON بنجاح ✓';
+    setSaveSuccessMsg(msg);
+    window.setTimeout(() => setSaveSuccessMsg(null), 2600);
+    announceIconBenefit(msg);
   };
 
   const handleImportCircuitJson = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1828,9 +1897,19 @@ export default function App() {
 
   const handleComponentInteractiveAction = (
     compId: string,
-    action: 'toggle' | 'press_down' | 'press_up' | 'reset' | 'test_trip'
+    action: 'toggle' | 'press' | 'release' | 'press_down' | 'press_up' | 'reset' | 'test_trip' | 'gang' | 'fan_up' | 'fan_down' | 'flip',
+    gangIndex?: number
   ) => {
-    if (action === 'press_down') {
+    if (action === 'flip') {
+      setComponents((prev) =>
+        prev.map((c) =>
+          c.id === compId ? { ...c, state: { ...c.state, showBack: !c.state.showBack } } : c
+        )
+      );
+      return;
+    }
+
+    if (action === 'press_down' || action === 'press') {
       if (releaseTimeoutsRef.current[compId]) {
         window.clearTimeout(releaseTimeoutsRef.current[compId]);
         delete releaseTimeoutsRef.current[compId];
@@ -1841,18 +1920,19 @@ export default function App() {
         );
         if (isSimRunning) {
           const immediate = solveCircuit(updated, wires, true);
-          return updated.map((c) =>
-            c.type === 'contactor' || c.type === 'timer'
+          return updated.map((c) => {
+            const k = COMPONENT_CATALOG[c.type]?.interactiveKind;
+            return k === 'contactor' || k === 'relay' || k === 'timer'
               ? { ...c, state: { ...c.state, energized: Boolean(immediate.energizedCoils[c.id]) } }
-              : c
-          );
+              : c;
+          });
         }
         return updated;
       });
       return;
     }
 
-    if (action === 'press_up') {
+    if (action === 'press_up' || action === 'release') {
       releaseTimeoutsRef.current[compId] = window.setTimeout(() => {
         setComponents((prev) =>
           prev.map((c) =>
@@ -1866,6 +1946,39 @@ export default function App() {
     setComponents((prev) =>
       prev.map((c) => {
         if (c.id !== compId) return c;
+        const def = COMPONENT_CATALOG[c.type];
+        const kind = def?.interactiveKind ?? 'none';
+
+        if (action === 'gang' && typeof gangIndex === 'number') {
+          const count = def?.gangCount ?? 1;
+          const curGangs = Array.isArray(c.state.gangs) && c.state.gangs.length === count
+            ? [...c.state.gangs]
+            : Array.from({ length: count }, () => Boolean(c.state.closed));
+          curGangs[gangIndex] = !curGangs[gangIndex];
+          const nextSpdt: 'A' | 'B' = curGangs[0] ? 'A' : 'B';
+          return {
+            ...c,
+            state: {
+              ...c.state,
+              gangs: curGangs,
+              closed: curGangs.some(Boolean),
+              spdtPos: kind === 'gang_2w' && gangIndex === 0 ? nextSpdt : c.state.spdtPos,
+            },
+          };
+        }
+
+        if (action === 'fan_up') {
+          const cur = c.state.fanSpeed ?? 0;
+          const next = Math.min(5, cur + 1) as 0 | 1 | 2 | 3 | 4 | 5;
+          return { ...c, state: { ...c.state, fanSpeed: next, closed: next > 0 } };
+        }
+
+        if (action === 'fan_down') {
+          const cur = c.state.fanSpeed ?? 0;
+          const next = Math.max(0, cur - 1) as 0 | 1 | 2 | 3 | 4 | 5;
+          return { ...c, state: { ...c.state, fanSpeed: next, closed: next > 0 } };
+        }
+
         if (action === 'test_trip') {
           return {
             ...c,
@@ -1876,6 +1989,7 @@ export default function App() {
             },
           };
         }
+
         if (action === 'reset') {
           return {
             ...c,
@@ -1885,80 +1999,63 @@ export default function App() {
               blown: false,
               leakageSim: false,
               thermalHeat: 0,
-              closed:
-                c.type === 'mcb_1p' ||
-                c.type === 'mcb_2p' ||
-                c.type === 'mcb_3p' ||
-                c.type === 'mccb_3p' ||
-                c.type === 'rccb' ||
-                c.type === 'rcbo_1p'
-                  ? true
-                  : c.state.closed,
+              closed: kind === 'breaker' || kind === 'rcd' || kind === 'overload' ? true : c.state.closed,
             },
           };
         }
+
         if (action === 'toggle') {
-          if (c.type === 'switch_spdt') {
+          if (kind === 'gang_1w' || kind === 'gang_2w') {
+            const count = def?.gangCount ?? 1;
+            const curGangs = Array.isArray(c.state.gangs) && c.state.gangs.length === count
+              ? [...c.state.gangs]
+              : Array.from({ length: count }, () => Boolean(c.state.closed));
+            const nextVal = !curGangs[0];
+            curGangs[0] = nextVal;
             return {
               ...c,
-              state: { ...c.state, spdtPos: c.state.spdtPos === 'A' ? 'B' : 'A' },
+              state: {
+                ...c.state,
+                gangs: curGangs,
+                closed: curGangs.some(Boolean),
+                spdtPos: kind === 'gang_2w' ? (nextVal ? 'A' : 'B') : c.state.spdtPos,
+              },
             };
           }
-          if (c.type === 'selector_switch') {
+          if (kind === 'phase_selector' || kind === 'changeover') {
             const cur = c.state.selectorPos ?? 1;
-            const next: 0 | 1 | 2 = cur === 1 ? 0 : cur === 0 ? 2 : 1;
-            return {
-              ...c,
-              state: { ...c.state, selectorPos: next },
-            };
+            const next: 0 | 1 | 2 | 3 = cur === 0 ? 1 : cur === 1 ? 2 : cur === 2 ? 3 : 0;
+            return { ...c, state: { ...c.state, selectorPos: next } };
           }
-          if (c.type === 'photocell') {
-            return {
-              ...c,
-              state: { ...c.state, isDark: !(c.state.isDark !== false) },
-            };
+          if (kind === 'photocell') {
+            return { ...c, state: { ...c.state, isDark: !(c.state.isDark !== false) } };
           }
-          if (c.type === 'motion_sensor') {
-            return {
-              ...c,
-              state: { ...c.state, motionActive: !c.state.motionActive },
-            };
+          if (kind === 'sensor_toggle' || kind === 'thermostat') {
+            return { ...c, state: { ...c.state, sensorTriggered: !c.state.sensorTriggered, closed: !c.state.closed } };
           }
-          if (c.type === 'emergency_stop' || c.type === 'limit_switch') {
-            return {
-              ...c,
-              state: { ...c.state, pressed: !c.state.pressed },
-            };
+          if (kind === 'fire_panel' || kind === 'fire_device') {
+            return { ...c, state: { ...c.state, alarmActive: !c.state.alarmActive } };
           }
-          if (c.type === 'float_switch') {
-            return {
-              ...c,
-              state: { ...c.state, floatHigh: !c.state.floatHigh },
-            };
+          if (kind === 'e_stop' || kind === 'push_no' || kind === 'push_nc') {
+            return { ...c, state: { ...c.state, pressed: !c.state.pressed } };
           }
-          if (c.type === 'timer_24h') {
-            return {
-              ...c,
-              state: { ...c.state, timer24On: !(c.state.timer24On !== false) },
-            };
+          if (kind === 'float_switch') {
+            return { ...c, state: { ...c.state, floatHigh: !c.state.floatHigh } };
           }
-          if (c.type === 'rccb' || c.type === 'rcbo_1p') {
+          if (kind === 'rcd') {
             if (c.state.tripped) return c;
-            return {
-              ...c,
-              state: { ...c.state, closed: c.state.closed === false },
-            };
+            return { ...c, state: { ...c.state, closed: c.state.closed === false } };
           }
-          if (c.type === 'overload') {
-            return {
-              ...c,
-              state: { ...c.state, tripped: !c.state.tripped, thermalHeat: 0 },
-            };
+          if (kind === 'overload') {
+            return { ...c, state: { ...c.state, tripped: !c.state.tripped, thermalHeat: 0 } };
           }
-          return {
-            ...c,
-            state: { ...c.state, closed: !c.state.closed },
-          };
+          if (kind === 'contactor' || kind === 'relay') {
+            return c;
+          }
+          if (kind === 'timer') {
+            return { ...c, state: { ...c.state, energized: !c.state.energized } };
+          }
+          return { ...c, state: { ...c.state, closed: c.state.closed === false } };
         }
         return c;
       })
@@ -1967,10 +2064,8 @@ export default function App() {
 
   // StartScreen Launch Handler
   const handleStartLaunch = (action: StartLaunchAction) => {
-    const { section, mode, exampleId, panelPresetId, savedProject } = action;
-    // Enforce active subscription for ATS (panel) everywhere
-    if (section === 'panel' && !isSubscriptionValid(effectiveSubscription)) {
-      setShowSubscriptionModal(true);
+    const { section, mode, exampleId, savedProject } = action;
+    if (section === 'panel') {
       return;
     }
 
@@ -1987,10 +2082,7 @@ export default function App() {
     }
 
     // Remember exact hub & branch so exiting any project returns right to its own branch
-    if (section === 'panel') {
-      returnHubRef.current = 'circuits';
-      setReturnCircuitBranch('panel');
-    } else if (section === 'circuits') {
+    if (section === 'circuits') {
       returnHubRef.current = 'circuits';
       const savedCat =
         mode === 'saved' && savedProject
@@ -2031,8 +2123,43 @@ export default function App() {
         mode === 'saved' && savedProject
           ? (savedProject.payload as { circuitCategory?: 'residential' | 'industrial' })?.circuitCategory
           : undefined;
-      setActiveCircuitBranch(action.circuitCategory ?? savedCircuitCat ?? 'residential');
-      if (mode === 'new') {
+      const resolvedCircuitCat = action.circuitCategory ?? savedCircuitCat ?? 'residential';
+      setActiveCircuitBranch(resolvedCircuitCat);
+      if (resolvedCircuitCat === 'industrial') {
+        if (mode === 'new') {
+          setClassicSeed({
+            version: 2,
+            standard: 'IEC',
+            nodes: [],
+            wires: [],
+            ladderRungs: [],
+            linkedProcess: 'water_tank',
+            presetId: null,
+            projectTitle: 'مخطط Classic Control جديد',
+          });
+          resolvedWorkName = 'مخطط Classic Control جديد';
+        } else if (mode === 'example') {
+          const preset =
+            CLASSIC_CONTROL_PRESETS.find((p) => p.id === exampleId) ?? CLASSIC_CONTROL_PRESETS[0];
+          setClassicSeed({
+            version: 2,
+            standard: preset.standard ?? 'IEC',
+            nodes: preset.nodes.map((n) => ({ ...n, state: { ...n.state }, settings: { ...n.settings } })),
+            wires: preset.wires.map((w) => ({ ...w })),
+            ladderRungs: preset.ladderRungs ?? [],
+            linkedProcess: preset.linkedProcess ?? 'water_tank',
+            presetId: preset.id,
+            projectTitle: preset.titleAr,
+          });
+          resolvedWorkName = preset.titleAr;
+        } else if (mode === 'saved' && savedProject) {
+          const p = savedProject.payload as { classicControlData?: CCProjectData } | null;
+          if (p?.classicControlData) {
+            setClassicSeed(p.classicControlData);
+          }
+          resolvedWorkName = savedProject.nameAr;
+        }
+      } else if (mode === 'new') {
         setComponents([]);
         setWires([]);
         setAnnotations([]);
@@ -2043,8 +2170,7 @@ export default function App() {
           projectName: 'مخطط جديد',
         });
         setActiveExerciseId(null);
-        resolvedWorkName =
-          action.circuitCategory === 'industrial' ? 'مخطط كهربائي جديد' : 'دائرة منزلية جديدة';
+        resolvedWorkName = 'دائرة منزلية جديدة';
         setCircuitFitTrigger((n) => n + 1);
       } else if (mode === 'example') {
         const ex = EXERCISES.find((e) => e.id === exampleId) ?? EXERCISES[0];
@@ -2082,53 +2208,6 @@ export default function App() {
         );
         setActiveExerciseId(p.exerciseId ?? null);
         setCircuitFitTrigger((n) => n + 1);
-      }
-    } else if (targetSection === 'panel') {
-      setActiveCircuitBranch(null);
-      if (mode === 'example') {
-        const tpl = ATS_TEMPLATES.find((e) => e.id === panelPresetId) ?? ATS_TEMPLATES[0];
-        setPanelSeed(JSON.parse(JSON.stringify(tpl.payload)) as AtsSavedPayload);
-        resolvedWorkName = tpl.titleAr;
-      } else if (mode === 'saved' && savedProject) {
-        const raw = savedProject.payload as AtsSavedPayload | PanelSavedPayload | null;
-        if (raw && (raw as AtsSavedPayload).version === 2) {
-          setPanelSeed(JSON.parse(JSON.stringify(raw)) as AtsSavedPayload);
-        } else if (raw && Array.isArray((raw as PanelSavedPayload).modules)) {
-          setPanelSeed(migratePanelToAtsPayload(raw as PanelSavedPayload));
-        } else {
-          setPanelSeed(null);
-        }
-      } else if (mode === 'new') {
-        setPanelSeed({
-          version: 2,
-          titleAr: 'لوحة ATS جديدة',
-          panelWidthCm: 60,
-          panelHeightCm: 70,
-          showDinRails: false,
-          showWiringDucts: false,
-          nodes: [],
-          wires: [],
-          config: {
-            gridOn: true,
-            genOn: true,
-            solarOn: false,
-            gridVoltage: 230,
-            genVoltage: 230,
-            missingPhaseL1: false,
-            missingPhaseL2: false,
-            missingPhaseL3: false,
-            reversedPhases: false,
-            atsMode: 'auto',
-            genStartDelaySec: 2,
-            transferDelaySec: 2,
-            returnDelaySec: 3,
-            injectedFault: 'none',
-          },
-        });
-        resolvedWorkName = 'لوحة ATS جديدة';
-      } else {
-        setPanelSeed(null);
-        resolvedWorkName = SECTION_NAMES_AR.panel;
       }
     } else if (targetSection === 'plc') {
       setIsPlcRunning(false);
@@ -2266,7 +2345,7 @@ export default function App() {
         setPointsTitleSeed(undefined);
         setPointsPriceSeed(undefined);
         resolvedWorkName = SECTION_NAMES_AR.points;
-        setPointsLaunchViewMode('saved_list');
+        setPointsLaunchViewMode('editor');
         setPointsLaunchNonce((n) => n + 1);
       }
     } else if (targetSection === 'ceiling') {
@@ -2287,7 +2366,29 @@ export default function App() {
         setCeilingSeed(savedProject.payload as CeilingSavedPayload);
       }
     } else if (targetSection === 'calculator') {
-      if (mode === 'new') {
+      if (mode === 'phase_balancer') {
+        setCalcSeed({
+          systemMode: 'ac_3ph',
+          calcTab: 'sizing',
+          loads: [],
+          voltage: 380,
+          cosPhi: 0.85,
+          lengthM: 25,
+          material: 'copper',
+          maxDropPct: 3,
+          ohmsKnownPair: 'VI',
+          ohmsV: 380,
+          ohmsI: 12,
+          ohmsR: 31.67,
+          ohmsP: 4560,
+          activeBranch: 'home_loads',
+          homePhase: '3ph',
+          homeVoltage: 230,
+          homeDiversityPct: 80,
+          homeLengthM: 25,
+        });
+        resolvedWorkName = 'موازنة الأحمال (3 فاز)';
+      } else if (mode === 'new') {
         setCalcSeed({
           systemMode: 'ac_1ph',
           calcTab: 'sizing',
@@ -2342,19 +2443,30 @@ export default function App() {
       let payload: unknown = null;
 
       if (effectiveSection === 'circuits') {
-        const updatedTitleBlock = { ...titleBlock, projectName: nameAr };
-        setTitleBlock(updatedTitleBlock);
-        summaryAr = `${components.length} قطعة · ${wires.length} سلك`;
-        payload = {
-          components,
-          wires,
-          annotations,
-          titleBlock: updatedTitleBlock,
-          exerciseId: activeExerciseId,
-          circuitCategory: activeCircuitBranch ?? 'residential',
-        };
-        baselineJsonRef.current = getCircuitFingerprint(components, wires, annotations, updatedTitleBlock);
-        baselineSnapshotRef.current = payload;
+        if (activeCircuitBranch === 'industrial' && classicLiveRef.current) {
+          const snap = classicLiveRef.current;
+          summaryAr = `${snap.nodes.length} عنصر · ${snap.wires.length} سلك (${snap.standard})`;
+          payload = {
+            circuitCategory: 'industrial',
+            classicControlData: { ...snap, projectTitle: nameAr },
+          };
+          baselineJsonRef.current = JSON.stringify(snap);
+          baselineSnapshotRef.current = payload;
+        } else {
+          const updatedTitleBlock = { ...titleBlock, projectName: nameAr };
+          setTitleBlock(updatedTitleBlock);
+          summaryAr = `${components.length} قطعة · ${wires.length} سلك`;
+          payload = {
+            components,
+            wires,
+            annotations,
+            titleBlock: updatedTitleBlock,
+            exerciseId: activeExerciseId,
+            circuitCategory: activeCircuitBranch ?? 'residential',
+          };
+          baselineJsonRef.current = getCircuitFingerprint(components, wires, annotations, updatedTitleBlock);
+          baselineSnapshotRef.current = payload;
+        }
       } else if (effectiveSection === 'plc') {
         const snap = plcLiveRef.current;
         summaryAr = `${snap?.rungs.length ?? 1} أسطر سلم`;
@@ -2391,18 +2503,6 @@ export default function App() {
       } else if (effectiveSection === 'ledger') {
         const snap = ledgerLiveRef.current;
         summaryAr = `${snap?.entries.length ?? 0} قيد مالي`;
-        payload = snap;
-        baselineJsonRef.current = JSON.stringify(snap);
-        baselineSnapshotRef.current = snap ? JSON.parse(JSON.stringify(snap)) : null;
-      } else if (effectiveSection === 'panel') {
-        const snap = panelLiveRef.current;
-        if (snap && (snap as AtsSavedPayload).version === 2) {
-          const atsSnap = snap as AtsSavedPayload;
-          summaryAr = `${atsSnap.nodes.length} عنصر · ${atsSnap.wires.length} سلك`;
-        } else {
-          const leg = snap as PanelSavedPayload | null;
-          summaryAr = `${leg?.modules.length ?? 0} قاطع · ${leg?.totalSlots ?? 18} خط`;
-        }
         payload = snap;
         baselineJsonRef.current = JSON.stringify(snap);
         baselineSnapshotRef.current = snap ? JSON.parse(JSON.stringify(snap)) : null;
@@ -2793,13 +2893,6 @@ export default function App() {
       } else if (activeSection === 'ledger' && base) {
         setLedgerSeed(base as DebtLedgerSavedPayload);
         localStorage.setItem('electrician_debt_ledger_v1', JSON.stringify(base));
-      } else if (activeSection === 'panel' && base) {
-        setPanelSeed(base as AtsSavedPayload | PanelSavedPayload);
-        if ((base as AtsSavedPayload).version === 2) {
-          localStorage.setItem('electrician_ats_studio_v1', JSON.stringify(base));
-        } else {
-          localStorage.setItem('electrician_panel_board_v1', JSON.stringify(base));
-        }
       }
     } catch {
       // ignore storage errors
@@ -2910,6 +3003,11 @@ export default function App() {
         return;
       }
       const mappedTab: BottomNavTab = tab === 'account' ? 'settings' : tab;
+      if (mappedTab === 'home') {
+        clearNavStack();
+        returnHubRef.current = null;
+        setHomeResetNonce((n) => n + 1);
+      }
       if (showStartScreen) {
         setShowCircuitsHub(false);
         setShowPlcHub(false);
@@ -3034,7 +3132,6 @@ export default function App() {
       case 'inventory':
       case 'clients':
       case 'ceiling':
-      case 'panel':
       case 'solar':
       case 'circuits':
       case 'plc':
@@ -3056,7 +3153,6 @@ export default function App() {
   const isCanvasWorkspace =
     !showStartScreen &&
     (activeSection === 'circuits' ||
-      activeSection === 'panel' ||
       (activeSection === 'solar' && activeRole !== 'homeowner') ||
       activeSection === 'plc' ||
       activeSection === 'ceiling');
@@ -3073,6 +3169,7 @@ export default function App() {
           onSetShowPlcHub={setShowPlcHub}
           showSolarHub={showSolarHub}
           onSetShowSolarHub={setShowSolarHub}
+          homeResetNonce={homeResetNonce}
           initialCircuitBranch={returnCircuitBranch}
           onChangeCircuitBranch={setReturnCircuitBranch}
           recentProjects={recentProjects}
@@ -3106,6 +3203,7 @@ export default function App() {
           trashExpiringCount={trashCounts.expiringSoon}
           onOpenRecycleBin={() => handleOpenRecycleBin('all')}
           userRole={activeRole}
+          isGuest={!authUser && guestMode}
           isAdmin={isAdminUser}
           isSubscribed={isSubscriptionValid(effectiveSubscription)}
           onOpenRoleSelect={isFreeOwner ? () => setShowRoleModal(true) : undefined}
@@ -3121,6 +3219,7 @@ export default function App() {
         />
       ) : (
         <div
+          data-section-accent={SECTION_ACCENT_PALETTE[activeSection]}
           className={`flex flex-col h-[100svh] w-screen ${activeTheme.bg} text-slate-900 dark:text-slate-100 overflow-hidden transition-colors duration-300 ${
             !isCanvasWorkspace ? 'pb-[72px]' : ''
           } print:h-auto print:overflow-visible print:bg-white print:text-slate-900 print:pb-0`}
@@ -3133,51 +3232,40 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  const caller = peekNavEntry();
-                  if (caller && !caller.showStartScreen && caller.section) {
-                    const popped = popNavEntry();
-                    if (popped?.section) {
-                      restoreNavEntry(popped, true);
-                      return;
-                    }
-                  }
-                  requestNavigation({ type: 'home' }, true);
+                  clearNavStack();
+                  returnHubRef.current = null;
+                  setHomeResetNonce((n) => n + 1);
+                  requestNavigation({ type: 'home', tab: 'home' }, true);
                 }}
-                title={peekNavEntry()?.section ? 'الرجوع للقسم السابق' : 'العودة للشاشة الرئيسية'}
-                aria-label={peekNavEntry()?.section ? 'الرجوع للقسم السابق' : 'العودة للشاشة الرئيسية'}
-                className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-blue-50 dark:bg-[#2a313c] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#394252] text-blue-700 dark:text-blue-300 transition-colors cursor-pointer shrink-0"
+                title="العودة للشاشة الرئيسية"
+                aria-label="العودة للشاشة الرئيسية"
+                className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white transition-colors cursor-pointer shrink-0"
               >
-                {peekNavEntry()?.section ? (
-                  <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                ) : (
-                  <Home className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                )}
+                <Home className="w-4 h-4" />
               </button>
               <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white truncate">
                 {headerDisplayTitle}
               </span>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {(activeSection === 'circuits' ||
                 activeSection === 'plc' ||
                 (activeSection === 'solar' && activeRole !== 'homeowner') ||
                 activeSection === 'points' ||
-                activeSection === 'ceiling' ||
-                activeSection === 'ledger' ||
-                activeSection === 'panel') && (
+                (activeSection === 'ceiling' && ceilingScreenMode === 'editor')) && (
                 <button
                   type="button"
                   onClick={handleOpenSaveModal}
                   title={hasUnsavedChanges ? 'حفظ التغييرات' : 'حفظ المشروع'}
                   aria-label={hasUnsavedChanges ? 'حفظ التغييرات' : 'حفظ المشروع'}
-                  className={`relative flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg border transition-colors cursor-pointer ${
+                  className={`relative flex items-center justify-center w-8 h-8 rounded-xl border transition-colors cursor-pointer ${
                     hasUnsavedChanges
-                      ? 'bg-amber-100 dark:bg-amber-600/25 border-amber-500 text-amber-800 dark:text-amber-300'
-                      : 'bg-slate-100 dark:bg-[#2a313c] hover:bg-blue-100 dark:hover:bg-[#353f4e] border-slate-200 dark:border-[#394252] text-blue-700 dark:text-blue-300'
+                      ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                      : 'bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white'
                   }`}
                 >
-                  <Save className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <Save className="w-4 h-4" />
                   {hasUnsavedChanges && (
                     <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500" />
                   )}
@@ -3190,14 +3278,16 @@ export default function App() {
                   onClick={toggleSimulation}
                   title={isSimRunning ? 'إيقاف المحاكاة' : 'تشغيل الدائرة'}
                   aria-label={isSimRunning ? 'إيقاف المحاكاة' : 'تشغيل الدائرة'}
-                  className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-white transition-colors cursor-pointer shadow-xs ${
-                    isSimRunning ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'
+                  className={`flex items-center justify-center w-8 h-8 rounded-xl border transition-colors cursor-pointer ${
+                    isSimRunning
+                      ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                      : 'bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white'
                   }`}
                 >
                   {isSimRunning ? (
-                    <Square className="w-3 h-3 fill-current" />
+                    <Square className="w-3.5 h-3.5 fill-current" />
                   ) : (
-                    <Play className="w-3 h-3 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" />
                   )}
                 </button>
               )}
@@ -3207,31 +3297,16 @@ export default function App() {
                   onClick={() => setIsPlcRunning((r) => !r)}
                   title={isPlcRunning ? 'إيقاف الـ PLC' : 'شغّل الـ PLC'}
                   aria-label={isPlcRunning ? 'إيقاف الـ PLC' : 'شغّل الـ PLC'}
-                  className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-white transition-colors cursor-pointer shadow-xs ${
-                    isPlcRunning ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'
+                  className={`flex items-center justify-center w-8 h-8 rounded-xl border transition-colors cursor-pointer ${
+                    isPlcRunning
+                      ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                      : 'bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white'
                   }`}
                 >
                   {isPlcRunning ? (
-                    <Square className="w-3 h-3 fill-current" />
+                    <Square className="w-3.5 h-3.5 fill-current" />
                   ) : (
-                    <Play className="w-3 h-3 fill-current" />
-                  )}
-                </button>
-              )}
-              {activeSection === 'solar' && (
-                <button
-                  type="button"
-                  onClick={() => setIsSolarRunning((r) => !r)}
-                  title={isSolarRunning ? 'إيقاف الحركة' : 'شغّل المنظومة'}
-                  aria-label={isSolarRunning ? 'إيقاف الحركة' : 'شغّل المنظومة'}
-                  className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-white transition-colors cursor-pointer shadow-xs ${
-                    isSolarRunning ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'
-                  }`}
-                >
-                  {isSolarRunning ? (
-                    <Square className="w-3 h-3 fill-current" />
-                  ) : (
-                    <Play className="w-3 h-3 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" />
                   )}
                 </button>
               )}
@@ -3245,17 +3320,27 @@ export default function App() {
           )}
 
           {iconBenefitMsg && (
-            <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 dark:bg-[#222831]/95 border border-blue-500/50 text-blue-100 px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-lg print:hidden">
+            <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 dark:bg-[#121215]/95 border border-blue-500/50 text-blue-100 px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-lg print:hidden">
               {iconBenefitMsg}
             </div>
           )}
 
-          {activeSection === 'circuits' ? (
+          {activeSection === 'circuits' && activeCircuitBranch === 'industrial' ? (
+            <ClassicControlWorkspace
+              externalSeed={classicSeed}
+              isDarkTheme={theme === 'dark'}
+              isSimRunning={isSimRunning}
+              onStateSnapshot={(snap) => {
+                classicLiveRef.current = snap;
+              }}
+              onNotify={(msg) => announceIconBenefit(msg)}
+            />
+          ) : activeSection === 'circuits' ? (
             <div className="flex flex-col flex-1 min-h-0">
-              {/* Row 2 Toolbar: Consolidated Single Horizontal Scrollable Row (Row 2 + Row 3 unified) */}
+              {/* Row 2 Toolbar: Single Horizontal Scrollable Row */}
               <div className={`relative shrink-0 z-30 ${activeTheme.toolbar} border-b print:hidden`}>
-                <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2">
-                  {/* Add Components Side Dropdown Toggle */}
+                <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center justify-start sm:justify-center gap-1.5 px-2.5 py-2">
+                  {/* Add Components Side Dropdown Toggle (Section Color: Orange) */}
                   <button
                     type="button"
                     onClick={() => {
@@ -3264,18 +3349,18 @@ export default function App() {
                     }}
                     title="إضافة القطع الكهربائية"
                     aria-label="إضافة القطع الكهربائية"
-                    className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
+                    className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors text-white ${
                       showCircuitPalette
-                        ? 'bg-blue-700 border-blue-600 text-white shadow-sm'
-                        : 'bg-blue-600 hover:bg-blue-500 border-blue-500 text-white shadow-xs'
+                        ? 'bg-orange-500 border-orange-400'
+                        : 'bg-orange-600 hover:bg-orange-500 border-orange-500'
                     }`}
                   >
-                    <Wrench className="w-4 h-4" />
+                    <Plus className="w-4 h-4" />
                   </button>
 
                   {/* View Mode Toggle Icons: IEC Schematic vs Realistic Hardware (residential only) */}
                   {activeCircuitBranch !== 'industrial' && (
-                    <div className="shrink-0 flex items-center bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] p-0.5 rounded-xl">
+                    <div className="shrink-0 flex items-center bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 p-0.5 rounded-xl gap-0.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -3285,8 +3370,8 @@ export default function App() {
                         title="مخطط رموز IEC"
                         className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
                           circuitViewMode === 'iec'
-                            ? 'bg-blue-600 text-white'
-                            : 'text-slate-600 dark:text-slate-300'
+                            ? 'bg-slate-200 dark:bg-[#22222a] text-slate-900 dark:text-white'
+                            : 'text-slate-600 dark:text-white/75'
                         }`}
                       >
                         <Sparkles className="w-3.5 h-3.5" />
@@ -3300,8 +3385,8 @@ export default function App() {
                         title="القطع الحقيقية"
                         className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
                           circuitViewMode === 'realistic'
-                            ? 'bg-amber-600 text-white'
-                            : 'text-slate-600 dark:text-slate-300'
+                            ? 'bg-slate-200 dark:bg-[#22222a] text-slate-900 dark:text-white'
+                            : 'text-slate-600 dark:text-white/75'
                         }`}
                       >
                         <Box className="w-3.5 h-3.5" />
@@ -3309,51 +3394,14 @@ export default function App() {
                     </div>
                   )}
 
-                  <span className="shrink-0 h-5 w-px bg-blue-200 dark:bg-[#343e4d] mx-0.5" />
-
-                  {/* New Blank Page */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (components.length > 0 || wires.length > 0 || annotations.length > 0) {
-                        setCircuitConfirmAction({ type: 'new' });
-                      } else {
-                        handleClearCanvas();
-                        announceIconBenefit('صفحة جديدة جاهزة للرسم');
-                      }
-                    }}
-                    title="صفحة جديدة"
-                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
-                  >
-                    <FilePlus2 className="w-4 h-4" />
-                  </button>
-
-                  {/* Open Example or Saved Work Picker */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowExportMenu(false);
-                      setShowOpenPicker((s) => !s);
-                      announceIconBenefit('فتح مثال أو عمل محفوظ سابقاً');
-                    }}
-                    title="فتح مثال أو مشروع محفوظ"
-                    className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
-                      showOpenPicker
-                        ? 'bg-blue-600 border-blue-500 text-white'
-                        : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#343e4d] text-slate-700 dark:text-slate-200 hover:border-blue-500'
-                    }`}
-                  >
-                    <FolderOpen className="w-4 h-4" />
-                  </button>
-
-                  <span className="shrink-0 h-5 w-px bg-blue-200 dark:bg-[#343e4d] mx-0.5" />
+                  <span className="shrink-0 h-5 w-px bg-slate-200 dark:bg-zinc-800 mx-0.5" />
 
                   {/* Add Text / Undo / Redo / Select All / Clear Wires / Reset */}
                   <button
                     type="button"
                     onClick={handleAddTextAnnotation}
                     title="إضافة نص على المخطط"
-                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
                   >
                     <Type className="w-4 h-4" />
                   </button>
@@ -3364,7 +3412,7 @@ export default function App() {
                     disabled={history.length === 0}
                     title="تراجع"
                     aria-label="تراجع"
-                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] disabled:opacity-35 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-35 text-slate-900 dark:text-white cursor-pointer"
                   >
                     <Undo2 className="w-4 h-4" />
                   </button>
@@ -3375,7 +3423,7 @@ export default function App() {
                     disabled={redoHistory.length === 0}
                     title="تقدم خطوة"
                     aria-label="تقدم خطوة"
-                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] disabled:opacity-35 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-35 text-slate-900 dark:text-white cursor-pointer"
                   >
                     <Redo2 className="w-4 h-4" />
                   </button>
@@ -3387,59 +3435,38 @@ export default function App() {
                     aria-label="تحديد جميع العناصر"
                     className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
                       components.length > 0 && selectedComponentIds.length === components.length
-                        ? 'border-blue-500 bg-blue-600 text-white'
-                        : 'border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                        ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                        : 'border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] text-slate-900 dark:text-white'
                     }`}
                   >
                     <CheckSquare className="w-4 h-4" />
                   </button>
 
-                  {wires.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setCircuitConfirmAction({ type: 'clear_wires' })}
-                      title="فك الأسلاك فقط"
-                      className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-amber-400 dark:border-amber-700 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 cursor-pointer"
-                    >
-                      <Eraser className="w-4 h-4" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={wires.length === 0}
+                    onClick={() => setCircuitConfirmAction({ type: 'clear_wires' })}
+                    title="حذف جميع الأسلاك"
+                    aria-label="حذف جميع الأسلاك"
+                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] text-slate-900 dark:text-white disabled:opacity-35 cursor-pointer"
+                  >
+                    <Eraser className="w-4 h-4" />
+                  </button>
 
                   {components.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setCircuitConfirmAction({ type: 'clear_all' })}
                       title="مسح اللوحة"
-                      className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] hover:text-red-600 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] text-slate-900 dark:text-white cursor-pointer"
                     >
                       <RotateCcw className="w-4 h-4" />
                     </button>
                   )}
 
-                  {/* Wire colors inline in the same single row */}
-                  <div className="shrink-0 flex items-center gap-1 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] px-1.5 py-1 rounded-xl">
-                    {WIRE_COLORS.map((wc) => (
-                      <button
-                        key={wc.color}
-                        type="button"
-                        title={wc.label}
-                        onClick={() => {
-                          setActiveWireColor(wc.color);
-                          announceIconBenefit(`لون السلك المختار: ${wc.label}`);
-                        }}
-                        style={{ backgroundColor: wc.color }}
-                        className={`w-3.5 h-3.5 rounded-full border cursor-pointer ${
-                          activeWireColor === wc.color
-                            ? 'border-slate-900 dark:border-white scale-115 ring-2 ring-blue-500'
-                            : 'border-slate-300 dark:border-slate-600'
-                        }`}
-                      />
-                    ))}
-                  </div>
+                  <span className="shrink-0 h-5 w-px bg-slate-200 dark:bg-zinc-800 mx-0.5" />
 
-                  <span className="shrink-0 h-5 w-px bg-blue-200 dark:bg-[#343e4d] mx-0.5" />
-
-                  {/* Diagnostics + Wire Calc + Safety + Export + Print + Import + Sheet Settings (all in Row 2!) */}
+                  {/* Diagnostics + Wire Calc + Safety + Export + Import + Sheet Settings */}
                   <button
                     type="button"
                     onClick={() => {
@@ -3451,16 +3478,14 @@ export default function App() {
                     title="الفحص والأعطال"
                     aria-label="الفحص والأعطال"
                     className={`shrink-0 relative flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
-                      simulation.faults.length > 0
-                        ? 'bg-red-600 border-red-500 text-white'
-                        : activeFloatingTool === 'diagnostics'
-                        ? 'bg-blue-600 border-blue-500 text-white'
-                        : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#343e4d] text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                      simulation.faults.length > 0 || activeFloatingTool === 'diagnostics'
+                        ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                        : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
                     }`}
                   >
                     <Activity className="w-4 h-4" />
                     {simulation.faults.length > 0 && (
-                      <span className="absolute -top-1 -right-1 min-w-[15px] h-3.5 px-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-mono-tech font-extrabold flex items-center justify-center">
+                      <span className="absolute -top-1 -right-1 min-w-[15px] h-3.5 px-0.5 rounded-full bg-red-600 text-white text-[10px] font-mono-tech font-extrabold flex items-center justify-center">
                         {simulation.faults.length}
                       </span>
                     )}
@@ -3478,8 +3503,8 @@ export default function App() {
                     aria-label="حاسبة الأسلاك"
                     className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
                       activeFloatingTool === 'calculator'
-                        ? 'bg-teal-600 border-teal-500 text-white'
-                        : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#343e4d] text-teal-600 dark:text-teal-300 hover:border-teal-500'
+                        ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                        : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
                     }`}
                   >
                     <Calculator className="w-4 h-4" />
@@ -3497,39 +3522,30 @@ export default function App() {
                     aria-label="السلامة الكهربائية"
                     className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
                       activeFloatingTool === 'safety'
-                        ? 'bg-rose-600 border-rose-500 text-white'
-                        : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#343e4d] text-rose-600 dark:text-rose-300 hover:border-rose-500'
+                        ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                        : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
                     }`}
                   >
                     <ShieldAlert className="w-4 h-4" />
                   </button>
 
+                  {/* Unified Share & Download menu button */}
                   <button
                     type="button"
+                    disabled={isExportingSheet}
                     onClick={() => {
                       setActiveFloatingTool(null);
                       setShowOpenPicker(false);
                       setShowExportMenu((s) => !s);
-                      announceIconBenefit('تحميل المخطط بصيغة PDF أو صورة PNG أو ملف JSON');
+                      announceIconBenefit('المشاركة والتنزيل: مشاركة أو تنزيل PDF / PNG / JSON');
                     }}
-                    title="تحميل وتصدير المخطط"
-                    aria-label="تحميل وتصدير المخطط"
-                    className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
+                    title="مشاركة وتنزيل المخطط"
+                    aria-label="مشاركة وتنزيل المخطط"
+                    className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors disabled:opacity-50 ${
                       showExportMenu
-                        ? 'bg-blue-600 border-blue-500 text-white'
-                        : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#343e4d] text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                        ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                        : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
                     }`}
-                  >
-                    <Download className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isExportingSheet}
-                    onClick={() => handleExportCircuitPdfOrImage('share')}
-                    title="إرسال / مشاركة المخطط PDF"
-                    aria-label="إرسال / مشاركة المخطط PDF"
-                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#343e4d] text-blue-700 dark:text-blue-400 hover:border-blue-500 disabled:opacity-50 cursor-pointer"
                   >
                     <Share2 className="w-4 h-4" />
                   </button>
@@ -3545,7 +3561,7 @@ export default function App() {
                     type="button"
                     onClick={() => importFileInputRef.current?.click()}
                     title="استيراد مشروع من الهاتف"
-                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+                    className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] text-slate-900 dark:text-white cursor-pointer"
                   >
                     <Upload className="w-4 h-4" />
                   </button>
@@ -3558,7 +3574,7 @@ export default function App() {
                         announceIconBenefit('إعدادات ورقة الرسم (A4/A3) وجدول المعلومات والمراجعات');
                       }}
                       title="إعدادات ورقة الرسم وجدول المعلومات"
-                      className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-blue-200 dark:border-[#343e4d] bg-white dark:bg-[#222831] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+                      className="shrink-0 flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-[#121215] hover:bg-slate-100 dark:hover:bg-[#1e1e24] text-slate-900 dark:text-white cursor-pointer"
                     >
                       <SlidersHorizontal className="w-4 h-4" />
                     </button>
@@ -3567,7 +3583,7 @@ export default function App() {
 
                 {/* Unclipped Popovers anchored cleanly outside overflow-x-auto */}
                 {showOpenPicker && (
-                  <div className="absolute right-3 top-11 z-50 w-64 bg-white dark:bg-[#222831] border border-blue-300 dark:border-[#3b4759] rounded-2xl p-2.5 shadow-2xl space-y-2 animate-popover-in">
+                  <div className="absolute right-3 top-11 z-50 w-64 bg-white dark:bg-[#121215] border border-blue-300 dark:border-[#3b4759] rounded-2xl p-2.5 shadow-2xl space-y-2 animate-popover-in">
                     <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white">
                       <span>أمثلة ومشاريع</span>
                       <button
@@ -3636,8 +3652,27 @@ export default function App() {
                   </div>
                 )}
 
+                {(showOpenPicker || showExportMenu) && (
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => {
+                      setShowOpenPicker(false);
+                      setShowExportMenu(false);
+                    }}
+                  />
+                )}
+
                 {showExportMenu && (
-                  <div className="absolute left-3 top-11 z-50 w-56 bg-white dark:bg-[#222831] border border-blue-300 dark:border-[#3b4759] rounded-2xl p-2 shadow-2xl space-y-1 animate-popover-in">
+                  <div className="absolute left-3 top-11 z-50 w-56 bg-white dark:bg-[#121215] border border-blue-300 dark:border-[#3b4759] rounded-2xl p-2 shadow-2xl space-y-1 animate-popover-in">
+                    <button
+                      type="button"
+                      disabled={isExportingSheet}
+                      onClick={() => handleExportCircuitPdfOrImage('share')}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                    >
+                      <Share2 className="w-4 h-4 shrink-0" />
+                      <span>مشاركة المخطط (PDF)</span>
+                    </button>
                     <button
                       type="button"
                       disabled={isExportingSheet}
@@ -3645,7 +3680,7 @@ export default function App() {
                       className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
                     >
                       <FileText className="w-4 h-4 shrink-0" />
-                      <span>تصدير PDF ({titleBlock.paperSize ?? 'A4'} أفقي)</span>
+                      <span>تنزيل PDF ({titleBlock.paperSize ?? 'A4'})</span>
                     </button>
                     <button
                       type="button"
@@ -3654,7 +3689,7 @@ export default function App() {
                       className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
                     >
                       <ImageDown className="w-4 h-4 shrink-0" />
-                      <span>تنزيل كصورة PNG ({titleBlock.paperSize ?? 'A4'})</span>
+                      <span>تنزيل كصورة PNG</span>
                     </button>
                     <button
                       type="button"
@@ -3662,7 +3697,7 @@ export default function App() {
                         setShowExportMenu(false);
                         handleExportCircuitJson();
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#191f27] border border-slate-200 dark:border-[#343e4d] text-slate-900 dark:text-slate-100 text-xs font-bold cursor-pointer"
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#191f27] border border-slate-200 dark:border-[#2c2c32] text-slate-900 dark:text-slate-100 text-xs font-bold cursor-pointer"
                     >
                       <Download className="w-4 h-4 shrink-0" />
                       <span>حفظ ملف مشروع JSON</span>
@@ -3672,15 +3707,15 @@ export default function App() {
               </div>
 
           <div className="relative flex flex-1 min-h-0 overflow-hidden">
-            {/* Slim Side Dropdown for Electrical Components with click-outside close */}
+            {/* Slim Dropdown for Electrical Components anchored directly below the + button */}
             {showCircuitPalette && (
               <>
                 <div
-                  className="absolute inset-0 z-30 bg-slate-950/35 sm:bg-transparent print:hidden"
+                  className="absolute inset-0 z-30 bg-slate-950/25 sm:bg-transparent print:hidden"
                   onClick={() => setShowCircuitPalette(false)}
                 />
                 <div
-                  className="absolute inset-x-2 bottom-2 max-h-[60vh] sm:inset-x-auto sm:bottom-2 sm:top-2 sm:right-2 sm:max-h-none sm:w-64 z-40 rounded-2xl border border-blue-300 dark:border-[#3b4759] shadow-2xl overflow-hidden animate-popover-in print:hidden"
+                  className="absolute top-1.5 right-2 w-52 sm:w-56 max-h-[calc(100%-12px)] sm:max-h-[72vh] h-[64vh] z-40 flex flex-col min-h-0 rounded-2xl border border-blue-300 dark:border-[#3b4759] shadow-2xl overflow-hidden animate-popover-in print:hidden"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <ComponentPalette
@@ -3720,6 +3755,7 @@ export default function App() {
                 onDropNewComponent={handleDropNewComponent}
                 onAddWire={handleAddWire}
                 onDeleteWire={handleDeleteWire}
+                onUpdateWire={handleUpdateWire}
                 onUpdateComponent={handleUpdateComponent}
                 onDeleteComponent={handleDeleteComponent}
                 onDeleteMultipleComponents={handleDeleteMultipleComponents}
@@ -3727,6 +3763,12 @@ export default function App() {
                 onDuplicateMultipleComponents={handleDuplicateMultipleComponents}
                 onComponentInteractiveAction={handleComponentInteractiveAction}
                 onOpenTitleBlockSettings={() => setShowSettingsModal(true)}
+                onDismissOverlays={() => {
+                  setShowOpenPicker(false);
+                  setShowExportMenu(false);
+                  setActiveFloatingTool(null);
+                  setShowCircuitPalette(false);
+                }}
                 fitTrigger={circuitFitTrigger}
                 viewportCenterRef={circuitViewportCenterRef}
               />
@@ -3742,27 +3784,6 @@ export default function App() {
             </main>
           </div>
         </div>
-      ) : activeSection === 'panel' ? (
-        <React.Suspense
-          fallback={
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-slate-700 dark:text-slate-200">
-              <div className="w-10 h-10 rounded-full border-4 border-orange-500 border-t-transparent animate-spin" />
-              <div className="text-sm font-extrabold">جاري تحميل محاكي ATS ثلاثي الأبعاد...</div>
-            </div>
-          }
-        >
-          <AtsWorkspace
-            externalSeed={panelSeed}
-            customerNames={knownCustomerNames}
-            isDarkTheme={theme === 'dark'}
-            onBackHome={() => requestNavigation({ type: 'home' }, true)}
-            onStateSnapshot={(snap) => handleChildSnapshot('panel', snap)}
-            onOpenInventory={() => {
-              setActiveWorkName(SECTION_NAMES_AR.inventory);
-              setActiveSection('inventory');
-            }}
-          />
-        </React.Suspense>
       ) : activeSection === 'plc' ? (
         <PlcWorkspace
           isPlcRunning={isPlcRunning}
@@ -3873,6 +3894,7 @@ export default function App() {
           externalSeed={ceilingSeed}
           savedProjects={recentProjects}
           favoriteProjectIds={favoriteProjectIds}
+          onScreenModeChange={setCeilingScreenMode}
           onToggleFavoriteProject={(id) => handleToggleFavoriteProject(id)}
           onDeleteSavedProject={handleDeleteSavedProjectWithUndo}
           onSelectSavedProject={(proj) =>
@@ -3954,6 +3976,11 @@ export default function App() {
           recentProjects={recentProjects}
           favoriteProjectIds={favoriteProjectIds}
           onToggleFavoriteProject={(id) => handleToggleFavoriteProject(id)}
+          authUserUid={authUser?.uid}
+          electricianName={workshopSettings.ownerDisplayName || authUser?.displayName || undefined}
+          electricianPhoto={workshopSettings.avatarDataUrl || authUser?.photoURL || undefined}
+          electricianPhone={workshopSettings.ownerPhone || undefined}
+          governorate={workshopSettings.governorate || 'بغداد'}
           onActiveClientChange={(key) => {
             activeClientKeyRef.current = key;
           }}
@@ -4050,11 +4077,14 @@ export default function App() {
           onDeleteCustomFault={handleDeleteCustomFaultSoft}
           onLogOccurrence={handleLogFaultOccurrence}
           onImportCustomFaults={handleImportCustomFaults}
+          onSaveFaultToNotes={handleSaveNote}
           userRole={activeRole}
+          userDisplayName={workshopSettings.ownerDisplayName || authUser?.displayName || undefined}
         />
       ) : activeSection === 'market' ? (
         <MarketWorkspace
           showManageShortcut={activeRole === 'company'}
+          showBuyAdvisor={activeRole === 'homeowner'}
           onOpenCompanyManage={() => {
             setActiveWorkName(SECTION_NAMES_AR.company_inventory);
             setActiveSection('company_inventory');
@@ -4095,9 +4125,16 @@ export default function App() {
           subscription={effectiveSubscription}
           onOpenSubscription={() => setShowSubscriptionModal(true)}
         />
+      ) : activeSection === 'home_file' ? (
+        <HomeFileWorkspace
+          authUser={authUser}
+          defaultName={workshopSettings.ownerDisplayName}
+          defaultPhone={workshopSettings.ownerPhone}
+          defaultGovernorate={workshopSettings.governorate || 'بغداد'}
+        />
       ) : activeSection === 'cost_estimator' || activeSection === 'request_electrician' ? (
         <HomeownerToolsWorkspace
-          mode={activeRole === 'homeowner' ? 'request_electrician' : activeSection}
+          mode={activeSection}
           authUser={authUser}
           defaultName={workshopSettings.ownerDisplayName}
           defaultPhone={workshopSettings.ownerPhone}
@@ -4138,7 +4175,7 @@ export default function App() {
       {/* Anchored Floating Popover for Diagnostics / Calculator / Safety (non-blocking for circuit view) */}
       {activeFloatingTool && activeSection === 'circuits' && (
         <div
-          className={`fixed z-50 w-[min(92vw,360px)] max-h-[62dvh] flex flex-col bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl shadow-2xl overflow-hidden animate-popover-in print:hidden ${
+          className={`fixed z-50 w-[min(92vw,360px)] max-h-[62dvh] flex flex-col bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl shadow-2xl overflow-hidden animate-popover-in print:hidden ${
             activeFloatingTool === 'diagnostics'
               ? 'top-[98px] left-3'
               : 'top-[98px] left-1/2 -translate-x-1/2'
@@ -4201,7 +4238,7 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 shadow-2xl space-y-3 animate-popover-in"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 shadow-2xl space-y-3 animate-popover-in"
           >
             <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
               {circuitConfirmAction.type === 'new'
@@ -4252,7 +4289,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setCircuitConfirmAction(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -4269,16 +4306,16 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[88dvh] flex flex-col bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl shadow-2xl overflow-hidden"
+            className="w-full max-w-lg max-h-[88dvh] flex flex-col bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl shadow-2xl overflow-hidden"
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-100 dark:border-[#303947] shrink-0">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-100 dark:border-[#26262b] shrink-0">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
                 ورقة الرسم الهندسي وجدول المعلومات
               </h3>
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
-                className="p-1 rounded-lg bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="p-1 rounded-lg bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -4301,7 +4338,7 @@ export default function App() {
                         className={`py-2 px-3 rounded-xl border font-extrabold cursor-pointer transition-colors ${
                           active
                             ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-200'
+                            : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-800 dark:text-slate-200'
                         }`}
                       >
                         {sz} أفقي ({sz === 'A4' ? '297×210 mm' : '420×297 mm'})
@@ -4322,7 +4359,7 @@ export default function App() {
                     onChange={(e) =>
                       handleUpdateComponent(selectedComponent.id, { label: e.target.value })
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-300 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-300 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                   />
                 </div>
               )}
@@ -4338,7 +4375,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, projectName: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                   />
                 </div>
                 <div>
@@ -4351,7 +4388,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, drawingName: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                   />
                 </div>
                 <div>
@@ -4364,7 +4401,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, drawingNo: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                 </div>
                 <div>
@@ -4377,7 +4414,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, sheetNo: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                 </div>
                 <div>
@@ -4390,7 +4427,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, date: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                 </div>
                 <div>
@@ -4403,7 +4440,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, revisionNo: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                 </div>
                 <div>
@@ -4416,7 +4453,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, engineerName: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                   />
                 </div>
                 <div>
@@ -4429,7 +4466,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, checkedBy: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                   />
                 </div>
                 <div>
@@ -4442,7 +4479,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, scale: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                 </div>
                 <div>
@@ -4455,7 +4492,7 @@ export default function App() {
                     onChange={(e) =>
                       setTitleBlock((tb) => ({ ...tb, voltageFreq: e.target.value }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                 </div>
               </div>
@@ -4468,24 +4505,23 @@ export default function App() {
                   type="text"
                   value={titleBlock.notes}
                   onChange={(e) => setTitleBlock((tb) => ({ ...tb, notes: e.target.value }))}
-                  className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                 />
               </div>
 
               {/* Optional Revision Table Toggle & Rows */}
-              <div className="pt-2 border-t border-blue-100 dark:border-[#303947] space-y-2">
+              <div className="pt-2 border-t border-blue-100 dark:border-[#26262b] space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="flex items-center gap-2 font-extrabold text-slate-800 dark:text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <div className="flex items-center gap-2.5 font-extrabold text-slate-800 dark:text-slate-200">
+                    <ToggleSwitch
                       checked={Boolean(titleBlock.showRevisionTable)}
-                      onChange={(e) =>
-                        setTitleBlock((tb) => ({ ...tb, showRevisionTable: e.target.checked }))
+                      ariaLabel="إظهار أو إخفاء جدول المراجعات"
+                      onChange={(next) =>
+                        setTitleBlock((tb) => ({ ...tb, showRevisionTable: next }))
                       }
-                      className="accent-blue-600 w-4 h-4 cursor-pointer"
                     />
                     <span>إظهار جدول المراجعات (Revisions) فوق جدول المعلومات</span>
-                  </label>
+                  </div>
                   {titleBlock.showRevisionTable && (
                     <button
                       type="button"
@@ -4530,7 +4566,7 @@ export default function App() {
                             }))
                           }
                           placeholder="م"
-                          className="col-span-2 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                          className="col-span-2 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                         />
                         <input
                           type="text"
@@ -4544,7 +4580,7 @@ export default function App() {
                             }))
                           }
                           placeholder="وصف التعديل"
-                          className="col-span-6 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                          className="col-span-6 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                         />
                         <input
                           type="text"
@@ -4558,7 +4594,7 @@ export default function App() {
                             }))
                           }
                           placeholder="بواسطة"
-                          className="col-span-3 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                          className="col-span-3 px-2 py-1 rounded-lg border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                         />
                         <button
                           type="button"
@@ -4579,7 +4615,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="p-3 border-t border-blue-100 dark:border-[#303947] shrink-0">
+            <div className="p-3 border-t border-blue-100 dark:border-[#26262b] shrink-0">
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
@@ -4601,7 +4637,7 @@ export default function App() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleConfirmSaveProject}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -4610,7 +4646,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowSaveModal(false)}
-                className="p-1 rounded-lg bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="p-1 rounded-lg bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -4626,7 +4662,7 @@ export default function App() {
                 value={saveNameInput}
                 onChange={(e) => setSaveNameInput(e.target.value)}
                 placeholder="مثال: حساب الطابق الأول"
-                className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
             <div>
@@ -4654,7 +4690,7 @@ export default function App() {
                   value={saveCustomerInput}
                   onChange={(e) => setSaveCustomerInput(e.target.value)}
                   placeholder="اكتب اسم الزبون الجديد..."
-                  className="mt-2 w-full px-3 py-2 rounded-xl border border-blue-300 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="mt-2 w-full px-3 py-2 rounded-xl border border-blue-300 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               )}
             </div>
@@ -4670,7 +4706,7 @@ export default function App() {
                     className={`py-2 px-2 rounded-xl border cursor-pointer transition-colors ${
                       circuitsSaveTarget === 'current_sheet'
                         ? 'bg-blue-600 border-blue-500 text-white shadow-xs'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     حفظ على الورقة الموجودة حالياً
@@ -4681,7 +4717,7 @@ export default function App() {
                     className={`py-2 px-2 rounded-xl border cursor-pointer transition-colors ${
                       circuitsSaveTarget === 'new_file'
                         ? 'bg-emerald-600 border-emerald-500 text-white shadow-xs'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     حفظ كملف جديد
@@ -4700,7 +4736,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowSaveModal(false)}
-                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -4720,7 +4756,7 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <div className="space-y-1">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -4756,7 +4792,7 @@ export default function App() {
                   setPendingNavigation(null);
                   pushActivatedHistoryRef.current(activeSection);
                 }}
-                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-800 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] hover:bg-slate-200 dark:hover:bg-[#2a3340] text-slate-800 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
               >
                 بقاء
               </button>
@@ -4988,18 +5024,39 @@ export default function App() {
         />
       )}
 
-      {/* Account Auth & Cloud Backup Modal */}
-      {showAccountModal && (
+      {/* Account Auth & Cloud Backup Modal (also shown on first launch when signed out) */}
+      {(showAccountModal || (authReady && !authUser && !guestMode && !firstLaunchPromptDone)) && (
         <AccountAuthModal
           authUser={authUser}
           emailVerified={emailVerified}
           isSubscribed={isSubscriptionValid(effectiveSubscription)}
+          isFirstLaunch={!authUser && !firstLaunchPromptDone}
           initialVerificationError={initialVerificationError}
           onClearInitialVerificationError={() => setInitialVerificationError(null)}
+          onContinueAsGuest={() => {
+            setGuestMode(true);
+            setFirstLaunchPromptDone(true);
+            setShowAccountModal(false);
+            try {
+              localStorage.setItem('kahrabji_guest_mode_v1', '1');
+              localStorage.setItem('kahrabji_first_launch_auth_seen_v1', '1');
+            } catch {
+              // ignore
+            }
+          }}
           onVerificationChanged={(user, verified) => {
             setAuthUser(user);
             setEmailVerified(verified);
-            if (!user) {
+            if (user) {
+              setGuestMode(false);
+              setFirstLaunchPromptDone(true);
+              try {
+                localStorage.removeItem('kahrabji_guest_mode_v1');
+                localStorage.setItem('kahrabji_first_launch_auth_seen_v1', '1');
+              } catch {
+                // ignore
+              }
+            } else {
               verifiedCloudSyncUidRef.current = null;
               setSubscriptionRecord(null);
             }
@@ -5009,7 +5066,19 @@ export default function App() {
             setFavoriteSections(loadFavoriteSections());
             setFavoriteProjectIds(loadFavoriteProjectIds());
           }}
-          onClose={() => setShowAccountModal(false)}
+          onClose={() => {
+            setShowAccountModal(false);
+            if (!authUser && !firstLaunchPromptDone) {
+              setGuestMode(true);
+              setFirstLaunchPromptDone(true);
+              try {
+                localStorage.setItem('kahrabji_guest_mode_v1', '1');
+                localStorage.setItem('kahrabji_first_launch_auth_seen_v1', '1');
+              } catch {
+                // ignore
+              }
+            }
+          }}
         />
       )}
 
@@ -5064,7 +5133,7 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-5 text-center space-y-4 shadow-2xl"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-5 text-center space-y-4 shadow-2xl"
           >
             <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
               تأكيد الخروج من التطبيق؟
@@ -5119,6 +5188,16 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Homeowner-only Emergency Button visible in main interface */}
+      {activeRole === 'homeowner' && (
+        <HomeownerEmergencyButton
+          authUser={authUser}
+          defaultName={workshopSettings.ownerDisplayName}
+          defaultPhone={workshopSettings.ownerPhone}
+          defaultGovernorate={workshopSettings.governorate || 'بغداد'}
+        />
       )}
     </>
   );

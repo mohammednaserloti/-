@@ -31,13 +31,92 @@ export function usePinchZoom(
       const dist = Math.hypot(dx, dy);
       const ratio = dist / pinchRef.current.startDist;
       const next = Math.max(minZoom, Math.min(maxZoom, pinchRef.current.startZoom * ratio));
-      setZoom(Number(next.toFixed(2)));
+      setZoom(Number(next.toFixed(3)));
     }
   };
 
   const onTouchEnd = (e: React.TouchEvent) => {
     if (e.touches.length < 2) {
       pinchRef.current = null;
+    }
+  };
+
+  return { onTouchStart, onTouchMove, onTouchEnd };
+}
+
+interface PinchToPointState {
+  startDist: number;
+  startZoom: number;
+  worldX: number;
+  worldY: number;
+  rectLeft: number;
+  rectTop: number;
+}
+
+/**
+ * True zoom-to-point 2-finger pinch zoom & pan:
+ * keeps the exact world point that started between the two fingers pinned directly
+ * under the moving midpoint throughout the entire pinch gesture.
+ */
+export function usePinchZoomToPoint(
+  containerRef: React.RefObject<HTMLElement | null>,
+  zoom: number,
+  setZoom: React.Dispatch<React.SetStateAction<number>>,
+  pan: { x: number; y: number },
+  setPan: React.Dispatch<React.SetStateAction<{ x: number; y: number }>>,
+  minZoom = 0.25,
+  maxZoom = 2.4
+) {
+  const stateRef = useRef<PinchToPointState | null>(null);
+
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const rectLeft = rect?.left ?? 0;
+      const rectTop = rect?.top ?? 0;
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dx = t0.clientX - t1.clientX;
+      const dy = t0.clientY - t1.clientY;
+      const midX = (t0.clientX + t1.clientX) / 2 - rectLeft;
+      const midY = (t0.clientY + t1.clientY) / 2 - rectTop;
+      const safeZoom = Math.max(0.05, zoom);
+
+      stateRef.current = {
+        startDist: Math.max(10, Math.hypot(dx, dy)),
+        startZoom: zoom,
+        worldX: (midX - pan.x) / safeZoom,
+        worldY: (midY - pan.y) / safeZoom,
+        rectLeft,
+        rectTop,
+      };
+    }
+  };
+
+  const onTouchMove = (e: React.TouchEvent) => {
+    const s = stateRef.current;
+    if (e.touches.length === 2 && s) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dx = t0.clientX - t1.clientX;
+      const dy = t0.clientY - t1.clientY;
+      const dist = Math.hypot(dx, dy);
+      const midX = (t0.clientX + t1.clientX) / 2 - s.rectLeft;
+      const midY = (t0.clientY + t1.clientY) / 2 - s.rectTop;
+
+      const ratio = dist / s.startDist;
+      const nextZoom = Math.max(minZoom, Math.min(maxZoom, s.startZoom * ratio));
+      const nextPanX = midX - s.worldX * nextZoom;
+      const nextPanY = midY - s.worldY * nextZoom;
+
+      setZoom(Number(nextZoom.toFixed(3)));
+      setPan({ x: Math.round(nextPanX), y: Math.round(nextPanY) });
+    }
+  };
+
+  const onTouchEnd = (e: React.TouchEvent) => {
+    if (e.touches.length < 2) {
+      stateRef.current = null;
     }
   };
 
@@ -93,10 +172,12 @@ export function usePinchPanZoom(
 
       const ratio = dist / stateRef.current.startDist;
       const nextZoom = Math.max(minZoom, Math.min(maxZoom, stateRef.current.startZoom * ratio));
-      setZoom(Number(nextZoom.toFixed(2)));
+      const worldX = (stateRef.current.startMidX - stateRef.current.startPanX) / stateRef.current.startZoom;
+      const worldY = (stateRef.current.startMidY - stateRef.current.startPanY) / stateRef.current.startZoom;
+      setZoom(Number(nextZoom.toFixed(3)));
       setPan({
-        x: Math.round(stateRef.current.startPanX + (midX - stateRef.current.startMidX)),
-        y: Math.round(stateRef.current.startPanY + (midY - stateRef.current.startMidY)),
+        x: Math.round(midX - worldX * nextZoom),
+        y: Math.round(midY - worldY * nextZoom),
       });
     }
   };

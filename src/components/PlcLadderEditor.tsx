@@ -136,7 +136,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
           className={`relative h-15 flex items-center justify-center rounded-xl border border-dashed transition-colors cursor-pointer ${
             activeTool
               ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60'
-              : 'border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] hover:border-blue-500'
+              : 'border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:border-blue-500'
           }`}
         >
           <div
@@ -144,7 +144,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
               isLit && snapshot.isRunning ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
             }`}
           />
-          <span className="relative z-10 px-2 py-0.5 rounded bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-600 dark:text-slate-300">
+          <span className="relative z-10 px-2 py-0.5 rounded bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-600 dark:text-slate-300">
             {isOutput ? 'خرج' : activeTool ? '+ ضع هنا' : 'سلك'}
           </span>
         </div>
@@ -168,8 +168,8 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
             : activeGlow
             ? 'border-emerald-500 bg-emerald-100 dark:bg-emerald-950/70 shadow-xs'
             : isOutput
-            ? 'border-blue-300 dark:border-blue-700/70 bg-blue-50/70 dark:bg-[#191f28] hover:border-blue-500'
-            : 'border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] hover:border-blue-500'
+            ? 'border-blue-300 dark:border-blue-700/70 bg-blue-50/70 dark:bg-[#0c0c0f] hover:border-blue-500'
+            : 'border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] hover:border-blue-500'
         }`}
       >
         <div
@@ -223,7 +223,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
             if (isEditingThis) setEditing(null);
             onRemoveCell(rungId, zone, slotIndex);
           }}
-          className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:bg-red-100 dark:hover:bg-red-950 hover:border-red-500 text-slate-500 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-300 flex items-center justify-center shadow-xs cursor-pointer"
+          className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] hover:bg-red-100 dark:hover:bg-red-950 hover:border-red-500 text-slate-500 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-300 flex items-center justify-center shadow-xs cursor-pointer"
         >
           <X className="w-3 h-3" />
         </button>
@@ -242,7 +242,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
       : null;
 
   return (
-    <div className="relative flex flex-col h-full bg-[#eef5ff] dark:bg-[#181c22] overflow-hidden">
+    <div className="relative flex flex-col h-full bg-[#eef5ff] dark:bg-[#000000] overflow-hidden">
       {dropNotice && (
         <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950 border border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-bold shadow-lg">
           {dropNotice}
@@ -251,7 +251,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
 
       {/* Inline Cell Property Bar */}
       {editing && editingCell && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-white dark:bg-[#222831] border-b border-blue-200 dark:border-[#303947] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-white dark:bg-[#121215] border-b border-blue-200 dark:border-[#26262b] shrink-0">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm font-extrabold text-blue-700 dark:text-blue-300">
               تعديل العنصر:
@@ -309,7 +309,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
                       preset: Math.max(1, Number(e.target.value)),
                     })
                   }
-                  className="w-20 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-slate-100 font-mono-tech text-sm font-bold"
+                  className="w-20 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-slate-100 font-mono-tech text-sm font-bold"
                 />
               </label>
             )}
@@ -336,11 +336,11 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
             return (
               <div
                 key={rung.id}
-                className="bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-xs"
+                className="bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                    <span className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 text-xs sm:text-sm font-extrabold shrink-0">
+                    <span className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300 text-xs sm:text-sm font-extrabold shrink-0">
                       السطر {idx + 1}
                     </span>
                     <input
@@ -348,7 +348,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
                       value={rung.commentAr}
                       onChange={(e) => onUpdateRungComment(rung.id, e.target.value)}
                       placeholder="اكتب شرحاً بسيطاً لهذا السطر..."
-                      className="flex-1 text-sm font-semibold text-slate-800 dark:text-slate-100 bg-transparent border-b border-transparent hover:border-blue-300 dark:hover:border-[#303947] focus:border-blue-500 focus:outline-none py-1"
+                      className="flex-1 text-sm font-semibold text-slate-800 dark:text-slate-100 bg-transparent border-b border-transparent hover:border-blue-300 dark:hover:border-[#26262b] focus:border-blue-500 focus:outline-none py-1"
                     />
                   </div>
 
@@ -364,7 +364,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border cursor-pointer ${
                         hasBranch
                           ? 'bg-blue-600 border-blue-500 text-white'
-                          : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-[#2b3545]'
+                          : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-[#2b3545]'
                       }`}
                     >
                       <GitBranch className="w-4 h-4" />
@@ -466,7 +466,7 @@ export const PlcLadderEditor: React.FC<PlcLadderEditorProps> = ({
           <button
             type="button"
             onClick={onAddRung}
-            className="w-full py-3.5 px-4 rounded-2xl border-2 border-dashed border-blue-300 dark:border-[#303947] hover:border-blue-500 bg-white/80 dark:bg-[#222831]/80 hover:bg-blue-50 dark:hover:bg-[#2b3545] text-blue-700 dark:text-blue-300 font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full py-3.5 px-4 rounded-2xl border-2 border-dashed border-blue-300 dark:border-[#26262b] hover:border-blue-500 bg-white/80 dark:bg-[#121215]/80 hover:bg-blue-50 dark:hover:bg-[#2b3545] text-blue-700 dark:text-blue-300 font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>إضافة سطر برمجي جديد (Rung)</span>

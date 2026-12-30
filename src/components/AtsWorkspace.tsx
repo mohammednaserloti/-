@@ -8,7 +8,8 @@ import {
   DoorClosed,
   DoorOpen,
   Download,
-  FileText,
+  FileJson,
+  Image as ImageIcon,
   Info,
   Layers,
   Lock,
@@ -35,7 +36,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import jsPDF from 'jspdf';
 import {
   ATS_CATEGORIES,
   ATS_CATALOG,
@@ -53,6 +53,7 @@ import {
   migratePanelToAtsPayload,
 } from '../data/atsPresets';
 import { getElementFullInfo, type ElementFullInfo } from '../data/elementNames';
+import { InlineCalcInput } from './InlineCalcInput';
 import {
   advanceAtsStateMachine,
   runAtsSimulation,
@@ -74,9 +75,7 @@ import type { PanelSavedPayload } from '../types/panel';
 import type { InventoryProjectLine, InventoryProjectList } from '../types/inventory';
 import { useSubBackHandler } from '../utils/subBackRegistry';
 import {
-  openExternalShareText,
   shareOrDownloadDataUrl,
-  shareOrDownloadPdf,
   emitExportFeedback,
 } from '../utils/exportHelpers';
 import { AtsDeviceArtwork } from './AtsDeviceArtwork';
@@ -117,6 +116,9 @@ function nodesOverlap2D(
   const defA = ATS_CATALOG[typeA];
   const defB = ATS_CATALOG[typeB];
   if (!defA || !defB) return false;
+  const mountA = defA.mountZone === 'door' ? 'door' : 'plate';
+  const mountB = defB.mountZone === 'door' ? 'door' : 'plate';
+  if (mountA !== mountB) return false;
   return (
     Math.abs(ax - bx) < (defA.width + defB.width) / 2 + pad &&
     Math.abs(ay - by) < (defA.height + defB.height) / 2 + pad
@@ -270,13 +272,17 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
   const [selectedNodeScreenPos, setSelectedNodeScreenPos] = useState<{ x: number; y: number } | null>(null);
+  const [selectedWireScreenPos, setSelectedWireScreenPos] = useState<{ x: number; y: number } | null>(null);
 
   const [showLibrary, setShowLibrary] = useState(false);
-  const [libCategory, setLibCategory] = useState<AtsCategoryId>('ats');
+  const [libCategory, setLibCategory] = useState<'all' | AtsCategoryId>('all');
+  const libScrollRef = useRef<HTMLDivElement | null>(null);
   const [showErrors, setShowErrors] = useState(false);
   const [showShareMenu, setShowShareMenu] = useState(false);
-  const [showDownloadMenu, setShowDownloadMenu] = useState(false);
   const [showFaultMenu, setShowFaultMenu] = useState(false);
+  const prevFaultRef = useRef<AtsFaultInjectionType>(initial.config?.injectedFault ?? 'none');
+  const removedFaultWiresRef = useRef<AtsWire[]>([]);
+  const origLoadWattsRef = useRef<Record<string, number>>({});
   const [showBomModal, setShowBomModal] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [showSizeModal, setShowSizeModal] = useState(false);
@@ -414,7 +420,6 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         showLibrary ||
         showErrors ||
         showShareMenu ||
-        showDownloadMenu ||
         showFaultMenu ||
         showSizeModal ||
         showNodeSettings ||
@@ -431,7 +436,6 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
       if (detailsInfo) return setDetailsInfo(null);
       if (tooltip) return setTooltip(null);
       if (showShareMenu) return setShowShareMenu(false);
-      if (showDownloadMenu) return setShowDownloadMenu(false);
       if (showBomModal) return setShowBomModal(false);
       if (showTemplates) return setShowTemplates(false);
       if (showLibrary) return setShowLibrary(false);
@@ -529,12 +533,18 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
 
   const handleAddElement = (type: AtsNode['type']) => {
     const def = ATS_CATALOG[type];
+    if (def.mountZone === 'door' && doorOpen) {
+      showToast('أغلق باب اللوحة أولاً لإضافة عناصر الباب');
+      return;
+    }
     const plateHalfW = Math.max(0.85, (panelWidthCm * 0.055) / 2 - 0.42);
     const plateHalfH = Math.max(0.95, (panelHeightCm * 0.055) / 2 - 0.42);
     const count = nodes.filter((n) => n.type === type).length;
     const rawX = (Math.random() - 0.5) * Math.min(1.4, plateHalfW * 1.2);
     const yRatio =
-      def.mountZone === 'source_side'
+      def.mountZone === 'door'
+        ? 0.25
+        : def.mountZone === 'source_side'
         ? 0.72
         : def.mountZone === 'busbar_zone'
         ? -0.25
@@ -543,7 +553,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         : 0.22;
     const rawY = plateHalfH * yRatio;
     const pos = resolveNonOverlappingPos(type, rawX, rawY, nodes, panelWidthCm, panelHeightCm);
-    const node = createAtsNode(type, pos.x, pos.y, 0.08, count);
+    const node = createAtsNode(type, pos.x, pos.y, def.mountZone === 'door' ? 0.06 : 0.08, count);
     pushHistory();
     setNodes((prev) => [...prev, node]);
     setSelectedNodeId(null);
@@ -728,40 +738,10 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
       `مخطط ATS: ${titleAr}`,
       share ? 'share' : 'download'
     );
+    showToast(share ? 'تم تجهيز الصورة للمشاركة' : 'تم حفظ صورة المشروع بنجاح');
   };
 
-  const handleExportPdf = async (share: boolean) => {
-    const dataUrl = sceneRef.current?.capturePngDataUrl();
-    const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    pdf.setFontSize(14);
-    pdf.text(`Kahrabji ATS Report - ${titleAr}`, 14, 16);
-    if (customerName.trim()) {
-      pdf.setFontSize(10);
-      pdf.text(`Customer: ${customerName.trim()}`, 14, 23);
-    }
-    if (dataUrl) {
-      pdf.addImage(dataUrl, 'PNG', 14, 28, 268, 128);
-    }
-    pdf.setFontSize(10);
-    pdf.text(
-      `Elements: ${nodes.length} | Wires: ${wires.length} | Load: ${simResult.totalWatts}W / ${simResult.totalAmps}A | Issues: ${simResult.issues.length}`,
-      14,
-      166
-    );
-    await shareOrDownloadPdf(
-      pdf,
-      `ATS_${Date.now()}.pdf`,
-      `تقرير ATS: ${titleAr}`,
-      share ? 'share' : 'download'
-    );
-  };
-
-  const handleShareWhatsApp = async (target: 'whatsapp' | 'telegram') => {
-    const summary = `مشروع ATS: ${titleAr}${customerName ? `\nالزبون: ${customerName}` : ''}\nالعناصر: ${nodes.length} · الأسلاك: ${wires.length}\nالقدرة: ${simResult.totalWatts}W · التيار: ${simResult.totalAmps}A\nالأخطاء المكتشفة: ${simResult.issues.length}`;
-    await openExternalShareText(target, summary);
-  };
-
-  const handleBackupDownload = () => {
+  const handleShareProjectFile = async () => {
     const payload: AtsSavedPayload = {
       version: 2,
       titleAr,
@@ -775,15 +755,143 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
       showDinRails,
       showWiringDucts,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const fileName = `kahrabji_ats_${Date.now()}.json`;
+    const jsonStr = JSON.stringify(payload, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const file = new File([blob], fileName, { type: 'application/json' });
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [file] })
+    ) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: `مشروع ATS: ${titleAr}`,
+        });
+        showToast('تمت مشاركة ملف المشروع');
+        return;
+      } catch {
+        // User cancelled or share failed; fall back to download
+      }
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `kahrabji_ats_backup_${Date.now()}.json`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
-    emitExportFeedback({ phase: 'done', message: 'تم حفظ النسخة الاحتياطية' });
+    emitExportFeedback({ phase: 'done', message: 'تم حفظ ملف المشروع للمشاركة' });
+    showToast('تم تنزيل ملف المشروع (JSON)');
   };
+
+  const handleInjectFault = useCallback(
+    (nextFault: AtsFaultInjectionType) => {
+      const prevFault = prevFaultRef.current;
+      prevFaultRef.current = nextFault;
+      pushHistory();
+
+      // Step 1: Undo previous structural mutation before applying next fault
+      setWires((prev) => {
+        let updated = prev.filter((w) => w.id !== 'fault_short_wire');
+        if (removedFaultWiresRef.current.length > 0) {
+          const existingIds = new Set(updated.map((w) => w.id));
+          const toRestore = removedFaultWiresRef.current.filter((w) => !existingIds.has(w.id));
+          updated = [...updated, ...toRestore];
+          removedFaultWiresRef.current = [];
+        }
+
+        if (nextFault === 'short_circuit') {
+          const target = nodes.find(
+            (n) =>
+              ATS_CATALOG[n.type]?.category === 'ats' ||
+              n.type === 'rccb_4p' ||
+              n.type === 'rccb_2p' ||
+              n.type === 'mcb_2p'
+          );
+          if (target) {
+            const terms = getNodeTerminals(target);
+            const tL = terms.find((t) => t.role === 'L1');
+            const tN = terms.find((t) => t.role === 'N');
+            if (tL && tN) {
+              updated.push({
+                id: 'fault_short_wire',
+                fromNodeId: target.id,
+                fromTerminalId: tL.id,
+                toNodeId: target.id,
+                toTerminalId: tN.id,
+                mm2: 2.5,
+                lengthM: 0.5,
+                role: 'L1',
+                colorHex: '#ef4444',
+                routeMode: 'direct',
+              });
+            }
+          }
+        } else if (nextFault === 'phase_loss') {
+          const gridNode = nodes.find((n) => n.type === 'grid_source');
+          if (gridNode) {
+            const removed = updated.filter(
+              (w) =>
+                (w.fromNodeId === gridNode.id && w.fromTerminalId === 'L1') ||
+                (w.toNodeId === gridNode.id && w.toTerminalId === 'L1')
+            );
+            if (removed.length > 0) {
+              removedFaultWiresRef.current = removed;
+              updated = updated.filter((w) => !removed.some((r) => r.id === w.id));
+            }
+          }
+        }
+        return updated;
+      });
+
+      setNodes((prev) =>
+        prev.map((n) => {
+          const next = { ...n };
+          if (origLoadWattsRef.current[n.id] !== undefined) {
+            next.powerWatts = origLoadWattsRef.current[n.id];
+            delete origLoadWattsRef.current[n.id];
+          }
+          if (ATS_CATALOG[n.type]?.category === 'ats') {
+            if (prevFault === 'ats_fault' || prevFault === 'interlock_fail') {
+              next.closed = true;
+              next.tripped = false;
+              next.interlockEnabled = true;
+            }
+            if (nextFault === 'ats_fault') {
+              next.closed = false;
+              next.tripped = true;
+            } else if (nextFault === 'interlock_fail') {
+              next.interlockEnabled = false;
+            }
+          }
+          if (nextFault === 'overload' && ATS_CATALOG[n.type]?.category === 'loads' && typeof n.powerWatts === 'number') {
+            origLoadWattsRef.current[n.id] = n.powerWatts;
+            next.powerWatts = Math.round(n.powerWatts * 1.85);
+          }
+          return next;
+        })
+      );
+
+      setConfig((c) => ({ ...c, injectedFault: nextFault }));
+      if (nextFault !== 'none') {
+        setIsRunning(true);
+        const labels: Record<Exclude<AtsFaultInjectionType, 'none'>, string> = {
+          short_circuit: 'تم حقن سلك قصر فعلي بين L1 و N',
+          phase_loss: 'تم فصل سلك الطور L1 فعلياً من الوطنية',
+          overload: 'تم رفع سحب الحمل فعلياً إلى 185%',
+          ats_fault: 'تم تعطيل وفصل مفتاح التحويل ATS فعلياً',
+          interlock_fail: 'تم تعطيل التعشيق الميكانيكي (Interlock)',
+        };
+        showToast(labels[nextFault]);
+      } else if (prevFault !== 'none') {
+        showToast('تم إصلاح وإلغاء العطل المحقون');
+      }
+      setShowFaultMenu(false);
+    },
+    [nodes, pushHistory, showToast]
+  );
 
   const handleBackupRestore = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -821,7 +929,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
   return (
     <div
       dir="rtl"
-      className="relative flex-1 min-h-0 flex flex-col w-full bg-[#131821] text-white overflow-hidden select-none"
+      className="relative flex-1 min-h-0 flex flex-col w-full bg-slate-100 text-slate-900 dark:bg-[#131821] dark:text-white overflow-hidden select-none"
       onPointerDown={() => {
         if (tooltip) setTooltip(null);
       }}
@@ -838,7 +946,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
       {/* Single-Row RTL Icon Toolbar — Ordered right-to-left by importance & frequency */}
       <header
         dir="rtl"
-        className="relative z-20 shrink-0 flex flex-nowrap items-center justify-start gap-1 px-2 py-1.5 bg-[#0f172a] border-b border-slate-700/90 shadow-md overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="relative z-20 shrink-0 flex flex-nowrap items-center justify-start gap-1 px-2 py-1.5 bg-white dark:bg-[#0a0a0c] border-b border-slate-200 dark:border-zinc-800 shadow-md overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {/* 1. Back */}
         <button
@@ -846,19 +954,21 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={onBackHome}
           title="رجوع"
           aria-label="رجوع"
-          className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center shrink-0 cursor-pointer"
+          className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border border-slate-300 dark:border-zinc-700/80 text-slate-800 dark:text-white flex items-center justify-center shrink-0 cursor-pointer"
         >
           <ArrowRight className="w-4 h-4" />
         </button>
 
-        {/* 2. Elements Drawer */}
+        {/* 2. Elements Drawer (Section Color: Orange) */}
         <button
           type="button"
           onClick={() => setShowLibrary((v) => !v)}
           title="العناصر"
           aria-label="العناصر"
-          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
-            showLibrary ? 'bg-orange-600 text-white' : 'bg-orange-600/90 hover:bg-orange-500 text-white'
+          className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer ${
+            showLibrary
+              ? 'bg-orange-500 border-orange-400 text-white'
+              : 'bg-orange-600 hover:bg-orange-500 border-orange-500 text-white'
           }`}
         >
           <Plus className="w-4 h-4" />
@@ -871,7 +981,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           disabled={historyPast.length === 0}
           title="تراجع"
           aria-label="تراجع"
-          className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center shrink-0 cursor-pointer text-slate-200"
+          className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border border-slate-300 dark:border-zinc-700/80 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center shrink-0 cursor-pointer text-slate-800 dark:text-white"
         >
           <Undo2 className="w-4 h-4" />
         </button>
@@ -883,7 +993,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           disabled={historyFuture.length === 0}
           title="تقدم"
           aria-label="تقدم"
-          className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center shrink-0 cursor-pointer text-slate-200"
+          className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border border-slate-300 dark:border-zinc-700/80 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center shrink-0 cursor-pointer text-slate-800 dark:text-white"
         >
           <Redo2 className="w-4 h-4" />
         </button>
@@ -902,8 +1012,8 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           aria-label={orbitLocked ? 'تشغيل دوران 360°' : 'إيقاف دوران 360°'}
           className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer border ${
             orbitLocked
-              ? 'bg-amber-600 border-amber-400 text-white'
-              : 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-amber-300'
+              ? 'bg-orange-500 text-white border-orange-400'
+              : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border-slate-300 dark:border-zinc-700/80 text-slate-800 dark:text-white'
           }`}
         >
           {orbitLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
@@ -915,8 +1025,10 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={() => setIsRunning((r) => !r)}
           title={isRunning ? 'إيقاف المحاكاة' : 'تشغيل المحاكاة'}
           aria-label={isRunning ? 'إيقاف المحاكاة' : 'تشغيل المحاكاة'}
-          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
-            isRunning ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer border ${
+            isRunning
+              ? 'bg-emerald-600 text-white border-emerald-400'
+              : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border-slate-300 dark:border-zinc-700/80 text-slate-800 dark:text-white'
           }`}
         >
           {isRunning ? <Square className="w-4 h-4" /> : <Play className="w-4 h-4" />}
@@ -928,8 +1040,10 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={() => setShowGhostCompare((v) => !v)}
           title="توصيل تلقائي ذكي ومقارنة"
           aria-label="توصيل تلقائي ذكي ومقارنة"
-          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
-            showGhostCompare ? 'bg-indigo-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-indigo-300'
+          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer border ${
+            showGhostCompare
+              ? 'bg-sky-600 text-white border-sky-400'
+              : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border-slate-300 dark:border-zinc-700/80 text-slate-800 dark:text-white'
           }`}
         >
           <Sparkles className="w-4 h-4" />
@@ -941,8 +1055,10 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={() => setShowErrors((v) => !v)}
           title="الأخطاء والتشخيص"
           aria-label="الأخطاء والتشخيص"
-          className={`relative w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
-            criticalCount > 0 ? 'bg-red-600/90 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+          className={`relative w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer border ${
+            criticalCount > 0
+              ? 'bg-rose-600 text-white border-rose-400'
+              : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border-slate-300 dark:border-zinc-700/80 text-slate-800 dark:text-white'
           }`}
         >
           <AlertTriangle className="w-4 h-4" />
@@ -959,7 +1075,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={() => setShowTemplates(true)}
           title="القوالب"
           aria-label="القوالب"
-          className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center shrink-0 cursor-pointer text-violet-300"
+          className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border border-slate-300 dark:border-zinc-700/80 flex items-center justify-center shrink-0 cursor-pointer text-slate-800 dark:text-white"
         >
           <Layers className="w-4 h-4" />
         </button>
@@ -970,7 +1086,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={() => setShowBomModal(true)}
           title="الجرد والمواد"
           aria-label="الجرد والمواد"
-          className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center shrink-0 cursor-pointer text-emerald-400"
+          className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border border-slate-300 dark:border-zinc-700/80 flex items-center justify-center shrink-0 cursor-pointer text-slate-800 dark:text-white"
         >
           <PackageCheck className="w-4 h-4" />
         </button>
@@ -981,7 +1097,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={() => setShowSizeModal(true)}
           title="حجم اللوحة"
           aria-label="حجم اللوحة"
-          className="w-8 h-8 rounded-xl bg-orange-600/20 hover:bg-orange-600/35 border border-orange-500/60 flex items-center justify-center shrink-0 cursor-pointer text-orange-300"
+          className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border border-slate-300 dark:border-zinc-700/80 flex items-center justify-center shrink-0 cursor-pointer text-slate-800 dark:text-white"
         >
           <Maximize2 className="w-4 h-4" />
         </button>
@@ -994,8 +1110,8 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           aria-label={doorOpen ? 'إغلاق باب البورد' : 'فتح باب البورد'}
           className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer border ${
             doorOpen
-              ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
-              : 'bg-sky-600/85 border-sky-400 text-white hover:bg-sky-500'
+              ? 'bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border-slate-300 dark:border-zinc-700/80 text-slate-800 dark:text-white'
+              : 'bg-amber-500 text-slate-950 border-amber-400'
           }`}
         >
           {doorOpen ? <DoorOpen className="w-4 h-4" /> : <DoorClosed className="w-4 h-4" />}
@@ -1013,7 +1129,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           }}
           title="حذف الأسلاك"
           aria-label="حذف الأسلاك"
-          className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center shrink-0 cursor-pointer text-amber-300"
+          className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border border-slate-300 dark:border-zinc-700/80 flex items-center justify-center shrink-0 cursor-pointer text-slate-800 dark:text-white"
         >
           <RotateCcw className="w-4 h-4" />
         </button>
@@ -1024,45 +1140,28 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={() => setShowFaultMenu((v) => !v)}
           title="حقن أعطال للتدريب"
           aria-label="حقن أعطال للتدريب"
-          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
+          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer border ${
             config.injectedFault !== 'none'
-              ? 'bg-red-600 text-white'
-              : 'bg-slate-800 hover:bg-slate-700 text-amber-300'
+              ? 'bg-amber-500 text-slate-950 border-amber-400'
+              : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border-slate-300 dark:border-zinc-700/80 text-slate-800 dark:text-white'
           }`}
         >
           <Zap className="w-4 h-4" />
         </button>
 
-        {/* 15. Public Share (WhatsApp & Telegram) */}
+        {/* 15. Share Project (actual files + Download PNG inside) */}
         <button
           type="button"
-          onClick={() => {
-            setShowDownloadMenu(false);
-            setShowShareMenu((v) => !v);
-          }}
-          title="مشاركة المشروع"
-          aria-label="مشاركة المشروع"
-          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
-            showShareMenu ? 'bg-emerald-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-emerald-400'
+          onClick={() => setShowShareMenu((v) => !v)}
+          title="مشاركة وتنزيل المشروع"
+          aria-label="مشاركة وتنزيل المشروع"
+          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer border ${
+            showShareMenu
+              ? 'bg-blue-600 text-white border-blue-400'
+              : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border-slate-300 dark:border-zinc-700/80 text-slate-800 dark:text-white'
           }`}
         >
           <Share2 className="w-4 h-4" />
-        </button>
-
-        {/* 16. Download (PNG / PDF / Backup) */}
-        <button
-          type="button"
-          onClick={() => {
-            setShowShareMenu(false);
-            setShowDownloadMenu((v) => !v);
-          }}
-          title="تنزيل المشروع"
-          aria-label="تنزيل المشروع"
-          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
-            showDownloadMenu ? 'bg-blue-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-sky-300'
-          }`}
-        >
-          <Download className="w-4 h-4" />
         </button>
 
         {/* 17. Restore Backup */}
@@ -1071,7 +1170,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onClick={() => backupInputRef.current?.click()}
           title="استرجاع المشروع"
           aria-label="استرجاع المشروع"
-          className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center shrink-0 cursor-pointer text-slate-200"
+          className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#121215] dark:hover:bg-[#1e1e24] border border-slate-300 dark:border-zinc-700/80 flex items-center justify-center shrink-0 cursor-pointer text-slate-800 dark:text-white"
         >
           <Upload className="w-4 h-4" />
         </button>
@@ -1101,14 +1200,20 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           isDarkTheme={isDarkTheme}
           onSelectNode={(id) => {
             setSelectedNodeId(id);
-            if (id) setSelectedWireId(null);
-            else setSelectedNodeScreenPos(null);
+            if (id) {
+              setSelectedWireId(null);
+              setSelectedWireScreenPos(null);
+            } else {
+              setSelectedNodeScreenPos(null);
+            }
           }}
           onSelectWire={(id) => {
             setSelectedWireId(id);
             if (id) {
               setSelectedNodeId(null);
               setSelectedNodeScreenPos(null);
+            } else {
+              setSelectedWireScreenPos(null);
             }
           }}
           onMoveNode={handleMoveNode}
@@ -1116,11 +1221,12 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           onLongPressNode={handleLongPressNode3D}
           onToggleBreaker={handleToggleBreaker}
           onSelectedNodeScreenPos={setSelectedNodeScreenPos}
+          onSelectedWireScreenPos={setSelectedWireScreenPos}
         />
 
         {/* Active Toast */}
         {toastMsg && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-2xl bg-slate-900 border border-orange-500/70 text-xs font-extrabold text-orange-200 shadow-xl whitespace-nowrap">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-orange-500/70 text-xs font-extrabold text-orange-700 dark:text-orange-200 shadow-xl whitespace-nowrap">
             {toastMsg}
           </div>
         )}
@@ -1170,75 +1276,126 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Selected Wire Inspector (bottom-anchored so it NEVER blocks top toolbar) */}
-        {selectedWire && (
-          <div className="absolute bottom-2 inset-x-2 sm:inset-x-auto sm:left-3 sm:w-72 z-30 rounded-2xl bg-[#111827]/96 border border-sky-500/80 p-3 space-y-2 shadow-2xl text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-extrabold text-sky-300 flex items-center gap-1.5">
-                <span
-                  className="w-3 h-3 rounded-full inline-block border border-white/30"
-                  style={{ backgroundColor: selectedWire.colorHex ?? ATS_ROLE_COLORS[selectedWire.role] }}
-                />
-                {selectedWire.mm2} ملم² · {selectedWire.lengthM}م
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedWireId(null)}
-                title="إغلاق"
-                aria-label="إغلاق"
-                className="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            {/* Wire Color Swatches */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {WIRE_COLOR_SWATCHES.map((hex) => {
-                const active = (selectedWire.colorHex ?? ATS_ROLE_COLORS[selectedWire.role]) === hex;
-                return (
+        {/* Selected Wire Compact Floating Popup — positioned next to the tapped wire */}
+        {selectedWire && (() => {
+          const fromNode = nodes.find((n) => n.id === selectedWire.fromNodeId);
+          const toNode = nodes.find((n) => n.id === selectedWire.toNodeId);
+          const fromTerm = fromNode
+            ? getNodeTerminals(fromNode).find((t) => t.id === selectedWire.fromTerminalId)
+            : undefined;
+          const toTerm = toNode
+            ? getNodeTerminals(toNode).find((t) => t.id === selectedWire.toTerminalId)
+            : undefined;
+          const fromLabel = `${fromNode?.label || fromNode?.type || 'غير معروف'} (${fromTerm?.label || selectedWire.fromTerminalId})`;
+          const toLabel = `${toNode?.label || toNode?.type || 'غير معروف'} (${toTerm?.label || selectedWire.toTerminalId})`;
+
+          const vw = viewportRef.current?.clientWidth || 360;
+          const vh = viewportRef.current?.clientHeight || 520;
+          const cardW = 204;
+          const cardH = 186;
+          const anchorX = selectedWireScreenPos?.x ?? vw / 2;
+          const anchorY = selectedWireScreenPos?.y ?? vh / 2;
+          const placeAbove = anchorY > cardH + 24;
+          const topPx = placeAbove
+            ? Math.max(8, Math.min(vh - cardH - 8, anchorY - 12))
+            : Math.max(8, Math.min(vh - cardH - 8, anchorY + 12));
+          const leftPx = Math.max(8, Math.min(vw - cardW - 8, anchorX - cardW / 2));
+
+          return (
+            <div
+              style={{
+                left: `${leftPx}px`,
+                top: `${topPx}px`,
+                width: `${cardW}px`,
+                transform: placeAbove ? 'translateY(-100%)' : 'none',
+              }}
+              className="absolute z-30 rounded-xl bg-white/95 dark:bg-[#0b0b0e]/95 border border-slate-300 dark:border-zinc-600/90 p-2 space-y-1.5 shadow-2xl text-[10px]"
+            >
+              {/* Header: Wire specs + close */}
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1 truncate">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full inline-block border border-slate-400 dark:border-white/40 shrink-0"
+                    style={{ backgroundColor: selectedWire.colorHex ?? ATS_ROLE_COLORS[selectedWire.role] }}
+                  />
+                  {selectedWire.mm2} ملم² · {selectedWire.lengthM}م
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedWireId(null);
+                    setSelectedWireScreenPos(null);
+                  }}
+                  title="إغلاق"
+                  aria-label="إغلاق"
+                  className="w-5 h-5 rounded-md bg-slate-200 hover:bg-slate-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-800 dark:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+
+              {/* Connection Details: From -> To */}
+              <div className="rounded-lg bg-slate-100 dark:bg-zinc-900/95 border border-slate-200 dark:border-zinc-800 px-2 py-1 space-y-0.5 text-[9.5px] leading-tight">
+                <div className="flex items-center gap-1 text-slate-600 dark:text-zinc-300 truncate">
+                  <span className="text-slate-400 dark:text-zinc-500 shrink-0">من:</span>
+                  <span className="font-bold text-slate-900 dark:text-white truncate">{fromLabel}</span>
+                </div>
+                <div className="flex items-center gap-1 text-slate-600 dark:text-zinc-300 truncate">
+                  <span className="text-slate-400 dark:text-zinc-500 shrink-0">إلى:</span>
+                  <span className="font-bold text-slate-900 dark:text-white truncate">{toLabel}</span>
+                </div>
+              </div>
+
+              {/* Compact Wire Color Swatches */}
+              <div className="flex flex-wrap items-center gap-1">
+                {WIRE_COLOR_SWATCHES.map((hex) => {
+                  const active = (selectedWire.colorHex ?? ATS_ROLE_COLORS[selectedWire.role]) === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      title={hex}
+                      aria-label={`لون السلك ${hex}`}
+                      onClick={() => {
+                        pushHistory();
+                        setWires((prev) =>
+                          prev.map((w) => (w.id === selectedWire.id ? { ...w, colorHex: hex } : w))
+                        );
+                      }}
+                      style={{ backgroundColor: hex }}
+                      className={`w-4 h-4 rounded-full cursor-pointer border transition-transform ${
+                        active ? 'border-slate-900 dark:border-white scale-115 shadow' : 'border-slate-300 dark:border-zinc-700 hover:scale-105'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Compact Wire Sizes */}
+              <div className="flex flex-wrap gap-0.5">
+                {ATS_WIRE_SIZES.map((ws) => (
                   <button
-                    key={hex}
+                    key={ws.mm2}
                     type="button"
-                    title={hex}
-                    aria-label={`لون السلك ${hex}`}
                     onClick={() => {
                       pushHistory();
                       setWires((prev) =>
-                        prev.map((w) => (w.id === selectedWire.id ? { ...w, colorHex: hex } : w))
+                        prev.map((w) => (w.id === selectedWire.id ? { ...w, mm2: ws.mm2 } : w))
                       );
                     }}
-                    style={{ backgroundColor: hex }}
-                    className={`w-6 h-6 rounded-full cursor-pointer border-2 transition-transform ${
-                      active ? 'border-white scale-110 shadow' : 'border-slate-700 hover:scale-105'
+                    className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-mono-tech font-bold cursor-pointer ${
+                      selectedWire.mm2 === ws.mm2
+                        ? 'bg-orange-600 text-white'
+                        : 'bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700'
                     }`}
-                  />
-                );
-              })}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {ATS_WIRE_SIZES.map((ws) => (
-                <button
-                  key={ws.mm2}
-                  type="button"
-                  onClick={() => {
-                    pushHistory();
-                    setWires((prev) =>
-                      prev.map((w) => (w.id === selectedWire.id ? { ...w, mm2: ws.mm2 } : w))
-                    );
-                  }}
-                  className={`px-2 py-1 rounded-lg text-[10.5px] font-mono-tech font-bold cursor-pointer ${
-                    selectedWire.mm2 === ws.mm2
-                      ? 'bg-sky-600 text-white'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  {ws.mm2}
-                </button>
-              ))}
-            </div>
-            <div className="space-y-1">
-              <div className="text-[10px] text-slate-400">مسار السلك</div>
-              <div className="grid grid-cols-3 gap-1">
+                  >
+                    {ws.mm2}
+                  </button>
+                ))}
+              </div>
+
+              {/* Compact Route Mode + Actions */}
+              <div className="grid grid-cols-3 gap-0.5">
                 {(
                   [
                     { id: 'auto', label: 'تلقائي' },
@@ -1260,10 +1417,10 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                           prev.map((w) => (w.id === selectedWire.id ? { ...w, routeMode: rm.id } : w))
                         );
                       }}
-                      className={`py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                      className={`py-0.5 rounded-md text-[9px] font-bold cursor-pointer ${
                         active
                           ? 'bg-orange-600 text-white'
-                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          : 'bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700'
                       }`}
                     >
                       {rm.label}
@@ -1271,40 +1428,43 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                   );
                 })}
               </div>
+
+              <div className="flex items-center justify-end gap-1 pt-0.5">
+                <button
+                  type="button"
+                  title="فصل أحد الطرفين لإعادة الربط"
+                  aria-label="فصل أحد الطرفين"
+                  onClick={() => {
+                    const startNode = selectedWire.fromNodeId;
+                    const startTerm = selectedWire.fromTerminalId;
+                    pushHistory();
+                    setWires((prev) => prev.filter((w) => w.id !== selectedWire.id));
+                    setSelectedWireId(null);
+                    setSelectedWireScreenPos(null);
+                    setPendingWireFrom({ nodeId: startNode, terminalId: startTerm });
+                  }}
+                  className="w-6 h-6 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 border border-slate-300 dark:border-zinc-700 text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
+                >
+                  <Cable className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="حذف السلك"
+                  aria-label="حذف السلك"
+                  onClick={() => {
+                    pushHistory();
+                    setWires((prev) => prev.filter((w) => w.id !== selectedWire.id));
+                    setSelectedWireId(null);
+                    setSelectedWireScreenPos(null);
+                  }}
+                  className="w-6 h-6 rounded-lg bg-slate-200 hover:bg-red-600 hover:text-white dark:bg-zinc-800 dark:hover:bg-red-600 border border-slate-300 dark:border-zinc-700 text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
             </div>
-            <div className="flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                title="فصل أحد الطرفين لإعادة الربط"
-                aria-label="فصل أحد الطرفين"
-                onClick={() => {
-                  const startNode = selectedWire.fromNodeId;
-                  const startTerm = selectedWire.fromTerminalId;
-                  pushHistory();
-                  setWires((prev) => prev.filter((w) => w.id !== selectedWire.id));
-                  setSelectedWireId(null);
-                  setPendingWireFrom({ nodeId: startNode, terminalId: startTerm });
-                }}
-                className="w-8 h-8 rounded-xl bg-amber-600 hover:bg-amber-500 flex items-center justify-center cursor-pointer"
-              >
-                <Cable className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                title="حذف السلك"
-                aria-label="حذف السلك"
-                onClick={() => {
-                  pushHistory();
-                  setWires((prev) => prev.filter((w) => w.id !== selectedWire.id));
-                  setSelectedWireId(null);
-                }}
-                className="w-8 h-8 rounded-xl bg-red-600 hover:bg-red-500 flex items-center justify-center cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Selected Element Compact Floating Icon Bar — positioned directly ABOVE the element */}
         {selectedNode && !selectedWire && (() => {
@@ -1318,7 +1478,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
           return (
             <div
               style={{ left: `${clampedX}px`, top: `${clampedY}px`, transform: 'translate(-50%, -100%)' }}
-              className="absolute z-30 rounded-xl bg-[#111827]/95 border border-orange-500/80 p-1 flex items-center gap-1 shadow-xl"
+              className="absolute z-30 rounded-xl bg-white/95 dark:bg-[#111827]/95 border border-orange-500/80 p-1 flex items-center gap-1 shadow-xl"
             >
               <button
                 type="button"
@@ -1380,48 +1540,88 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         })()}
       </div>
 
-      {/* Side Slide-Over Element Library Drawer */}
+      {/* Narrow Dropdown Element Library anchored directly below the + button */}
       {showLibrary && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/45"
+          className="fixed inset-0 z-50 bg-slate-950/25"
           onClick={() => setShowLibrary(false)}
         >
           <aside
+            dir="rtl"
             onClick={(e) => e.stopPropagation()}
-            className="absolute inset-y-0 right-0 w-72 sm:w-80 bg-[#141a24] border-l border-orange-500/60 flex flex-col shadow-2xl overflow-hidden"
+            className="absolute top-12 right-2 w-56 sm:w-60 max-h-[70vh] h-[64vh] bg-white dark:bg-[#141a24] border border-orange-500/70 rounded-2xl flex flex-col min-h-0 shadow-2xl overflow-hidden animate-popover-in text-slate-900 dark:text-white"
           >
-            <div className="p-3 border-b border-slate-700 flex items-center justify-between">
-              <span className="text-sm font-extrabold text-orange-300">العناصر</span>
+            <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between shrink-0">
+              <span className="text-xs font-extrabold text-orange-700 dark:text-orange-300">
+                العناصر ({Object.values(ATS_CATALOG).filter((item) => libCategory === 'all' || item.category === libCategory).length})
+              </span>
               <button
                 type="button"
                 onClick={() => setShowLibrary(false)}
                 title="إغلاق"
                 aria-label="إغلاق"
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-white flex items-center justify-center cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="flex flex-wrap gap-1 p-2 border-b border-slate-800">
+            <div className="shrink-0 flex flex-nowrap overflow-x-auto no-scrollbar gap-1 px-2 py-1.5 border-b border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setLibCategory('all');
+                  if (libScrollRef.current) libScrollRef.current.scrollTop = 0;
+                }}
+                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold shrink-0 cursor-pointer ${
+                  libCategory === 'all'
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                الكل
+              </button>
               {ATS_CATEGORIES.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => setLibCategory(cat.id)}
-                  className={`px-2 py-1 rounded-lg text-[10.5px] font-extrabold shrink-0 cursor-pointer ${
+                  onClick={() => {
+                    setLibCategory(cat.id);
+                    if (libScrollRef.current) libScrollRef.current.scrollTop = 0;
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-extrabold shrink-0 cursor-pointer ${
                     libCategory === cat.id
                       ? 'bg-orange-600 text-white'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                   }`}
                 >
                   {cat.labelAr}
                 </button>
               ))}
             </div>
-            <div className="flex-1 overflow-y-auto p-2 grid grid-cols-2 gap-2">
+            {libCategory === 'door' && doorOpen && (
+              <div className="shrink-0 mx-2 mt-2 rounded-2xl border border-amber-400/70 bg-amber-50 dark:bg-amber-500/15 p-2.5 text-center space-y-1.5">
+                <p className="text-[10.5px] font-bold text-amber-900 dark:text-amber-200 leading-relaxed">
+                  تُضاف عناصر باب اللوحة عند إغلاقه فقط.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setDoorOpen(false)}
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-[10.5px] font-extrabold text-white cursor-pointer"
+                >
+                  <DoorClosed className="w-3 h-3" />
+                  <span>إغلاق باب اللوحة الآن</span>
+                </button>
+              </div>
+            )}
+            <div
+              ref={libScrollRef}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2 grid grid-cols-2 gap-1.5 content-start"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               {Object.values(ATS_CATALOG)
-                .filter((item) => item.category === libCategory)
+                .filter((item) => libCategory === 'all' || item.category === libCategory)
                 .map((item) => {
+                  const lockedDoorItem = item.mountZone === 'door' && doorOpen;
                   const lp = makeHandlers(() =>
                     getElementFullInfo(item.type, {
                       ratedAmps: item.defaultAmps,
@@ -1432,7 +1632,11 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                   return (
                     <div
                       key={item.type}
-                      className="relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-slate-900 border border-slate-700/80 hover:border-orange-500 text-center"
+                      className={`relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-slate-50 dark:bg-slate-900 border text-center ${
+                        lockedDoorItem
+                          ? 'border-slate-300 dark:border-slate-800 opacity-50'
+                          : 'border-slate-200 dark:border-slate-700/80 hover:border-orange-500'
+                      }`}
                     >
                       <button
                         type="button"
@@ -1448,12 +1652,15 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                       </button>
                       <button
                         type="button"
+                        disabled={lockedDoorItem}
                         {...lp}
                         onClick={() => {
                           if (wasLongPressed()) return;
                           handleAddElement(item.type);
                         }}
-                        className="w-full flex flex-col items-center gap-1 cursor-pointer active:scale-[0.98]"
+                        className={`w-full flex flex-col items-center gap-1 ${
+                          lockedDoorItem ? 'cursor-not-allowed' : 'cursor-pointer active:scale-[0.98]'
+                        }`}
                       >
                         <div className="w-full h-16 rounded-xl bg-white p-1 overflow-hidden">
                           <AtsDeviceArtwork
@@ -1463,8 +1670,8 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                           />
                         </div>
                         <div className="w-full min-w-0">
-                          <div className="text-[10.5px] font-extrabold text-white truncate">{item.nameAr}</div>
-                          <div className="text-[9.5px] font-mono-tech text-orange-300 truncate">{item.shortCode}</div>
+                          <div className="text-[10.5px] font-extrabold text-slate-900 dark:text-white truncate">{item.nameAr}</div>
+                          <div className="text-[9.5px] font-mono-tech text-orange-600 dark:text-orange-300 truncate">{item.shortCode}</div>
                         </div>
                       </button>
                     </div>
@@ -1483,14 +1690,14 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-3xl bg-[#1a2230] border border-orange-500/70 p-4 space-y-3 text-xs shadow-2xl"
+            className="w-full max-w-xs rounded-3xl bg-white dark:bg-[#1a2230] border border-orange-500/70 p-4 space-y-3 text-xs text-slate-900 dark:text-white shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-orange-300 truncate">{selectedNode.label}</span>
+              <span className="text-sm font-extrabold text-orange-600 dark:text-orange-300 truncate">{selectedNode.label}</span>
               <button
                 type="button"
                 onClick={() => setShowNodeSettings(false)}
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2049,7 +2256,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Share Popover (WhatsApp & Telegram) */}
+      {/* Share Popover (actual files + Download PNG merged inside — no PDF or Copy) */}
       {showShareMenu && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
@@ -2057,99 +2264,51 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-3xl bg-[#1a2230] border border-emerald-500/60 p-4 space-y-2.5 shadow-2xl"
+            className="w-full max-w-xs rounded-3xl bg-white dark:bg-[#1a2230] border border-emerald-500/60 p-4 space-y-2.5 text-slate-900 dark:text-white shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-emerald-300">مشاركة المشروع</span>
+              <span className="text-sm font-extrabold text-emerald-600 dark:text-emerald-300">مشاركة المشروع وتنزيله</span>
               <button
                 type="button"
                 onClick={() => setShowShareMenu(false)}
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-2">
               <button
                 type="button"
                 onClick={() => {
                   setShowShareMenu(false);
-                  void handleShareWhatsApp('whatsapp');
+                  void handleShareProjectFile();
                 }}
-                className="py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs flex flex-col items-center gap-1 cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Share2 className="w-4 h-4" />
-                <span>واتساب</span>
+                <FileJson className="w-4 h-4" />
+                <span>مشاركة المشروع كملف (JSON)</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setShowShareMenu(false);
-                  void handleShareWhatsApp('telegram');
+                  void handleExportPng(true);
                 }}
-                className="py-3 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs flex flex-col items-center gap-1 cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Share2 className="w-4 h-4" />
-                <span>تلغرام</span>
+                <ImageIcon className="w-4 h-4" />
+                <span>مشاركة اللوحة كصورة (PNG)</span>
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Download Popover (PNG / PDF / Backup) */}
-      {showDownloadMenu && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
-          onClick={() => setShowDownloadMenu(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-3xl bg-[#1a2230] border border-sky-500/60 p-4 space-y-2.5 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-sky-300">تنزيل المشروع</span>
-              <button
-                type="button"
-                onClick={() => setShowDownloadMenu(false)}
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => {
-                  setShowDownloadMenu(false);
+                  setShowShareMenu(false);
                   void handleExportPng(false);
                 }}
-                className="py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white font-bold text-[11px] flex flex-col items-center gap-1 cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Download className="w-4 h-4 text-sky-400" />
-                <span>صورة</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDownloadMenu(false);
-                  void handleExportPdf(false);
-                }}
-                className="py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white font-bold text-[11px] flex flex-col items-center gap-1 cursor-pointer"
-              >
-                <FileText className="w-4 h-4 text-rose-400" />
-                <span>PDF</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDownloadMenu(false);
-                  handleBackupDownload();
-                }}
-                className="py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white font-bold text-[11px] flex flex-col items-center gap-1 cursor-pointer"
-              >
-                <Save className="w-4 h-4 text-emerald-400" />
-                <span>نسخة</span>
+                <Download className="w-4 h-4 text-sky-500 dark:text-sky-400" />
+                <span>تنزيل المشروع كصورة</span>
               </button>
             </div>
           </div>
@@ -2164,14 +2323,14 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-[#1a2230] border border-orange-500/70 p-4 space-y-3.5 text-xs shadow-2xl"
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#1a2230] border border-orange-500/70 p-4 space-y-3.5 text-xs text-slate-900 dark:text-white shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-orange-300">أبعاد اللوحة والبليتة البرتقالية</span>
+              <span className="text-sm font-extrabold text-orange-600 dark:text-orange-300">أبعاد اللوحة والبليتة البرتقالية</span>
               <button
                 type="button"
                 onClick={() => setShowSizeModal(false)}
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2191,7 +2350,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                     className={`py-2.5 px-2 rounded-2xl font-extrabold border cursor-pointer ${
                       active
                         ? 'bg-orange-600 border-orange-400 text-white'
-                        : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-orange-500/70'
+                        : 'bg-slate-100 border-slate-300 text-slate-800 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200 hover:border-orange-500/70'
                     }`}
                   >
                     {p.labelAr}
@@ -2202,25 +2361,23 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
 
             <div className="grid grid-cols-2 gap-2.5">
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-400 block">العرض (سم)</span>
-                <input
-                  type="number"
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">العرض (سم)</span>
+                <InlineCalcInput
                   min={40}
                   max={110}
                   value={panelWidthCm}
-                  onChange={(e) => setPanelWidthCm(Math.max(40, Math.min(110, Number(e.target.value) || 60)))}
-                  className="w-full rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-center font-mono-tech font-bold text-white"
+                  onChangeValue={(v) => setPanelWidthCm(Math.max(40, Math.min(110, Number(v) || 60)))}
+                  inputClassName="rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 pr-2.5 py-1.5 text-center font-mono-tech font-bold text-slate-900 dark:text-white"
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-400 block">الارتفاع (سم)</span>
-                <input
-                  type="number"
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">الارتفاع (سم)</span>
+                <InlineCalcInput
                   min={50}
                   max={120}
                   value={panelHeightCm}
-                  onChange={(e) => setPanelHeightCm(Math.max(50, Math.min(120, Number(e.target.value) || 70)))}
-                  className="w-full rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-center font-mono-tech font-bold text-white"
+                  onChangeValue={(v) => setPanelHeightCm(Math.max(50, Math.min(120, Number(v) || 70)))}
+                  inputClassName="rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 pr-2.5 py-1.5 text-center font-mono-tech font-bold text-slate-900 dark:text-white"
                 />
               </label>
             </div>
@@ -2231,8 +2388,8 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                 onClick={() => setShowDinRails((v) => !v)}
                 className={`w-full py-2 px-3 rounded-xl flex items-center justify-between font-bold cursor-pointer border ${
                   showDinRails
-                    ? 'bg-emerald-700/30 border-emerald-500/60 text-emerald-200'
-                    : 'bg-slate-900 border-slate-700 text-slate-400'
+                    ? 'bg-emerald-50 border-emerald-500/60 text-emerald-700 dark:bg-emerald-700/30 dark:text-emerald-200'
+                    : 'bg-slate-100 border-slate-300 text-slate-500 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400'
                 }`}
               >
                 <span>سكك الجوزات (DIN Rails)</span>
@@ -2243,8 +2400,8 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                 onClick={() => setShowWiringDucts((v) => !v)}
                 className={`w-full py-2 px-3 rounded-xl flex items-center justify-between font-bold cursor-pointer border ${
                   showWiringDucts
-                    ? 'bg-sky-700/30 border-sky-500/60 text-sky-200'
-                    : 'bg-slate-900 border-slate-700 text-slate-400'
+                    ? 'bg-sky-50 border-sky-500/60 text-sky-700 dark:bg-sky-700/30 dark:text-sky-200'
+                    : 'bg-slate-100 border-slate-300 text-slate-500 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-400'
                 }`}
               >
                 <span>دكتات تنظيم الأسلاك (Trunking)</span>
@@ -2263,14 +2420,14 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-3xl bg-[#1a2230] border border-red-500/70 p-4 space-y-2.5 shadow-2xl"
+            className="w-full max-w-xs rounded-3xl bg-white dark:bg-[#1a2230] border border-red-500/70 p-4 space-y-2.5 text-slate-900 dark:text-white shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-red-300">حقن أعطال للتدريب</span>
+              <span className="text-sm font-extrabold text-red-600 dark:text-red-300">حقن أعطال للتدريب</span>
               <button
                 type="button"
                 onClick={() => setShowFaultMenu(false)}
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2288,15 +2445,11 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => {
-                  setConfig((c) => ({ ...c, injectedFault: f.id }));
-                  if (f.id !== 'none') setIsRunning(true);
-                  setShowFaultMenu(false);
-                }}
+                onClick={() => handleInjectFault(f.id)}
                 className={`w-full py-2.5 px-3 rounded-xl text-xs font-extrabold text-right cursor-pointer ${
                   config.injectedFault === f.id
                     ? 'bg-red-600 text-white'
-                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    : 'bg-slate-100 text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
                 {f.label}
@@ -2314,23 +2467,23 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[80vh] rounded-3xl bg-[#1a2230] border border-orange-500/60 flex flex-col overflow-hidden shadow-2xl"
+            className="w-full max-w-md max-h-[80vh] rounded-3xl bg-white dark:bg-[#1a2230] border border-orange-500/60 flex flex-col overflow-hidden text-slate-900 dark:text-white shadow-2xl"
           >
-            <div className="p-3 border-b border-slate-700 flex items-center justify-between">
-              <span className="text-sm font-extrabold text-orange-300">
+            <div className="p-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <span className="text-sm font-extrabold text-orange-600 dark:text-orange-300">
                 فحص الأخطاء ({simResult.issues.length})
               </span>
               <button
                 type="button"
                 onClick={() => setShowErrors(false)}
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-3 overflow-y-auto space-y-2">
+            <div className="p-3 flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-2">
               {simResult.issues.length === 0 ? (
-                <div className="text-center py-6 text-emerald-400 text-sm font-extrabold">
+                <div className="text-center py-6 text-emerald-600 dark:text-emerald-400 text-sm font-extrabold">
                   عاشت ايدك! الدائرة سليمة وما بيها أي خطأ.
                 </div>
               ) : (
@@ -2350,15 +2503,15 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                     }}
                     className={`w-full text-right p-3 rounded-2xl border space-y-1 cursor-pointer ${
                       issue.severity === 'critical'
-                        ? 'bg-red-950/50 border-red-500/70'
+                        ? 'bg-red-50 dark:bg-red-950/50 border-red-400 dark:border-red-500/70'
                         : issue.severity === 'warning'
-                        ? 'bg-amber-950/40 border-amber-500/60'
-                        : 'bg-slate-900 border-slate-700'
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-500/60'
+                        : 'bg-slate-100 dark:bg-slate-900 border-slate-300 dark:border-slate-700'
                     }`}
                   >
-                    <div className="text-xs font-extrabold text-white">{issue.titleAr}</div>
-                    <div className="text-[11px] text-slate-300">{issue.reasonAr}</div>
-                    <div className="text-[11px] font-bold text-emerald-300">الحل: {issue.fixAr}</div>
+                    <div className="text-xs font-extrabold text-slate-900 dark:text-white">{issue.titleAr}</div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">{issue.reasonAr}</div>
+                    <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">الحل: {issue.fixAr}</div>
                   </button>
                 ))
               )}
@@ -2375,13 +2528,13 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-3xl bg-[#1a2230] border border-red-500/70 p-4 space-y-3 text-center shadow-2xl"
+            className="w-full max-w-xs rounded-3xl bg-white dark:bg-[#1a2230] border border-red-500/70 p-4 space-y-3 text-center text-slate-900 dark:text-white shadow-2xl"
           >
-            <div className="w-11 h-11 rounded-2xl bg-red-600/20 text-red-400 flex items-center justify-center mx-auto">
+            <div className="w-11 h-11 rounded-2xl bg-red-100 dark:bg-red-600/20 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto">
               <RotateCcw className="w-5 h-5" />
             </div>
-            <div className="text-sm font-extrabold text-white">هل تريد حذف جميع الأسلاك؟</div>
-            <div className="text-[11px] text-slate-400">سيتم حذف ({wires.length}) سلك من اللوحة ويمكنك التراجع لاحقاً.</div>
+            <div className="text-sm font-extrabold text-slate-900 dark:text-white">هل تريد حذف جميع الأسلاك؟</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">سيتم حذف ({wires.length}) سلك من اللوحة ويمكنك التراجع لاحقاً.</div>
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
@@ -2400,7 +2553,7 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setShowClearWiresConfirm(false)}
-                className="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-extrabold text-xs cursor-pointer"
+                className="py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-extrabold text-xs cursor-pointer"
               >
                 إلغاء
               </button>
@@ -2417,14 +2570,14 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-[#1a2230] border border-orange-500/60 p-4 space-y-2.5 max-h-[82vh] overflow-y-auto shadow-2xl"
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#1a2230] border border-orange-500/60 p-4 space-y-2.5 max-h-[82vh] min-h-0 overflow-y-auto overscroll-contain touch-pan-y text-slate-900 dark:text-white shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-orange-300">القوالب الجاهزة واختبار الكهربائي</span>
+              <span className="text-sm font-extrabold text-orange-600 dark:text-orange-300">القوالب الجاهزة واختبار الكهربائي</span>
               <button
                 type="button"
                 onClick={() => setShowTemplates(false)}
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2448,13 +2601,13 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
                   setShowTemplates(false);
                   showToast(`تم فتح ${tpl.titleAr}`);
                 }}
-                className="w-full text-right p-3 rounded-2xl bg-slate-900 border border-slate-700 hover:border-orange-500 cursor-pointer space-y-0.5"
+                className="w-full text-right p-3 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-orange-500 cursor-pointer space-y-0.5"
               >
-                <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
-                  {tpl.isQuiz && <Trophy className="w-3.5 h-3.5 text-amber-400" />}
+                <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  {tpl.isQuiz && <Trophy className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />}
                   <span>{tpl.titleAr}</span>
                 </div>
-                <div className="text-[11px] text-slate-400">{tpl.subtitleAr}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">{tpl.subtitleAr}</div>
               </button>
             ))}
           </div>
@@ -2469,36 +2622,36 @@ export const AtsWorkspace: React.FC<AtsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[80vh] rounded-3xl bg-[#1a2230] border border-emerald-500/60 flex flex-col overflow-hidden shadow-2xl"
+            className="w-full max-w-md max-h-[80vh] rounded-3xl bg-white dark:bg-[#1a2230] border border-emerald-500/60 flex flex-col overflow-hidden text-slate-900 dark:text-white shadow-2xl"
           >
-            <div className="p-3 border-b border-slate-700 flex items-center justify-between">
-              <span className="text-sm font-extrabold text-emerald-300">قائمة المواد التلقائية</span>
+            <div className="p-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <span className="text-sm font-extrabold text-emerald-600 dark:text-emerald-300">قائمة المواد التلقائية</span>
               <button
                 type="button"
                 onClick={() => setShowBomModal(false)}
-                className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-3 overflow-y-auto space-y-1.5 text-xs">
+            <div className="p-3 flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-1.5 text-xs">
               {bomItems.map((item, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-slate-800"
+                  className="flex items-center justify-between p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
                 >
-                  <span className="font-bold text-white">{item.nameAr}</span>
-                  <span className="font-mono-tech font-extrabold text-emerald-400">
+                  <span className="font-bold text-slate-900 dark:text-white">{item.nameAr}</span>
+                  <span className="font-mono-tech font-extrabold text-emerald-600 dark:text-emerald-400">
                     {item.qty} {item.unitAr}
                   </span>
                 </div>
               ))}
             </div>
-            <div className="p-3 border-t border-slate-700">
+            <div className="p-3 border-t border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 onClick={handleTransferBomToInventory}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-extrabold text-xs cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer"
               >
                 نقل إلى جرد المواد
               </button>

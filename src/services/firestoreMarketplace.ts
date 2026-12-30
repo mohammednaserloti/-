@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -13,6 +14,8 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  DEFAULT_SUBSCRIPTION_PRICING,
+  isAlwaysFreeOwnerEmail,
   isServiceRequestExpired,
   SERVICE_REQUEST_TTL_MS,
   type CompanyInventoryItem,
@@ -21,7 +24,9 @@ import {
   type ElectricianRating,
   type FaultSubmission,
   type MarketListing,
+  type PhotoModerationStatus,
   type ServiceRequest,
+  type SubscriptionPricingConfig,
 } from '../types/roles';
 
 const LOCAL_COMPANY_INV_KEY = 'electrician_company_inventory_v1';
@@ -66,6 +71,20 @@ export async function upsertElectricianProfile(profile: ElectricianProfile): Pro
   if (!user || user.uid !== profile.uid) {
     throw new Error('يجب تسجيل الدخول لتعديل ملف الكهربائي');
   }
+  const hasAnyPhoto = Boolean(
+    profile.photoDataUrl ||
+      profile.logoDataUrl ||
+      profile.coverDataUrl ||
+      (profile.portfolioUrls && profile.portfolioUrls.length > 0)
+  );
+  const isAdminUser = isAlwaysFreeOwnerEmail(user.email);
+  const nextModeration: PhotoModerationStatus = !hasAnyPhoto
+    ? 'none'
+    : isAdminUser
+    ? 'approved'
+    : profile.photoModerationStatus === 'approved'
+    ? 'approved'
+    : 'pending';
   try {
     await setDoc(
       doc(db, 'electrician_profiles', profile.uid),
@@ -85,6 +104,7 @@ export async function upsertElectricianProfile(profile: ElectricianProfile): Pro
         logoDataUrl: (profile.logoDataUrl || '').slice(0, 220000),
         coverDataUrl: (profile.coverDataUrl || '').slice(0, 220000),
         portfolioUrls: (profile.portfolioUrls || []).slice(0, 6).map((u) => u.slice(0, 220000)),
+        photoModerationStatus: nextModeration,
         ratingAvg: Number(profile.ratingAvg) || 0,
         ratingCount: Number(profile.ratingCount) || 0,
         updatedAt: Date.now(),
@@ -98,7 +118,12 @@ export async function upsertElectricianProfile(profile: ElectricianProfile): Pro
 
 export async function adminUpdateElectricianFlags(
   uid: string,
-  updates: Partial<Pick<ElectricianProfile, 'isVerified' | 'subscriptionActive' | 'subscriptionExpiresAt'>>
+  updates: Partial<
+    Pick<
+      ElectricianProfile,
+      'isVerified' | 'subscriptionActive' | 'subscriptionExpiresAt' | 'photoModerationStatus'
+    >
+  >
 ): Promise<void> {
   try {
     await updateDoc(doc(db, 'electrician_profiles', uid), {
@@ -165,11 +190,12 @@ export async function listMarketListings(maxItems = 100): Promise<MarketListing[
     const q = query(
       collection(db, 'market_listings'),
       where('active', '==', true),
-      orderBy('updatedAt', 'desc'),
       limit(Math.min(100, maxItems))
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ ...(d.data() as MarketListing), id: d.id }));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as MarketListing), id: d.id }))
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'market_listings');
   }
@@ -196,6 +222,15 @@ export async function saveMarketListing(listing: MarketListing): Promise<void> {
   if (!user || user.uid !== listing.ownerUid) {
     throw new Error('غير مصرح بنشر هذا الإعلان');
   }
+  const hasPhoto = Boolean(listing.photoDataUrl);
+  const isAdminUser = isAlwaysFreeOwnerEmail(user.email);
+  const nextModeration: PhotoModerationStatus = !hasPhoto
+    ? 'none'
+    : isAdminUser
+    ? 'approved'
+    : listing.photoModerationStatus === 'approved'
+    ? 'approved'
+    : 'pending';
   try {
     await setDoc(doc(db, 'market_listings', listing.id), {
       ...listing,
@@ -207,12 +242,41 @@ export async function saveMarketListing(listing: MarketListing): Promise<void> {
       phone: listing.phone.trim().slice(0, 32),
       description: listing.description.trim().slice(0, 500),
       photoDataUrl: (listing.photoDataUrl || '').slice(0, 260000),
+      photoModerationStatus: nextModeration,
       priceIqd: Math.max(0, Math.min(999999999, Number(listing.priceIqd) || 0)),
       quantity: Math.max(0, Math.min(999999, Number(listing.quantity) || 0)),
       updatedAt: Date.now(),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `market_listings/${listing.id}`);
+  }
+}
+
+export async function listAllMarketListingsForAdmin(): Promise<MarketListing[]> {
+  try {
+    const q = query(
+      collection(db, 'market_listings'),
+      orderBy('updatedAt', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ ...(d.data() as MarketListing), id: d.id }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'market_listings');
+  }
+}
+
+export async function adminUpdateMarketPhotoStatus(
+  id: string,
+  photoModerationStatus: PhotoModerationStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'market_listings', id), {
+      photoModerationStatus,
+      updatedAt: Date.now(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `market_listings/${id}`);
   }
 }
 
@@ -484,3 +548,221 @@ export async function updateContentReportStatus(
     handleFirestoreError(err, OperationType.UPDATE, `content_reports/${id}`);
   }
 }
+
+/* ================= SUBSCRIPTION PRICING CONFIG ================= */
+
+export async function getSubscriptionPricingConfig(): Promise<SubscriptionPricingConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'app_config', 'subscription'));
+    if (!snap.exists()) return DEFAULT_SUBSCRIPTION_PRICING;
+    const data = snap.data() as Partial<SubscriptionPricingConfig>;
+    return {
+      electrician_pro:
+        typeof data.electrician_pro === 'number' && data.electrician_pro >= 0
+          ? Math.round(data.electrician_pro)
+          : DEFAULT_SUBSCRIPTION_PRICING.electrician_pro,
+      company_monthly:
+        typeof data.company_monthly === 'number' && data.company_monthly >= 0
+          ? Math.round(data.company_monthly)
+          : DEFAULT_SUBSCRIPTION_PRICING.company_monthly,
+      updatedAt: Number(data.updatedAt) || 0,
+    };
+  } catch {
+    return DEFAULT_SUBSCRIPTION_PRICING;
+  }
+}
+
+export async function adminSaveSubscriptionPricingConfig(cfg: {
+  electrician_pro: number;
+  company_monthly: number;
+}): Promise<SubscriptionPricingConfig> {
+  const clean: SubscriptionPricingConfig = {
+    electrician_pro: Math.max(0, Math.min(10000000, Math.round(Number(cfg.electrician_pro) || 0))),
+    company_monthly: Math.max(0, Math.min(10000000, Math.round(Number(cfg.company_monthly) || 0))),
+    updatedAt: Date.now(),
+  };
+  await setDoc(doc(db, 'app_config', 'subscription'), clean, { merge: true });
+  return clean;
+}
+
+/* ================= CHALLENGE LEADERBOARD ================= */
+
+export interface ChallengeLeaderboardEntry {
+  uid: string;
+  displayName: string;
+  governorate: string;
+  points: number;
+  monthlyPoints?: number;
+  monthKey?: string;
+  completedStages: number;
+  completedMissions?: number;
+  bestTimeRemainingSec: number;
+  rewardEligible?: boolean;
+  updatedAt: number;
+}
+
+export function getCurrentChallengeMonthKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export async function listChallengeLeaderboard(
+  maxItems = 50,
+  mode: 'monthly' | 'all' = 'monthly'
+): Promise<ChallengeLeaderboardEntry[]> {
+  const curMonth = getCurrentChallengeMonthKey();
+  try {
+    const q = query(
+      collection(db, 'challenge_leaderboard'),
+      orderBy('points', 'desc'),
+      limit(Math.min(100, maxItems))
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ ...(d.data() as ChallengeLeaderboardEntry), uid: d.id }))
+      .sort((a, b) => {
+        if (mode === 'monthly') {
+          const aMP = a.monthKey === curMonth ? (a.monthlyPoints ?? a.points ?? 0) : 0;
+          const bMP = b.monthKey === curMonth ? (b.monthlyPoints ?? b.points ?? 0) : 0;
+          if (bMP !== aMP) return bMP - aMP;
+        }
+        if (b.points !== a.points) return b.points - a.points;
+        if (b.completedStages !== a.completedStages) return b.completedStages - a.completedStages;
+        return (b.bestTimeRemainingSec || 0) - (a.bestTimeRemainingSec || 0);
+      });
+  } catch {
+    return [];
+  }
+}
+
+export async function upsertMyChallengeScore(entry: {
+  points: number;
+  monthlyPoints?: number;
+  monthKey?: string;
+  completedStages: number;
+  completedMissions?: number;
+  bestTimeRemainingSec: number;
+  rewardEligible?: boolean;
+  governorate?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const curMonth = entry.monthKey || getCurrentChallengeMonthKey();
+  try {
+    const docRef = doc(db, 'challenge_leaderboard', user.uid);
+    const existingSnap = await getDoc(docRef);
+    const prev = existingSnap.exists()
+      ? (existingSnap.data() as Partial<ChallengeLeaderboardEntry>)
+      : null;
+    const nextPoints = Math.max(prev?.points || 0, Math.round(entry.points));
+    const prevMonthlySameMonth = prev?.monthKey === curMonth ? (prev?.monthlyPoints || 0) : 0;
+    const nextMonthly = Math.max(prevMonthlySameMonth, Math.round(entry.monthlyPoints ?? entry.points));
+    const nextStages = Math.max(prev?.completedStages || 0, Math.round(entry.completedStages));
+    const nextMissions = Math.max(prev?.completedMissions || 0, Math.round(entry.completedMissions || 0));
+    const nextTime = Math.max(
+      prev?.bestTimeRemainingSec || 0,
+      Math.round(entry.bestTimeRemainingSec)
+    );
+    await setDoc(docRef, {
+      uid: user.uid,
+      displayName: (user.displayName || user.email?.split('@')[0] || 'كهربائي').trim().slice(0, 80),
+      governorate: (entry.governorate || prev?.governorate || 'بغداد').trim().slice(0, 40),
+      points: nextPoints,
+      monthlyPoints: nextMonthly,
+      monthKey: curMonth,
+      completedStages: nextStages,
+      completedMissions: nextMissions,
+      bestTimeRemainingSec: nextTime,
+      rewardEligible: Boolean(entry.rewardEligible || prev?.rewardEligible),
+      updatedAt: Date.now(),
+    });
+  } catch {
+    // non-fatal offline fallback
+  }
+}
+
+export interface SupportMessageItem {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderEmail?: string;
+  senderPhone?: string;
+  subject: string;
+  message: string;
+  status: 'open' | 'read';
+  createdAt: number;
+}
+
+export async function submitSupportMessage(input: {
+  subject: string;
+  message: string;
+  senderName?: string;
+  senderPhone?: string;
+}): Promise<SupportMessageItem> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('يرجى تسجيل الدخول أولاً لإرسال رسالة داخل التطبيق.');
+  }
+  const cleanSubject = input.subject.trim().slice(0, 100) || 'رسالة تواصل';
+  const cleanMessage = input.message.trim().slice(0, 1000);
+  if (cleanMessage.length < 3) {
+    throw new Error('اكتب نص الرسالة (3 أحرف على الأقل).');
+  }
+  const id = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const docData: SupportMessageItem = {
+    id,
+    senderUid: user.uid,
+    senderName: (input.senderName || user.displayName || user.email?.split('@')[0] || 'مستخدم')
+      .trim()
+      .slice(0, 80),
+    senderEmail: (user.email || '').trim().slice(0, 160),
+    senderPhone: (input.senderPhone || '').trim().slice(0, 32),
+    subject: cleanSubject,
+    message: cleanMessage,
+    status: 'open',
+    createdAt: Date.now(),
+  };
+  const path = `support_messages/${id}`;
+  try {
+    await setDoc(doc(db, 'support_messages', id), docData);
+    return docData;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function listSupportMessagesForAdmin(maxItems = 80): Promise<SupportMessageItem[]> {
+  const path = 'support_messages';
+  try {
+    const q = query(
+      collection(db, path),
+      orderBy('createdAt', 'desc'),
+      limit(Math.min(100, maxItems))
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ ...(d.data() as SupportMessageItem), id: d.id }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function markSupportMessageRead(id: string, status: 'open' | 'read'): Promise<void> {
+  const path = `support_messages/${id}`;
+  try {
+    await updateDoc(doc(db, 'support_messages', id), { status });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSupportMessage(id: string): Promise<void> {
+  const path = `support_messages/${id}`;
+  try {
+    await deleteDoc(doc(db, 'support_messages', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+

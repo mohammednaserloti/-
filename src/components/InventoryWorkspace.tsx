@@ -47,6 +47,15 @@ import { AppSelect } from './AppSelect';
 const INVENTORY_PROJECTS_KEY = 'electrician_inventory_projects_v1';
 const INVENTORY_FAV_PROJS_KEY = 'electrician_inventory_fav_projs_v1';
 const INVENTORY_CUSTOM_MATS_KEY = 'electrician_inventory_custom_mats_v1';
+const INVENTORY_PRESET_OVERRIDES_KEY = 'electrician_inventory_preset_overrides_v1';
+const INVENTORY_HIDDEN_PRESETS_KEY = 'electrician_inventory_hidden_presets_v1';
+const INVENTORY_CUSTOM_UNITS_KEY = 'electrician_inventory_custom_units_v1';
+
+interface PresetOverride {
+  name?: string;
+  unit?: InventoryUnit;
+  stage?: WorkStageId;
+}
 
 export type WorkStageId = 'ceiling' | 'wiring' | 'finishing';
 
@@ -216,6 +225,39 @@ function loadCustomMaterials(): StageMaterialPreset[] {
   }
 }
 
+function loadPresetOverrides(): Record<string, PresetOverride> {
+  try {
+    const raw = localStorage.getItem(INVENTORY_PRESET_OVERRIDES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadHiddenPresetIds(): string[] {
+  try {
+    const raw = localStorage.getItem(INVENTORY_HIDDEN_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadCustomUnits(): string[] {
+  try {
+    const raw = localStorage.getItem(INVENTORY_CUSTOM_UNITS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
   savedProjects,
   reloadNonce = 0,
@@ -226,9 +268,14 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
   const [projects, setProjects] = useState<InventoryProjectList[]>(loadInventoryProjects);
   const [favIds, setFavIds] = useState<string[]>(loadInventoryFavIds);
   const [customMats, setCustomMats] = useState<StageMaterialPreset[]>(loadCustomMaterials);
+  const [presetOverrides, setPresetOverrides] = useState<Record<string, PresetOverride>>(loadPresetOverrides);
+  const [hiddenPresetIds, setHiddenPresetIds] = useState<string[]>(loadHiddenPresetIds);
+  const [customUnits, setCustomUnits] = useState<string[]>(loadCustomUnits);
+  const [newUnitInput, setNewUnitInput] = useState('');
 
   const [screenMode, setScreenMode] = useState<'list' | 'editor'>('list');
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [draftProject, setDraftProject] = useState<InventoryProjectList | null>(null);
   const [activeStage, setActiveStage] = useState<WorkStageId>(() =>
     loadSectionFilterState<WorkStageId>('inventory_stage', 'ceiling')
   );
@@ -317,6 +364,30 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
   }, [customMats]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(INVENTORY_PRESET_OVERRIDES_KEY, JSON.stringify(presetOverrides));
+    } catch {
+      // ignore
+    }
+  }, [presetOverrides]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(INVENTORY_HIDDEN_PRESETS_KEY, JSON.stringify(hiddenPresetIds));
+    } catch {
+      // ignore
+    }
+  }, [hiddenPresetIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(INVENTORY_CUSTOM_UNITS_KEY, JSON.stringify(customUnits));
+    } catch {
+      // ignore
+    }
+  }, [customUnits]);
+
+  useEffect(() => {
     saveSectionFilterState('inventory_search', listSearch);
   }, [listSearch]);
 
@@ -346,10 +417,21 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
     onClearInitialProjectId?.();
   }, [initialProjectId, onClearInitialProjectId]);
 
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) ?? null,
-    [projects, activeProjectId]
-  );
+  const activeProject = useMemo(() => {
+    if (draftProject && draftProject.id === activeProjectId) return draftProject;
+    return projects.find((p) => p.id === activeProjectId) ?? null;
+  }, [projects, activeProjectId, draftProject]);
+
+  const updateActiveProject = (
+    updater: (p: InventoryProjectList) => InventoryProjectList
+  ) => {
+    if (!activeProjectId) return;
+    if (draftProject && draftProject.id === activeProjectId) {
+      setDraftProject((prev) => (prev ? updater(prev) : prev));
+    } else {
+      setProjects((prev) => prev.map((p) => (p.id === activeProjectId ? updater(p) : p)));
+    }
+  };
 
   const savedClientNames = useMemo(() => {
     const set = new Set<string>();
@@ -365,10 +447,54 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
     return Array.from(set);
   }, [savedProjects, projects, linkingId, showNewModal]);
 
-  const allMaterials = useMemo(
-    () => [...customMats, ...ELECTRICIAN_PRESET_MATERIALS],
-    [customMats]
-  );
+  const unitOptions = useMemo(() => {
+    const merged: { value: string; label: string }[] = [...UNIT_OPTIONS];
+    for (const u of customUnits) {
+      const clean = u.trim();
+      if (clean && !merged.some((o) => o.value === clean)) {
+        merged.push({ value: clean, label: clean });
+      }
+    }
+    return merged;
+  }, [customUnits]);
+
+  const handleAddCustomUnit = (onSelect?: (u: InventoryUnit) => void) => {
+    const clean = newUnitInput.trim();
+    if (!clean) return;
+    if (!unitOptions.some((o) => o.value === clean)) {
+      setCustomUnits((prev) => [...prev, clean]);
+    }
+    onSelect?.(clean as InventoryUnit);
+    setNewUnitInput('');
+    showToast(`تمت إضافة نوع «${clean}»`);
+  };
+
+  const allMaterials = useMemo(() => {
+    const hiddenSet = new Set(hiddenPresetIds);
+    const activePresets = ELECTRICIAN_PRESET_MATERIALS.filter(
+      (m) => !hiddenSet.has(m.id)
+    ).map((m) => {
+      const ov = presetOverrides[m.id];
+      if (!ov) return m;
+      const nextStage = ov.stage ?? m.stage;
+      const nextCat: InventoryCategoryId =
+        ov.stage && ov.stage !== m.stage
+          ? nextStage === 'ceiling'
+            ? 'pipes'
+            : nextStage === 'finishing'
+            ? 'points_switches'
+            : 'wires'
+          : m.category;
+      return {
+        ...m,
+        name: ov.name ?? m.name,
+        unit: ov.unit ?? m.unit,
+        stage: nextStage,
+        category: nextCat,
+      };
+    });
+    return [...customMats, ...activePresets];
+  }, [customMats, presetOverrides, hiddenPresetIds]);
 
   const drawerMaterials = useMemo(() => {
     const q = drawerSearch.trim().toLowerCase();
@@ -387,9 +513,16 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
     );
   }, [activeProject, activeStage]);
 
+  const projectContentFingerprint = (p: InventoryProjectList) =>
+    JSON.stringify({
+      projectName: p.projectName,
+      customerName: p.customerName ?? '',
+      lines: p.lines,
+    });
+
   const isEditorDirty = useMemo(() => {
     if (!activeProject || !editorSavedSnapshot) return false;
-    return JSON.stringify(activeProject) !== editorSavedSnapshot;
+    return projectContentFingerprint(activeProject) !== editorSavedSnapshot;
   }, [activeProject, editorSavedSnapshot]);
 
   const filteredProjects = useMemo(() => {
@@ -421,11 +554,32 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
   };
 
   const handleOpenFile = (proj: InventoryProjectList) => {
+    setDraftProject(null);
     setActiveProjectId(proj.id);
-    setEditorSavedSnapshot(JSON.stringify(proj));
+    setEditorSavedSnapshot(projectContentFingerprint(proj));
     setUndoStack([]);
     setActiveStage('ceiling');
     setShowDrawer(false);
+    setScreenMode('editor');
+  };
+
+  const handleCreateQuickInventory = () => {
+    const dateLabel = new Date().toLocaleDateString('ar-IQ');
+    const created: InventoryProjectList = {
+      id: `inv_proj_${Date.now()}`,
+      projectName: `جرد مواد - ${dateLabel}`,
+      wastePercent: 0,
+      lines: [],
+      updatedAt: new Date().toISOString(),
+    };
+    // Keep as unsaved draft — do NOT persist to projects unless user modifies and confirms saving
+    setDraftProject(created);
+    setActiveProjectId(created.id);
+    setEditorSavedSnapshot(projectContentFingerprint(created));
+    setUndoStack([]);
+    setActiveStage('ceiling');
+    setShowAddMatForm(false);
+    setShowDrawer(true);
     setScreenMode('editor');
   };
 
@@ -441,6 +595,10 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
     if (isEditorDirty) {
       setShowExitConfirm(true);
       return;
+    }
+    // No changes made — discard empty/unmodified draft without saving
+    if (draftProject && draftProject.id === activeProjectId) {
+      setDraftProject(null);
     }
     if (launchedFromExternalRef.current && onReturnToCaller) {
       launchedFromExternalRef.current = false;
@@ -498,13 +656,11 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
     if (!activeProject || undoStack.length === 0) return;
     const previous = undoStack[undoStack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === activeProject.id
-          ? { ...p, lines: previous, updatedAt: new Date().toISOString() }
-          : p
-      )
-    );
+    updateActiveProject((p) => ({
+      ...p,
+      lines: previous,
+      updatedAt: new Date().toISOString(),
+    }));
   };
 
   const toggleFav = (id: string) => {
@@ -564,97 +720,79 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
   const handleQuickAddMaterial = (mat: StageMaterialPreset) => {
     if (!activeProject) return;
     pushUndo(activeProject.lines);
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== activeProject.id) return p;
-        const existingIdx = p.lines.findIndex(
-          (l) => l.name === mat.name && getStageForCategory(l.category) === mat.stage
+    updateActiveProject((p) => {
+      const existingIdx = p.lines.findIndex(
+        (l) => l.name === mat.name && getStageForCategory(l.category) === mat.stage
+      );
+      let nextLines: InventoryProjectLine[];
+      if (existingIdx >= 0) {
+        nextLines = p.lines.map((l, idx) =>
+          idx === existingIdx
+            ? {
+                ...l,
+                baseQty: l.baseQty + 1,
+                finalQty: l.finalQty + 1,
+              }
+            : l
         );
-        let nextLines: InventoryProjectLine[];
-        if (existingIdx >= 0) {
-          nextLines = p.lines.map((l, idx) =>
-            idx === existingIdx
-              ? {
-                  ...l,
-                  baseQty: l.baseQty + 1,
-                  finalQty: l.finalQty + 1,
-                }
-              : l
-          );
-        } else {
-          nextLines = [
-            {
-              id: `line_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-              itemId: mat.id,
-              name: mat.name,
-              category: mat.category,
-              unit: mat.unit,
-              baseQty: 1,
-              wastePercentApplied: 0,
-              finalQty: 1,
-              disbursedQty: 0,
-              source: 'manual',
-            },
-            ...p.lines,
-          ];
-        }
-        return { ...p, lines: nextLines, updatedAt: new Date().toISOString() };
-      })
-    );
+      } else {
+        nextLines = [
+          {
+            id: `line_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            itemId: mat.id,
+            name: mat.name,
+            category: mat.category,
+            unit: mat.unit,
+            baseQty: 1,
+            wastePercentApplied: 0,
+            finalQty: 1,
+            disbursedQty: 0,
+            source: 'manual',
+          },
+          ...p.lines,
+        ];
+      }
+      return { ...p, lines: nextLines, updatedAt: new Date().toISOString() };
+    });
     showToast(`+1 ${mat.name}`);
   };
 
   const handleAdjustLineQty = (lineId: string, delta: number) => {
     if (!activeProject) return;
     pushUndo(activeProject.lines);
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== activeProject.id) return p;
-        return {
-          ...p,
-          updatedAt: new Date().toISOString(),
-          lines: p.lines.map((l) => {
-            if (l.id !== lineId) return l;
-            const nextQty = Math.max(1, l.finalQty + delta);
-            return { ...l, baseQty: nextQty, finalQty: nextQty };
-          }),
-        };
-      })
-    );
+    updateActiveProject((p) => ({
+      ...p,
+      updatedAt: new Date().toISOString(),
+      lines: p.lines.map((l) => {
+        if (l.id !== lineId) return l;
+        const nextQty = Math.max(1, l.finalQty + delta);
+        return { ...l, baseQty: nextQty, finalQty: nextQty };
+      }),
+    }));
   };
 
   const handleToggleLineDone = (lineId: string) => {
     if (!activeProject) return;
     pushUndo(activeProject.lines);
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== activeProject.id) return p;
-        return {
-          ...p,
-          updatedAt: new Date().toISOString(),
-          lines: p.lines.map((l) => {
-            if (l.id !== lineId) return l;
-            const isDone = l.disbursedQty >= l.finalQty;
-            return { ...l, disbursedQty: isDone ? 0 : l.finalQty };
-          }),
-        };
-      })
-    );
+    updateActiveProject((p) => ({
+      ...p,
+      updatedAt: new Date().toISOString(),
+      lines: p.lines.map((l) => {
+        if (l.id !== lineId) return l;
+        const isDone = l.disbursedQty >= l.finalQty;
+        return { ...l, disbursedQty: isDone ? 0 : l.finalQty };
+      }),
+    }));
   };
 
   const handleRemoveLine = (lineId: string) => {
     if (!activeProject) return;
     pushUndo(activeProject.lines);
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== activeProject.id) return p;
-        return {
-          ...p,
-          updatedAt: new Date().toISOString(),
-          lines: p.lines.filter((l) => l.id !== lineId),
-        };
-      })
-    );
+    updateActiveProject((p) => ({
+      ...p,
+      updatedAt: new Date().toISOString(),
+      lines: p.lines.filter((l) => l.id !== lineId),
+    }));
   };
 
   const handleOpenEditLine = (line: InventoryProjectLine) => {
@@ -678,29 +816,23 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
         ? 'points_switches'
         : 'wires';
     pushUndo(activeProject.lines);
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === activeProject.id
+    updateActiveProject((p) => ({
+      ...p,
+      updatedAt: new Date().toISOString(),
+      lines: p.lines.map((l) =>
+        l.id === editingLine.id
           ? {
-              ...p,
-              updatedAt: new Date().toISOString(),
-              lines: p.lines.map((l) =>
-                l.id === editingLine.id
-                  ? {
-                      ...l,
-                      name: cleanName,
-                      unit: editLineUnit,
-                      baseQty: qty,
-                      finalQty: qty,
-                      category:
-                        getStageForCategory(l.category) === editLineStage ? l.category : cat,
-                    }
-                  : l
-              ),
+              ...l,
+              name: cleanName,
+              unit: editLineUnit,
+              baseQty: qty,
+              finalQty: qty,
+              category:
+                getStageForCategory(l.category) === editLineStage ? l.category : cat,
             }
-          : p
-      )
-    );
+          : l
+      ),
+    }));
     setEditingLine(null);
     showToast('تم تعديل المادة');
   };
@@ -712,17 +844,25 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
     const cat: InventoryCategoryId =
       matStage === 'ceiling' ? 'pipes' : matStage === 'finishing' ? 'points_switches' : 'wires';
     if (editingCustomMatId) {
-      setCustomMats((prev) =>
-        prev.map((m) =>
-          m.id === editingCustomMatId
-            ? { ...m, name: clean, unit: matUnit, stage: matStage, category: cat }
-            : m
-        )
-      );
+      const isCustom = customMats.some((m) => m.id === editingCustomMatId);
+      if (isCustom) {
+        setCustomMats((prev) =>
+          prev.map((m) =>
+            m.id === editingCustomMatId
+              ? { ...m, name: clean, unit: matUnit, stage: matStage, category: cat }
+              : m
+          )
+        );
+      } else {
+        setPresetOverrides((prev) => ({
+          ...prev,
+          [editingCustomMatId]: { name: clean, unit: matUnit, stage: matStage },
+        }));
+      }
       setEditingCustomMatId(null);
       setMatName('');
       setShowAddMatForm(false);
-      showToast('تم تعديل المادة المخصصة');
+      showToast('تم تعديل المادة بنجاح');
       return;
     }
     const created: StageMaterialPreset = {
@@ -740,7 +880,12 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
   };
 
   const handleDeleteCustomMat = (matId: string) => {
-    setCustomMats((prev) => prev.filter((m) => m.id !== matId));
+    const isCustom = customMats.some((m) => m.id === matId);
+    if (isCustom) {
+      setCustomMats((prev) => prev.filter((m) => m.id !== matId));
+    } else {
+      setHiddenPresetIds((prev) => (prev.includes(matId) ? prev : [...prev, matId]));
+    }
     showToast('تم حذف المادة من القائمة');
   };
 
@@ -763,17 +908,11 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
       disbursedQty: 0,
       source: s.source,
     }));
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === activeProject.id
-          ? {
-              ...p,
-              lines: [...added, ...p.lines],
-              updatedAt: new Date().toISOString(),
-            }
-          : p
-      )
-    );
+    updateActiveProject((p) => ({
+      ...p,
+      lines: [...added, ...p.lines],
+      updatedAt: new Date().toISOString(),
+    }));
     showToast(`تم استيراد ${added.length} مادة بنجاح`);
   };
 
@@ -860,12 +999,12 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
       <div
         ref={listScrollRef}
         onScroll={(e) => saveSectionScroll('inventory_list', e.currentTarget.scrollTop)}
-        className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 overflow-y-auto"
+        className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100 overflow-y-auto"
       >
         <div className="max-w-2xl w-full mx-auto px-3 sm:px-5 py-4 pb-20 space-y-3">
           {/* Compact Single Row Search + (+) Add Customer */}
           <div className="flex items-center gap-2">
-            <div className="flex-1 flex items-center gap-2 px-3 h-10 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-xs">
+            <div className="flex-1 flex items-center gap-2 px-3 h-10 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] shadow-xs">
               <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
               <input
                 type="text"
@@ -886,14 +1025,9 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => {
-                setEditingListId(null);
-                setNewName('');
-                setNewCustomer('');
-                setShowNewModal(true);
-              }}
-              title="إضافة زبون / جرد جديد"
-              aria-label="إضافة زبون جديد"
+              onClick={handleCreateQuickInventory}
+              title="إنشاء جرد جديد"
+              aria-label="جرد جديد"
               className="w-10 h-10 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow-md shrink-0 cursor-pointer active:scale-95 transition-transform"
             >
               <Plus className="w-5 h-5" />
@@ -901,28 +1035,23 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
           </div>
 
           {filteredProjects.length === 0 ? (
-            <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3 shadow-sm">
+            <div className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-8 text-center space-y-3 shadow-sm">
               <Package className="w-11 h-11 text-blue-500/70 mx-auto" />
               <div className="space-y-1">
                 <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
                   ماكو ملفات جرد للزبائن بعد
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  اضغط على (+) لإضافة زبون وتجهيز مواد السقف والتمديدات والتشطيب بسرعة.
+                  اضغط على (+) لفتح واجهة الجرد وتجهيز مواد السقف والتمديدات والتشطيب بسرعة.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setEditingListId(null);
-                  setNewName('');
-                  setNewCustomer('');
-                  setShowNewModal(true);
-                }}
+                onClick={handleCreateQuickInventory}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>إضافة زبون جديد</span>
+                <span>بدء جرد جديد</span>
               </button>
             </div>
           ) : (
@@ -944,7 +1073,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   <div key={proj.id} className="space-y-1.5">
                     <div
                       onClick={() => handleOpenFile(proj)}
-                      className="rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] p-3.5 shadow-xs hover:border-blue-500/70 transition-colors cursor-pointer space-y-2"
+                      className="rounded-2xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] p-3.5 shadow-xs hover:border-blue-500/70 transition-colors cursor-pointer space-y-2"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
@@ -987,7 +1116,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                             className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer ${
                               isLinking || proj.customerName
                                 ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-400 text-blue-600 dark:text-blue-300'
-                                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-600 dark:text-slate-300'
+                                : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-600 dark:text-slate-300'
                             }`}
                           >
                             <Link2 className="w-3.5 h-3.5" />
@@ -1001,7 +1130,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                               setShowNewModal(true);
                             }}
                             title="تعديل الاسم"
-                            className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 flex items-center justify-center cursor-pointer"
+                            className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-600 dark:text-blue-400 flex items-center justify-center cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -1009,7 +1138,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                             type="button"
                             onClick={() => toggleFav(proj.id)}
                             title={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
-                            className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-[#2a323e] flex items-center justify-center cursor-pointer"
+                            className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-[#222226] flex items-center justify-center cursor-pointer"
                           >
                             <Star
                               className={`w-4 h-4 ${
@@ -1021,7 +1150,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                             type="button"
                             onClick={() => setDeleteTarget(proj)}
                             title="حذف الملف"
-                            className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center cursor-pointer"
+                            className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1031,7 +1160,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
 
                     {/* Inline Link Client Picker (with Add New Name!) */}
                     {isLinking && (
-                      <div className="rounded-2xl bg-white dark:bg-[#222831] border border-blue-300 dark:border-blue-500/50 p-3 shadow-lg space-y-2.5 animate-popover-in">
+                      <div className="rounded-2xl bg-white dark:bg-[#121215] border border-blue-300 dark:border-blue-500/50 p-3 shadow-lg space-y-2.5 animate-popover-in">
                         <div className="flex items-center justify-between text-xs font-extrabold text-slate-800 dark:text-slate-100">
                           <span>ربط «{proj.projectName}» باسم زبون</span>
                           <button
@@ -1055,7 +1184,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                                 className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                                   proj.customerName === cname
                                     ? 'bg-blue-600 border-blue-500 text-white'
-                                    : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-200'
+                                    : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-800 dark:text-slate-200'
                                 }`}
                               >
                                 {cname}
@@ -1063,7 +1192,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                             ))}
                           </div>
                         )}
-                        <div className="pt-2 border-t border-blue-200/70 dark:border-[#303947] space-y-1.5">
+                        <div className="pt-2 border-t border-blue-200/70 dark:border-[#26262b] space-y-1.5">
                           <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
                             {savedClientNames.length === 0
                               ? 'ماكو أسماء محفوظة — ضيف اسم جديد للربط بيه مباشرة:'
@@ -1081,7 +1210,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                                 }
                               }}
                               placeholder="اسم الزبون الجديد..."
-                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white"
                             />
                             <button
                               type="button"
@@ -1114,7 +1243,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             <form
               onClick={(e) => e.stopPropagation()}
               onSubmit={handleSaveNewOrEditFile}
-              className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl text-xs"
+              className="w-full max-w-sm bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl text-xs"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -1141,7 +1270,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="مثال: بيت أبو علي - الطابق الأول"
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-bold"
                 />
               </label>
 
@@ -1154,7 +1283,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   value={newCustomer}
                   onChange={(e) => setNewCustomer(e.target.value)}
                   placeholder="اكتب اسم زبون جديد أو اختار من جوه..."
-                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
+                  className="w-full px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-bold"
                 />
                 {savedClientNames.length > 0 && (
                   <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto pt-0.5">
@@ -1169,7 +1298,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
                           newCustomer === cname
                             ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                            : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                         }`}
                       >
                         {cname}
@@ -1197,7 +1326,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#222831] border border-red-200 dark:border-red-900/60 p-5 shadow-2xl space-y-4 text-right"
+              className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#121215] border border-red-200 dark:border-red-900/60 p-5 shadow-2xl space-y-4 text-right"
             >
               <div className="space-y-1">
                 <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
@@ -1218,7 +1347,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setDeleteTarget(null)}
-                  className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
                 >
                   إلغاء
                 </button>
@@ -1228,7 +1357,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
         )}
 
         {toastMsg && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl flex items-center gap-1.5">
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#121215] border border-blue-500/60 text-white text-xs font-bold shadow-2xl flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
             <span>{toastMsg}</span>
           </div>
@@ -1242,16 +1371,16 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
   const isFavActive = favIds.includes(activeProject.id);
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
+    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100">
       {/* Single-Row Icon-Only Toolbar */}
-      <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 overflow-x-auto no-scrollbar">
+      <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 bg-white/95 dark:bg-[#121215] border-b border-blue-200/80 dark:border-[#26262b] shrink-0 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={handleRequestExitEditor}
             title="رجوع لملفات الزبائن"
             aria-label="رجوع"
-            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] flex items-center justify-center cursor-pointer"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -1260,16 +1389,16 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             onClick={() => setShowDrawer((s) => !s)}
             title="إضافة مواد من القائمة الجانبية"
             aria-label="إضافة مواد"
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
+            className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer text-white ${
               showDrawer
-                ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
+                ? 'bg-blue-500 border-blue-400'
+                : 'bg-blue-600 hover:bg-blue-500 border-blue-500'
             }`}
           >
             {showDrawer ? (
               <PanelRightClose className="w-4 h-4" />
             ) : (
-              <ListPlus className="w-4 h-4" />
+              <Plus className="w-4 h-4" />
             )}
           </button>
           <button
@@ -1278,7 +1407,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             disabled={undoStack.length === 0}
             title="تراجع"
             aria-label="تراجع"
-            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-35 flex items-center justify-center cursor-pointer"
           >
             <Undo2 className="w-4 h-4" />
           </button>
@@ -1287,7 +1416,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             onClick={handleSmartImport}
             title="استيراد تلقائي من النقاط ومخطط السقف"
             aria-label="استيراد ذكي"
-            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-amber-600 dark:text-amber-400 flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] flex items-center justify-center cursor-pointer"
           >
             <Sparkles className="w-4 h-4" />
           </button>
@@ -1299,11 +1428,11 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             onClick={() => toggleFav(activeProject.id)}
             title={isFavActive ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
             aria-label="المفضلة"
-            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] flex items-center justify-center cursor-pointer"
           >
             <Star
               className={`w-4 h-4 ${
-                isFavActive ? 'text-amber-400 fill-amber-400' : 'text-slate-400'
+                isFavActive ? 'fill-current' : ''
               }`}
             />
           </button>
@@ -1313,7 +1442,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             disabled={activeProject.lines.length === 0}
             title="تنزيل PDF"
             aria-label="تنزيل PDF"
-            className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-40 flex items-center justify-center cursor-pointer"
           >
             <Download className="w-4 h-4" />
           </button>
@@ -1323,7 +1452,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
             disabled={activeProject.lines.length === 0}
             title="إرسال / مشاركة PDF"
             aria-label="إرسال PDF"
-            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 disabled:opacity-40 flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-40 flex items-center justify-center cursor-pointer"
           >
             <Share2 className="w-4 h-4" />
           </button>
@@ -1331,7 +1460,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
       </div>
 
       {/* Compact Project Name + 3 Work Stages Switcher */}
-      <div className="px-3 py-2 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/70 dark:border-[#303947] space-y-2 shrink-0">
+      <div className="px-3 py-2 bg-[#f4f8ff] dark:bg-[#0c0c0f] border-b border-blue-200/70 dark:border-[#26262b] space-y-2 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="font-display text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
             {activeProject.projectName}
@@ -1360,7 +1489,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                 className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold border cursor-pointer transition-colors truncate ${
                   active
                     ? 'bg-blue-600 border-blue-500 text-white shadow-xs'
-                    : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                    : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                 }`}
               >
                 {STAGE_META[sid].label} ({count})
@@ -1379,14 +1508,32 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
           />
         )}
 
-        {/* Compact Slide-Over Electrician Materials Drawer */}
+        {/* Compact Dropdown Materials List anchored directly below the + button (matching Points Calculator) */}
         {showDrawer && (
-          <aside className="fixed inset-y-0 right-0 lg:static lg:inset-auto z-50 lg:z-auto w-[min(74vw,258px)] lg:w-72 shrink-0 flex flex-col h-full bg-white dark:bg-[#222831] border-l border-blue-200 dark:border-[#303947] shadow-2xl lg:shadow-none">
-            <div className="px-2.5 py-2 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200 dark:border-[#303947] flex items-center justify-between gap-1.5 shrink-0">
+          <aside className="absolute top-1.5 right-2 max-h-[calc(100%-12px)] h-[72vh] rounded-2xl lg:rounded-none lg:static lg:top-auto lg:right-auto lg:max-h-none lg:h-full z-50 lg:z-auto flex w-[min(74vw,264px)] lg:w-64 xl:w-72 shrink-0 flex-col min-h-0 bg-white dark:bg-[#121215] border border-blue-300 lg:border-0 lg:border-l dark:border-[#3b4759] lg:dark:border-[#26262b] shadow-2xl lg:shadow-none overflow-hidden animate-popover-in lg:animate-none">
+            <div className="flex lg:hidden items-center justify-between px-2.5 py-2 bg-[#f4f8ff] dark:bg-[#0c0c0f] border-b border-blue-200/80 dark:border-[#26262b] shrink-0">
               <span className="text-[11px] font-extrabold text-blue-950 dark:text-blue-200 truncate">
-                المواد (اضغط للإضافة)
+                مواد الجرد ({drawerMaterials.length})
               </span>
-              <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddMatForm(false);
+                  setEditingCustomMatId(null);
+                  setShowDrawer(false);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>إغلاق</span>
+              </button>
+            </div>
+
+            <div className="p-2.5 border-b border-blue-200/80 dark:border-[#26262b] space-y-2 bg-[#f7faff] dark:bg-[#1c222b] shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                  المواد (اضغط للإضافة)
+                </h2>
                 <button
                   type="button"
                   onClick={() => {
@@ -1395,23 +1542,13 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                     setMatStage(activeStage);
                     setShowAddMatForm((s) => !s);
                   }}
-                  title="إضافة مادة مخصصة"
-                  aria-label="إضافة مادة مخصصة"
-                  className="w-7 h-7 rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center cursor-pointer shrink-0"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowDrawer(false)}
-                  className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer lg:hidden"
-                >
-                  <X className="w-3.5 h-3.5" />
+                  <span>مادة جديدة</span>
                 </button>
               </div>
-            </div>
 
-            <div className="p-2.5 border-b border-blue-200/70 dark:border-[#303947] space-y-2 shrink-0">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-blue-500 absolute right-2.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -1419,28 +1556,43 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   value={drawerSearch}
                   onChange={(e) => setDrawerSearch(e.target.value)}
                   placeholder="ابحث في المواد..."
-                  className="w-full pr-8 pl-2.5 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                  className="w-full pr-8 pl-2.5 py-1.5 rounded-xl bg-white dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
 
               {showAddMatForm && (
                 <form
                   onSubmit={handleAddCustomMat}
-                  className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2"
+                  className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2"
                 >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold text-blue-900 dark:text-blue-200">
+                      {editingCustomMatId ? 'تعديل المادة' : 'إضافة مادة جديدة'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddMatForm(false);
+                        setEditingCustomMatId(null);
+                      }}
+                      className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                   <input
                     type="text"
                     required
                     value={matName}
                     onChange={(e) => setMatName(e.target.value)}
                     placeholder="اسم المادة الجديدة..."
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <div className="grid grid-cols-2 gap-1.5">
                     <AppSelect
                       value={matUnit}
                       onChange={(val) => setMatUnit(val as InventoryUnit)}
-                      options={UNIT_OPTIONS}
+                      options={unitOptions}
                     />
                     <AppSelect
                       value={matStage}
@@ -1451,17 +1603,41 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                       }))}
                     />
                   </div>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={newUnitInput}
+                      onChange={(e) => setNewUnitInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomUnit((u) => setMatUnit(u));
+                        }
+                      }}
+                      placeholder="نوع وحدة جديد (مثل: كارتون)"
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-[11px] font-bold text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddCustomUnit((u) => setMatUnit(u))}
+                      disabled={!newUnitInput.trim()}
+                      title="إضافة نوع وحدة جديد"
+                      className="px-2 py-1 rounded-lg bg-blue-600/15 hover:bg-blue-600 hover:text-white disabled:opacity-40 text-blue-700 dark:text-blue-300 text-[11px] font-extrabold cursor-pointer shrink-0"
+                    >
+                      + نوع
+                    </button>
+                  </div>
                   <button
                     type="submit"
-                    className="w-full py-1.5 rounded-lg bg-blue-600 text-white text-xs font-extrabold cursor-pointer"
+                    className="w-full py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
                   >
-                    حفظ وإضافة للجرد
+                    {editingCustomMatId ? 'حفظ التعديل' : 'حفظ وإضافة للجرد'}
                   </button>
                 </form>
               )}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2 pb-20 space-y-1">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2 pb-16 space-y-1.5">
               {drawerMaterials.map((mat) => {
                 const existing = activeProject.lines.find(
                   (l) => l.name === mat.name && getStageForCategory(l.category) === mat.stage
@@ -1469,11 +1645,18 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                 return (
                   <div
                     key={mat.id}
-                    className="flex items-center gap-1 p-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 transition-all"
+                    className="flex items-center gap-1 p-2 rounded-xl bg-[#f8fbff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] hover:border-blue-500 transition-all"
                   >
                     <button
                       type="button"
-                      onClick={() => handleQuickAddMaterial(mat)}
+                      onClick={() => {
+                        if (showAddMatForm) {
+                          setShowAddMatForm(false);
+                          setEditingCustomMatId(null);
+                          return;
+                        }
+                        handleQuickAddMaterial(mat);
+                      }}
                       className="flex-1 min-w-0 flex items-center justify-between gap-1.5 text-right cursor-pointer"
                     >
                       <div className="min-w-0">
@@ -1494,32 +1677,30 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                         </span>
                       )}
                     </button>
-                    {mat.isCustom && (
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingCustomMatId(mat.id);
-                            setMatName(mat.name);
-                            setMatUnit(mat.unit);
-                            setMatStage(mat.stage);
-                            setShowAddMatForm(true);
-                          }}
-                          title="تعديل المادة"
-                          className="p-1 rounded-md text-slate-400 hover:text-blue-600 cursor-pointer"
-                        >
-                          <Edit3 className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCustomMat(mat.id)}
-                          title="حذف المادة"
-                          className="p-1 rounded-md text-slate-400 hover:text-red-500 cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCustomMatId(mat.id);
+                          setMatName(mat.name);
+                          setMatUnit(mat.unit);
+                          setMatStage(mat.stage);
+                          setShowAddMatForm(true);
+                        }}
+                        title="إعادة تسمية / تعديل المادة"
+                        className="p-1 rounded-md text-slate-400 hover:text-blue-600 cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCustomMat(mat.id)}
+                        title="حذف المادة من القائمة"
+                        className="p-1 rounded-md text-slate-400 hover:text-red-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1530,7 +1711,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
         {/* Active Stage Checklist */}
         <main className="flex-1 overflow-y-auto p-3 sm:p-4 pb-24 space-y-2.5">
           {activeStageLines.length === 0 ? (
-            <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3 shadow-sm">
+            <div className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-8 text-center space-y-3 shadow-sm">
               <Package className="w-10 h-10 text-blue-500/70 mx-auto" />
               <div className="text-sm font-extrabold text-slate-800 dark:text-slate-100">
                 ماكو مواد بمرحلة {STAGE_META[activeStage].shortLabel} بعد
@@ -1553,7 +1734,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   className={`rounded-2xl border p-3 flex items-center justify-between gap-2 transition-colors ${
                     isDone
                       ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-300 dark:border-emerald-700/70'
-                      : 'bg-white dark:bg-[#222831] border-blue-200/80 dark:border-[#303947]'
+                      : 'bg-white dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b]'
                   }`}
                 >
                   <button
@@ -1563,7 +1744,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                     className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer ${
                       isDone
                         ? 'bg-emerald-600 border-emerald-500 text-white'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-transparent'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-transparent'
                     }`}
                   >
                     <Check className="w-4 h-4" />
@@ -1588,7 +1769,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => handleAdjustLineQty(line.id, -1)}
-                      className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
+                      className="w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
@@ -1634,7 +1815,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] p-5 shadow-2xl space-y-4 text-right"
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] p-5 shadow-2xl space-y-4 text-right"
           >
             <div className="space-y-1">
               <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
@@ -1648,7 +1829,11 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setEditorSavedSnapshot(JSON.stringify(activeProject));
+                  if (draftProject && draftProject.id === activeProject.id) {
+                    setProjects((prev) => [draftProject, ...prev]);
+                    setDraftProject(null);
+                  }
+                  setEditorSavedSnapshot(projectContentFingerprint(activeProject));
                   setShowExitConfirm(false);
                   setScreenMode('list');
                   setActiveProjectId(null);
@@ -1661,11 +1846,26 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (editorSavedSnapshot) {
+                  if (draftProject && draftProject.id === activeProject.id) {
+                    setDraftProject(null);
+                  } else if (editorSavedSnapshot) {
                     try {
-                      const original = JSON.parse(editorSavedSnapshot) as InventoryProjectList;
+                      const originalSnap = JSON.parse(editorSavedSnapshot) as {
+                        projectName: string;
+                        customerName?: string;
+                        lines: InventoryProjectLine[];
+                      };
                       setProjects((prev) =>
-                        prev.map((p) => (p.id === original.id ? original : p))
+                        prev.map((p) =>
+                          p.id === activeProject.id
+                            ? {
+                                ...p,
+                                projectName: originalSnap.projectName,
+                                customerName: originalSnap.customerName || undefined,
+                                lines: originalSnap.lines,
+                              }
+                            : p
+                        )
                       );
                     } catch {
                       // ignore
@@ -1682,7 +1882,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setShowExitConfirm(false)}
-                className="w-full py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                className="w-full py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -1700,7 +1900,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveEditedLine}
-            className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] p-4 shadow-2xl space-y-3 text-right text-xs"
+            className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] p-4 shadow-2xl space-y-3 text-right text-xs"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -1721,7 +1921,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                 required
                 value={editLineName}
                 onChange={(e) => setEditLineName(e.target.value)}
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
+                className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-bold"
               />
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -1732,7 +1932,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   min={1}
                   value={editLineQty}
                   onChange={(e) => setEditLineQty(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech font-bold"
                 />
               </label>
               <div className="font-bold text-slate-700 dark:text-slate-300">
@@ -1741,7 +1941,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
                   <AppSelect
                     value={editLineUnit}
                     onChange={(val) => setEditLineUnit(val as InventoryUnit)}
-                    options={UNIT_OPTIONS}
+                    options={unitOptions}
                   />
                 </div>
               </div>
@@ -1782,7 +1982,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
       )}
 
       {toastMsg && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl flex items-center gap-1.5">
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#121215] border border-blue-500/60 text-white text-xs font-bold shadow-2xl flex items-center gap-1.5">
           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
           <span>{toastMsg}</span>
         </div>

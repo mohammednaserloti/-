@@ -23,7 +23,7 @@ export const PlcRealisticWiringView: React.FC<PlcRealisticWiringViewProps> = ({
   const counters = Object.values(snapshot.counters);
 
   return (
-    <div className="flex-1 h-full overflow-y-auto overflow-x-hidden bg-[#eef5ff] dark:bg-[#181c22] p-2.5 sm:p-4">
+    <div className="flex-1 h-full overflow-y-auto overflow-x-hidden bg-[#eef5ff] dark:bg-[#000000] p-2.5 sm:p-4">
       <div className="max-w-5xl mx-auto space-y-3">
         {/* Interactive Field Inputs Bar (Tap directly or wire down to PLC Terminals) */}
         <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
@@ -38,7 +38,7 @@ export const PlcRealisticWiringView: React.FC<PlcRealisticWiringViewProps> = ({
                 className={`rounded-2xl border-2 p-2 flex flex-col items-center gap-1.5 transition-all shadow-xs ${
                   isOn
                     ? 'bg-emerald-100/90 dark:bg-emerald-950/70 border-emerald-500'
-                    : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947]'
+                    : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b]'
                 }`}
               >
                 <div className="w-full flex items-center justify-between text-[10px] font-bold">
@@ -48,7 +48,7 @@ export const PlcRealisticWiringView: React.FC<PlcRealisticWiringViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onToggleInputMode(inp.address)}
-                    className="px-1.5 py-0.5 rounded bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 cursor-pointer"
+                    className="px-1.5 py-0.5 rounded bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300 cursor-pointer"
                   >
                     {isToggle ? 'ثابت' : 'لحظي'}
                   </button>
@@ -86,7 +86,7 @@ export const PlcRealisticWiringView: React.FC<PlcRealisticWiringViewProps> = ({
         </div>
 
         {/* Realistic Industrial PLC Hardware Wiring Schematic */}
-        <div className="rounded-2xl bg-white dark:bg-[#222831] border-2 border-blue-200 dark:border-[#303947] p-2 sm:p-3 shadow-md overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-[#121215] border-2 border-blue-200 dark:border-[#26262b] p-2 sm:p-3 shadow-md overflow-hidden">
           <svg viewBox="0 0 840 620" className="w-full h-auto select-none">
             <defs>
               <linearGradient id="plcBodyGrad" x1="0" y1="0" x2="0" y2="1">

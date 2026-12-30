@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { APP_NAME } from '../config/branding';
+import { APP_NAME, getBrandingFooterText } from '../config/branding';
 import {
   AlertCircle,
   ArrowRight,
@@ -34,7 +34,6 @@ import {
   getHeightMultiplier,
 } from '../data/pointsCatalog';
 import {
-  ATTRIBUTION_TEXT,
   PointCatalogItem,
   ProjectPointEntry,
 } from '../types/points';
@@ -51,6 +50,7 @@ import {
 } from '../utils/exportHelpers';
 import { useSubBackHandler } from '../utils/subBackRegistry';
 import { AppSelect } from './AppSelect';
+import { InlineCalcInput } from './InlineCalcInput';
 
 const CATALOG_STORAGE_KEY = 'electrician_points_catalog_v1';
 const PRICE_STORAGE_KEY = 'electrician_points_price_v1';
@@ -79,7 +79,7 @@ interface PointsCalculatorWorkspaceProps {
 export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps> = ({
   entries,
   onChangeEntries,
-  initialViewMode = 'saved_list',
+  initialViewMode = 'editor',
   launchNonce = 0,
   initialTitle,
   initialPointPrice,
@@ -727,7 +727,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 15px Readex Pro, Tahoma, Arial';
     ctx.textAlign = 'center';
-    ctx.fillText(ATTRIBUTION_TEXT, w / 2, h - 18);
+    ctx.fillText(getBrandingFooterText(), w / 2, h - 18);
 
     return canvas.toDataURL('image/png');
   };
@@ -775,7 +775,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
   // ================= VIEW 1: SAVED ACCOUNTS LIST ONLY + (+) NEW BUTTON =================
   if (screenMode === 'saved_list') {
     return (
-      <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 overflow-y-auto">
+      <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100 overflow-y-auto">
         <div className="max-w-2xl w-full mx-auto px-3 sm:px-5 py-4 pb-20 space-y-4">
           {/* Header with Prominent (+) Button */}
           <div className="flex items-center justify-between gap-3">
@@ -803,7 +803,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
           </div>
 
           {pointsSavedList.length === 0 ? (
-            <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-8 text-center space-y-3 shadow-sm">
+            <div className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-8 text-center space-y-3 shadow-sm">
               <FileText className="w-11 h-11 text-blue-500/70 mx-auto" />
               <div className="space-y-1">
                 <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
@@ -848,7 +848,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
 
                 return (
                   <div key={proj.id} className="space-y-1.5">
-                    <div className="relative overflow-hidden rounded-2xl border border-blue-200/80 dark:border-[#303947] bg-white dark:bg-[#222831] shadow-xs">
+                    <div className="relative overflow-hidden rounded-2xl border border-blue-200/80 dark:border-[#26262b] bg-white dark:bg-[#121215] shadow-xs">
                       {/* Swipe Reveal Layer */}
                       {offsetX !== 0 && (
                         <div
@@ -946,7 +946,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                           }
                           handleOpenSavedPoints(proj);
                         }}
-                        className="relative z-10 flex items-center justify-between gap-2.5 px-3.5 py-3 bg-white dark:bg-[#222831] cursor-pointer select-none"
+                        className="relative z-10 flex items-center justify-between gap-2.5 px-3.5 py-3 bg-white dark:bg-[#121215] cursor-pointer select-none"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
@@ -986,7 +986,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                             className={`flex items-center justify-center w-9 h-9 rounded-xl border cursor-pointer transition-colors ${
                               isLinking || proj.customerName
                                 ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-400 text-blue-600 dark:text-blue-300'
-                                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-600 dark:text-slate-300 hover:border-blue-500'
+                                : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-600 dark:text-slate-300 hover:border-blue-500'
                             }`}
                           >
                             <Link2 className="w-4 h-4" />
@@ -1001,7 +1001,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                             }}
                             title={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
                             aria-label={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
-                            className="flex items-center justify-center w-9 h-9 rounded-xl hover:bg-slate-100 dark:hover:bg-[#2a323e] cursor-pointer"
+                            className="flex items-center justify-center w-9 h-9 rounded-xl hover:bg-slate-100 dark:hover:bg-[#222226] cursor-pointer"
                           >
                             <Star
                               className={`w-4 h-4 ${
@@ -1015,7 +1015,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
 
                     {/* Inline Saved Client Picker Dropdown (with Add New Name!) */}
                     {isLinking && (
-                      <div className="rounded-2xl bg-white dark:bg-[#222831] border border-blue-300 dark:border-blue-500/50 p-3 shadow-lg space-y-2.5 animate-popover-in">
+                      <div className="rounded-2xl bg-white dark:bg-[#121215] border border-blue-300 dark:border-blue-500/50 p-3 shadow-lg space-y-2.5 animate-popover-in">
                         <div className="flex items-center justify-between text-xs font-extrabold text-slate-800 dark:text-slate-100">
                           <span>ربط «{proj.nameAr}» باسم زبون</span>
                           <button
@@ -1045,7 +1045,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                                   className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
                                     selected
                                       ? 'bg-blue-600 border-blue-500 text-white'
-                                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-200 hover:border-blue-500'
+                                      : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-800 dark:text-slate-200 hover:border-blue-500'
                                   }`}
                                 >
                                   {cname}
@@ -1054,7 +1054,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                             })}
                           </div>
                         )}
-                        <div className="pt-2 border-t border-blue-200/70 dark:border-[#303947] space-y-1.5">
+                        <div className="pt-2 border-t border-blue-200/70 dark:border-[#26262b] space-y-1.5">
                           <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
                             {savedClientNames.length === 0
                               ? 'ماكو أسماء محفوظة — ضيف اسم جديد للربط بيه مباشرة:'
@@ -1072,7 +1072,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                                 }
                               }}
                               placeholder="اسم الزبون الجديد..."
-                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white"
                             />
                             <button
                               type="button"
@@ -1095,7 +1095,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
 
         {/* Transient Undo Delete Toast Bar */}
         {deletedUndoItem && (
-          <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl">
+          <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-[#121215] border border-blue-500/60 text-white text-xs font-bold shadow-2xl">
             <span className="truncate max-w-[180px]">تم حذف «{deletedUndoItem.nameAr}»</span>
             <button
               type="button"
@@ -1114,18 +1114,18 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
 
   // ================= VIEW 2: POINTS STATEMENT EDITOR =================
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 print:h-auto print:overflow-visible print:bg-white print:text-slate-900">
+    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100 print:h-auto print:overflow-visible print:bg-white print:text-slate-900">
       {/* Single-Row Compact Icon-Only Top Toolbar */}
-      <div className="flex items-center justify-between gap-1 px-2 py-1 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 overflow-x-auto no-scrollbar print:hidden">
+      <div className="flex items-center justify-between gap-1 px-2 py-1 bg-white/95 dark:bg-[#121215] border-b border-blue-200/80 dark:border-[#26262b] shrink-0 overflow-x-auto no-scrollbar print:hidden">
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={handleRequestExitEditor}
             title="رجوع إلى المحفوظات"
             aria-label="رجوع إلى المحفوظات"
-            className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer shrink-0"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer shrink-0"
           >
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-4 h-4" />
           </button>
 
           <button
@@ -1133,26 +1133,18 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
             onClick={() => setShowCatalogDrawer((s) => !s)}
             title={showCatalogDrawer ? 'إخفاء قائمة البنود' : 'إظهار قائمة البنود'}
             aria-label={showCatalogDrawer ? 'إخفاء قائمة البنود' : 'إظهار قائمة البنود'}
-            className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg cursor-pointer shrink-0 border ${
+            className={`flex items-center justify-center w-8 h-8 rounded-xl cursor-pointer shrink-0 border text-white ${
               showCatalogDrawer
-                ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
+                ? 'bg-blue-500 border-blue-400'
+                : 'bg-blue-600 hover:bg-blue-500 border-blue-500'
             }`}
           >
             {showCatalogDrawer ? (
-              <PanelRightClose className="w-3.5 h-3.5" />
+              <PanelRightClose className="w-4 h-4" />
             ) : (
-              <ListPlus className="w-3.5 h-3.5" />
+              <Plus className="w-4 h-4" />
             )}
           </button>
-
-          <IconActionButton
-            size="sm"
-            icon={<FilePlus2 className="w-3.5 h-3.5" />}
-            label="حساب نقاط جديد"
-            variant="neutral"
-            onClick={handleNewPointsFile}
-          />
 
           <IconActionButton
             size="sm"
@@ -1203,27 +1195,26 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
       </div>
 
       {/* Compact Title / Price / Totals Summary Strip */}
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/70 dark:border-[#303947] shrink-0 print:hidden">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] border-b border-blue-200/70 dark:border-[#26262b] shrink-0 print:hidden">
         <input
           type="text"
           value={projectTitle}
           onChange={(e) => setProjectTitle(e.target.value)}
-          className="flex-1 min-w-0 px-2.5 py-1 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100"
+          className="flex-1 min-w-0 px-2.5 py-1 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100"
           placeholder="اسم الزبون / المشروع"
         />
-        <label
+        <div
           title="سعر النقطة الواحدة"
-          className="flex items-center gap-1 text-xs font-bold text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/35 px-2 py-1 rounded-xl border border-amber-300 dark:border-amber-800/70 shrink-0"
+          className="flex items-center gap-1 text-xs font-bold text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/35 px-1.5 py-0.5 rounded-xl border border-amber-300 dark:border-amber-800/70 shrink-0 w-28 sm:w-32"
         >
-          <input
-            type="number"
+          <InlineCalcInput
             min={0}
             step={250}
             value={pointPrice}
-            onChange={(e) => setPointPrice(Math.max(0, Number(e.target.value)))}
-            className="w-16 sm:w-20 px-1 py-0.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#191f28] font-mono-tech text-xs font-extrabold text-amber-700 dark:text-amber-300 text-center"
+            onChangeValue={(v) => setPointPrice(Math.max(0, Number(v) || 0))}
+            inputClassName="pr-2 py-0.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#0c0c0f] font-mono-tech text-xs font-extrabold text-amber-700 dark:text-amber-300 text-center"
           />
-        </label>
+        </div>
         <div className="flex items-center gap-1 text-xs font-mono-tech font-extrabold shrink-0">
           <span className="text-blue-700 dark:text-blue-300">{totals.totalPoints}ن</span>
           <span className="text-slate-400">·</span>
@@ -1242,32 +1233,35 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
             className="fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-[1px] lg:hidden print:hidden"
           />
         )}
-        {/* Right Column (RTL): Editable Points Catalog Side Drawer */}
+        {/* Right Column (RTL): Compact Dropdown Points List anchored directly below the + button (matching Inventory) */}
         {showCatalogDrawer && (
-          <aside className="fixed inset-y-0 right-0 lg:static lg:inset-auto z-50 lg:z-auto flex w-[min(92vw,390px)] lg:w-96 xl:w-[430px] shrink-0 flex-col h-full bg-white dark:bg-[#222831] border-l border-blue-200/80 dark:border-[#303947] shadow-2xl lg:shadow-none overflow-hidden print:hidden">
-            <div className="flex lg:hidden items-center justify-between px-3 py-2.5 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/80 dark:border-[#303947] shrink-0">
-              <span className="text-xs font-extrabold text-blue-950 dark:text-blue-200">
-                بنود النقاط الكهربائية ({catalog.length})
+          <aside className="absolute top-1.5 right-2 max-h-[calc(100%-12px)] h-[72vh] rounded-2xl lg:rounded-none lg:static lg:top-auto lg:right-auto lg:max-h-none lg:h-full z-50 lg:z-auto flex w-[min(74vw,264px)] lg:w-64 xl:w-72 shrink-0 flex-col min-h-0 bg-white dark:bg-[#121215] border border-blue-300 lg:border-0 lg:border-l dark:border-[#3b4759] lg:dark:border-[#26262b] shadow-2xl lg:shadow-none overflow-hidden print:hidden animate-popover-in lg:animate-none">
+            <div className="flex lg:hidden items-center justify-between px-2.5 py-2 bg-[#f4f8ff] dark:bg-[#0c0c0f] border-b border-blue-200/80 dark:border-[#26262b] shrink-0">
+              <span className="text-[11px] font-extrabold text-blue-950 dark:text-blue-200 truncate">
+                بنود النقاط ({catalog.length})
               </span>
               <button
                 type="button"
-                onClick={() => setShowCatalogDrawer(false)}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold cursor-pointer"
+                onClick={() => {
+                  setShowAddForm(false);
+                  setShowCatalogDrawer(false);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold cursor-pointer"
               >
-                <PanelRightOpen className="w-3.5 h-3.5" />
-                <span>عرض الكشف</span>
+                <X className="w-3.5 h-3.5" />
+                <span>إغلاق</span>
               </button>
             </div>
-            <div className="p-3.5 border-b border-blue-200/80 dark:border-[#303947] space-y-2.5 bg-[#f7faff] dark:bg-[#1c222b]">
+            <div className="p-2.5 border-b border-blue-200/80 dark:border-[#26262b] space-y-2 bg-[#f7faff] dark:bg-[#1c222b] shrink-0">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
-                  بنود النقاط (اضغط للإضافة المباشرة)
+                <h2 className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                  بنود النقاط (اضغط للإضافة)
                 </h2>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setShowAddForm((s) => !s)}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer shrink-0"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold cursor-pointer shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>بند جديد</span>
@@ -1276,7 +1270,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                     type="button"
                     title="إرجاع قائمة البنود الأصلية"
                     onClick={() => setCatalog(DEFAULT_POINTS_CATALOG)}
-                    className="p-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] hover:bg-blue-50 dark:hover:bg-[#2a323e] text-slate-700 dark:text-slate-300 cursor-pointer"
+                    className="p-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] hover:bg-blue-50 dark:hover:bg-[#222226] text-slate-700 dark:text-slate-300 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
@@ -1284,57 +1278,67 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
               </div>
 
               <div className="relative">
-                <Search className="w-4 h-4 text-blue-500 dark:text-blue-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ابحث بالاسم أو الرقم (مثلاً: سبلت، 55...)"
-                  className="w-full pr-9 pl-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#191f28] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="ابحث في البنود..."
+                  className="w-full pr-8 pl-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#0c0c0f] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
 
               {showAddForm && (
                 <form
                   onSubmit={handleAddCustomCatalogItem}
-                  className="p-3 rounded-2xl bg-blue-50/70 dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2"
+                  className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2"
                 >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold text-blue-900 dark:text-blue-200">
+                      إضافة بند جديد
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddForm(false)}
+                      className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                   <input
                     type="text"
                     required
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder="اسم البند الجديد"
-                    className="w-full px-3 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 text-xs sm:text-sm"
+                    className="w-full px-3 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 text-xs sm:text-sm"
                   />
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <input
-                      type="number"
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <InlineCalcInput
                       step="0.5"
                       min={0}
                       value={newPts}
-                      onChange={(e) => setNewPts(Number(e.target.value))}
+                      onChangeValue={(v) => setNewPts(Number(v) || 0)}
                       placeholder="النقاط"
-                      className="px-2 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
+                      inputClassName="pr-2 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
                     />
-                    <input
-                      type="number"
+                    <InlineCalcInput
                       step="0.5"
                       min={0}
                       value={newAltPts}
-                      onChange={(e) => setNewAltPts(e.target.value)}
+                      onChangeValue={setNewAltPts}
                       placeholder="خيار ثاني"
-                      className="px-2 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
-                    />
-                    <AppSelect
-                      value={newUnit}
-                      onChange={(val) => setNewUnit(val as 'count' | 'meter')}
-                      options={[
-                        { value: 'count', label: 'بالعدد' },
-                        { value: 'meter', label: 'بالمتر' },
-                      ]}
+                      inputClassName="pr-2 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
                     />
                   </div>
+                  <AppSelect
+                    value={newUnit}
+                    onChange={(val) => setNewUnit(val as 'count' | 'meter')}
+                    options={[
+                      { value: 'count', label: 'بالعدد' },
+                      { value: 'meter', label: 'بالمتر' },
+                    ]}
+                  />
                   <button
                     type="submit"
                     className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-bold cursor-pointer"
@@ -1345,7 +1349,10 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
               )}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 pb-16 space-y-2">
+            <div
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2.5 pb-12 space-y-1.5"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               {filteredCatalog.map((item) => {
                 const isEditing = editingCatalogId === item.id;
                 const isExpanded = expandedCatalogId === item.id;
@@ -1357,30 +1364,28 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                   return (
                     <div
                       key={item.id}
-                      className="p-3 rounded-2xl border-2 border-blue-500 bg-[#f4f8ff] dark:bg-[#191f28] space-y-2"
+                      className="p-3 rounded-2xl border-2 border-blue-500 bg-[#f4f8ff] dark:bg-[#0c0c0f] space-y-2"
                     >
                       <input
                         type="text"
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 text-xs sm:text-sm font-bold"
+                        className="w-full px-3 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 text-xs sm:text-sm font-bold"
                       />
                       <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="number"
+                        <InlineCalcInput
                           step="0.5"
                           value={editBasePts}
-                          onChange={(e) => setEditBasePts(e.target.value)}
+                          onChangeValue={setEditBasePts}
                           placeholder="النقاط (فارغ=اتفاق)"
-                          className="px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
+                          inputClassName="pr-2 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
                         />
-                        <input
-                          type="number"
+                        <InlineCalcInput
                           step="0.5"
                           value={editAltPts}
-                          onChange={(e) => setEditAltPts(e.target.value)}
+                          onChangeValue={setEditAltPts}
                           placeholder="الخيار بعد /"
-                          className="px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
+                          inputClassName="pr-2 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech text-xs"
                         />
                       </div>
                       <div className="flex gap-2">
@@ -1394,7 +1399,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                         <button
                           type="button"
                           onClick={() => setEditingCatalogId(null)}
-                          className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-[#222831] text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-[#121215] text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer"
                         >
                           إلغاء
                         </button>
@@ -1426,13 +1431,19 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                     className={`rounded-2xl border transition-colors ${
                       isExpanded
                         ? 'border-blue-500 bg-blue-50/70 dark:bg-[#1b2432] ring-1 ring-blue-400/50'
-                        : 'border-blue-200/80 dark:border-[#303947] bg-[#f8fbff] dark:bg-[#191f28] hover:border-blue-400 dark:hover:border-blue-500/60'
+                        : 'border-blue-200/80 dark:border-[#26262b] bg-[#f8fbff] dark:bg-[#0c0c0f] hover:border-blue-400 dark:hover:border-blue-500/60'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2 p-3">
                       <button
                         type="button"
-                        onClick={() => handleQuickAddCatalogItem(item)}
+                        onClick={() => {
+                          if (showAddForm) {
+                            setShowAddForm(false);
+                            return;
+                          }
+                          handleQuickAddCatalogItem(item);
+                        }}
                         className="flex-1 text-right cursor-pointer"
                       >
                         <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 leading-relaxed flex items-center gap-1.5 flex-wrap">
@@ -1467,7 +1478,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                           type="button"
                           onClick={() => startEditCatalogItem(item)}
                           title="تعديل البند أو نقاطه"
-                          className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-100/70 dark:hover:bg-[#2a323e] cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-100/70 dark:hover:bg-[#222226] cursor-pointer"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
@@ -1475,7 +1486,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                           type="button"
                           onClick={() => handleToggleExpandItem(item)}
                           title={isExpanded ? 'إخفاء الخيارات' : 'عرض الخيارات'}
-                          className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-blue-100/70 dark:hover:bg-[#2a323e] cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-blue-100/70 dark:hover:bg-[#222226] cursor-pointer"
                         >
                           {isExpanded ? (
                             <ChevronUp className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -1487,24 +1498,23 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                     </div>
 
                     {isExpanded && (
-                      <div className="px-3 pb-3 pt-2.5 border-t border-blue-200/80 dark:border-[#303947] space-y-3">
+                      <div className="px-3 pb-3 pt-2.5 border-t border-blue-200/80 dark:border-[#26262b] space-y-3">
                         {item.isAgreedByContract ? (
-                          <div className="p-2.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947]">
+                          <div className="p-2.5 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b]">
                             <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
                               المبلغ المتفق عليه:
                             </label>
-                            <input
-                              type="number"
+                            <InlineCalcInput
                               min={0}
                               step={1000}
                               value={draftAgreedAmt}
-                              onChange={(e) => setDraftAgreedAmt(Math.max(0, Number(e.target.value)))}
-                              className="w-full px-3 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-slate-100 font-mono-tech text-xs sm:text-sm font-bold"
+                              onChangeValue={(v) => setDraftAgreedAmt(Math.max(0, Number(v) || 0))}
+                              inputClassName="pr-3 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-slate-100 font-mono-tech text-xs sm:text-sm font-bold"
                             />
                           </div>
                         ) : (
                           item.altPoints !== undefined && (
-                            <div className="p-2.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947]">
+                            <div className="p-2.5 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b]">
                               <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
                                 اختار فئة النقاط:
                               </div>
@@ -1517,7 +1527,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                                   className={`py-2 rounded-xl text-xs font-mono-tech font-bold border cursor-pointer ${
                                     !useAlt
                                       ? 'bg-blue-600 border-blue-500 text-white shadow-xs'
-                                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                                      : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
                                   {item.basePoints} نقطة
@@ -1530,7 +1540,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                                   className={`py-2 rounded-xl text-xs font-mono-tech font-bold border cursor-pointer ${
                                     useAlt
                                       ? 'bg-blue-600 border-blue-500 text-white shadow-xs'
-                                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                                      : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
                                   {item.altPoints} نقطة (خيار)
@@ -1541,7 +1551,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                         )}
 
                         <div className="grid grid-cols-2 gap-2">
-                          <div className="p-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947]">
+                          <div className="p-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b]">
                             <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
                               {item.unit === 'meter' ? 'الأمتار (م)' : 'العدد'}
                             </label>
@@ -1549,7 +1559,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                               <button
                                 type="button"
                                 onClick={() => setDraftQty((q) => Math.max(0.5, q - 1))}
-                                className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 font-bold cursor-pointer"
+                                className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 font-bold cursor-pointer"
                               >
                                 -
                               </button>
@@ -1559,19 +1569,19 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                                 step="any"
                                 value={draftQty}
                                 onChange={(e) => setDraftQty(Math.max(0.5, Number(e.target.value)))}
-                                className="w-full min-w-0 px-1.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-center font-mono-tech text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100"
+                                className="w-full min-w-0 px-1.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-center font-mono-tech text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100"
                               />
                               <button
                                 type="button"
                                 onClick={() => setDraftQty((q) => q + 1)}
-                                className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 font-bold cursor-pointer"
+                                className="w-8 h-8 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 font-bold cursor-pointer"
                               >
                                 +
                               </button>
                             </div>
                           </div>
 
-                          <div className="p-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947]">
+                          <div className="p-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b]">
                             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                               الارتفاع ({draftMult > 1 ? `×${draftMult}` : 'عادي'})
                             </label>
@@ -1588,7 +1598,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                                   className={`flex-1 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
                                     getHeightMultiplier(draftHeight) === getHeightMultiplier(p.h)
                                       ? 'bg-blue-600 border-blue-500 text-white'
-                                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                                      : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
                                   {p.lbl}
@@ -1638,7 +1648,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
         )}
 
         {/* Center/Left Main Stage: Account Statement */}
-        <main className="flex flex-1 flex-col h-full bg-[#eef5ff] dark:bg-[#181c22] overflow-y-auto p-3 sm:p-5 pb-16 space-y-4 print:block print:h-auto print:overflow-visible print:bg-white print:text-slate-900 print:p-4">
+        <main className="flex flex-1 flex-col h-full bg-[#eef5ff] dark:bg-[#000000] overflow-y-auto p-3 sm:p-5 pb-16 space-y-4 print:block print:h-auto print:overflow-visible print:bg-white print:text-slate-900 print:p-4">
           {/* Print-only Header */}
           <div className="hidden print:block border-b-2 border-slate-900 pb-3 mb-4">
             <h1 className="text-xl font-extrabold text-slate-900">
@@ -1651,7 +1661,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
           </div>
 
           {entries.length === 0 ? (
-            <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-8 text-center space-y-2.5 shadow-sm">
+            <div className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-8 text-center space-y-2.5 shadow-sm">
               <FileText className="w-11 h-11 text-blue-500/70 mx-auto" />
               <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
                 كشف الحساب فارغ
@@ -1673,8 +1683,8 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                 </h3>
               </div>
 
-              <div className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl overflow-hidden shadow-sm print:bg-white print:border-slate-300">
-                <div className="grid grid-cols-[1fr_auto_auto_auto] gap-2 sm:gap-3 items-center px-3 sm:px-4 py-3 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200/80 dark:border-[#303947] text-xs font-extrabold text-slate-900 dark:text-slate-200 print:bg-slate-100 print:text-slate-900 print:border-slate-300">
+              <div className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl overflow-hidden shadow-sm print:bg-white print:border-slate-300">
+                <div className="grid grid-cols-[1fr_auto_auto_auto] gap-2 sm:gap-3 items-center px-3 sm:px-4 py-3 bg-[#f4f8ff] dark:bg-[#0c0c0f] border-b border-blue-200/80 dark:border-[#26262b] text-xs font-extrabold text-slate-900 dark:text-slate-200 print:bg-slate-100 print:text-slate-900 print:border-slate-300">
                   <div>اسم النقطة</div>
                   <div className="text-center min-w-[76px]">العدد</div>
                   <div className="text-left min-w-[82px]">السعر</div>
@@ -1713,7 +1723,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
                           <button
                             type="button"
                             onClick={() => adjustEntryQty(entry.id, -1)}
-                            className="w-6 h-6 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 font-extrabold text-xs flex items-center justify-center cursor-pointer"
+                            className="w-6 h-6 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 font-extrabold text-xs flex items-center justify-center cursor-pointer"
                           >
                             -
                           </button>
@@ -1764,7 +1774,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
           </section>
 
           <div className="hidden print:block text-center text-xs font-extrabold text-slate-900 pt-4 border-t border-slate-300">
-            {ATTRIBUTION_TEXT}
+            {getBrandingFooterText()}
           </div>
         </main>
       </div>
@@ -1776,7 +1786,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
           onClick={() => setShowExitConfirm(false)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] p-5 shadow-2xl space-y-4 text-right"
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] p-5 shadow-2xl space-y-4 text-right"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="space-y-1">
@@ -1836,7 +1846,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
               <button
                 type="button"
                 onClick={() => setShowExitConfirm(false)}
-                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#191f28] hover:bg-slate-200 dark:hover:bg-[#2a3340] border border-blue-200/70 dark:border-[#303947] text-slate-800 dark:text-slate-200 text-sm font-extrabold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] hover:bg-slate-200 dark:hover:bg-[#2a3340] border border-blue-200/70 dark:border-[#26262b] text-slate-800 dark:text-slate-200 text-sm font-extrabold cursor-pointer"
               >
                 بقاء
               </button>
@@ -1852,7 +1862,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
           onClick={() => setShowClearConfirm(false)}
         >
           <div
-            className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#222831] border border-red-200 dark:border-red-900/60 p-5 shadow-2xl space-y-4 text-right"
+            className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#121215] border border-red-200 dark:border-red-900/60 p-5 shadow-2xl space-y-4 text-right"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="space-y-1">
@@ -1874,7 +1884,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
               <button
                 type="button"
                 onClick={() => setShowClearConfirm(false)}
-                className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -1884,7 +1894,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
       )}
 
       {pointsStatusMsg && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-blue-500/60 text-white text-xs font-bold shadow-2xl">
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-[#121215] border border-blue-500/60 text-white text-xs font-bold shadow-2xl">
           {pointsStatusMsg}
         </div>
       )}

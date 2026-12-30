@@ -1,38 +1,123 @@
-export type ComponentType =
-  | 'source_1ph'
-  | 'source_3ph'
-  | 'mcb_1p'
-  | 'mcb_2p'
-  | 'mcb_3p'
-  | 'mccb_3p'
-  | 'rccb'
-  | 'rcbo_1p'
-  | 'voltage_protector'
+export type SwitchCatalogType =
+  | 'sw_1g_1w'
+  | 'sw_2g_1w'
+  | 'sw_3g_1w'
+  | 'sw_4g_1w'
+  | 'sw_1g_2w'
+  | 'sw_2g_2w'
+  | 'sw_3g_2w'
+  | 'sw_4g_2w'
+  | 'sw_fan_reg'
+  | 'sw_socket_13a'
+  | 'sw_dp_32a';
+
+export type LightPlusCatalogType =
+  | 'lp_01'
+  | 'lp_02'
+  | 'lp_03'
+  | 'lp_04'
+  | 'lp_05'
+  | 'lp_06'
+  | 'lp_07'
+  | 'lp_08'
+  | 'lp_09'
+  | 'lp_10'
+  | 'lp_11'
+  | 'lp_12'
+  | 'lp_13'
+  | 'lp_14'
+  | 'lp_15'
+  | 'lp_16'
+  | 'lp_17'
+  | 'lp_18'
+  | 'lp_19'
+  | 'lp_20'
+  | 'lp_21'
+  | 'lp_22'
+  | 'lp_23'
+  | 'lp_24'
+  | 'lp_25'
+  | 'lp_26'
+  | 'lp_27'
+  | 'lp_28'
+  | 'lp_29'
+  | 'lp_30'
+  | 'lp_31'
+  | 'lp_32'
+  | 'lp_33'
+  | 'lp_34'
+  | 'lp_35'
+  | 'lp_36'
+  | 'lp_37'
+  | 'lp_38'
+  | 'lp_39'
+  | 'lp_40'
+  | 'lp_41'
+  | 'lp_42'
+  | 'lp_43'
+  | 'lp_44'
+  | 'lp_45'
+  | 'lp_46'
+  | 'lp_47'
+  | 'lp_48'
+  | 'lp_49'
+  | 'lp_50'
+  | 'lp_51'
+  | 'lp_52'
+  | 'lp_53'
+  | 'lp_54'
+  | 'lp_55'
+  | 'lp_56'
+  | 'lp_57'
+  | 'lp_58'
+  | 'lp_59'
+  | 'lp_60'
+  | 'lp_61'
+  | 'lp_62'
+  | 'lp_63';
+
+export type ComponentType = SwitchCatalogType | LightPlusCatalogType;
+
+export type ComponentCategory =
+  | 'sources'
+  | 'protection'
+  | 'switches'
+  | 'control'
+  | 'loads'
+  | 'meters'
+  | 'panel'
+  | 'fire';
+
+export type InteractiveKind =
+  | 'none'
+  | 'power_supply_ac'
+  | 'power_supply_dc'
+  | 'breaker'
+  | 'rcd'
+  | 'gang_1w'
+  | 'gang_2w'
+  | 'fan_reg'
+  | 'socket_sw'
+  | 'dp_switch'
+  | 'push_no'
+  | 'push_nc'
+  | 'e_stop'
+  | 'contactor'
+  | 'relay'
+  | 'timer'
+  | 'overload'
   | 'phase_relay'
-  | 'fuse'
-  | 'switch_spst'
-  | 'switch_spdt'
-  | 'selector_switch'
-  | 'pb_start'
-  | 'pb_stop'
-  | 'emergency_stop'
-  | 'limit_switch'
+  | 'phase_selector'
+  | 'changeover'
+  | 'sensor_toggle'
   | 'float_switch'
   | 'photocell'
-  | 'motion_sensor'
-  | 'contactor'
-  | 'overload'
-  | 'timer'
-  | 'timer_24h'
-  | 'digital_meter'
-  | 'lamp'
-  | 'buzzer'
-  | 'socket_outlet'
-  | 'ind_socket_3ph'
-  | 'motor_1ph'
-  | 'motor_3ph';
+  | 'fire_panel'
+  | 'fire_device'
+  | 'thermostat'
+  | 'load';
 
-export type TerminalRole = 'phase' | 'neutral' | 'power' | 'control' | 'coil';
+export type TerminalRole = 'phase' | 'neutral' | 'power' | 'control' | 'coil' | 'earth';
 
 export interface TerminalDef {
   id: string;
@@ -46,13 +131,28 @@ export interface TerminalDef {
 export interface ComponentCatalogItem {
   type: ComponentType;
   nameAr: string;
+  nameEn: string;
   shortDescAr: string;
+  howItWorksAr: string;
+  wiringGuideAr: string;
+  safetyTipAr: string;
   iecCode: string;
-  category: 'sources' | 'protection' | 'control' | 'loads';
+  category: ComponentCategory;
+  imageUrl: string;
+  backImageUrl?: string;
+  offImageUrl?: string;
+  onImageUrl?: string;
+  hasPrintedLabels?: boolean;
   width: number;
   height: number;
   terminals: TerminalDef[];
   defaultSettings: ComponentSettings;
+  interactiveKind: InteractiveKind;
+  gangCount?: number;
+  sourceKind?: 'ac_3ph' | 'dc';
+  isLoad?: boolean;
+  loadKind?: 'lamp' | 'fan' | 'heater' | 'motor_1ph' | 'motor_3ph' | 'socket' | 'appliance' | 'siren';
+  ratedHint?: string;
 }
 
 export interface ComponentSettings {
@@ -62,27 +162,36 @@ export interface ComponentSettings {
   cosPhi?: number;
   timerSec?: number;
   wireGaugeMm2?: number;
-  gridVoltage?: number; // Simulated grid supply voltage (e.g. 230V, 160V, 265V)
-  color?: string; // Custom visual color for lamps, buzzers, pushbuttons, switches
+  gridVoltage?: number;
+  dcVoltage?: number;
+  dcCurrent?: number;
+  tempSetC?: number;
+  color?: string;
+  linkedLabel?: string;
 }
 
 export interface ComponentState {
-  closed?: boolean; // For MCB, SPST, RCCB, RCBO, MCCB
-  spdtPos?: 'A' | 'B'; // For SPDT (L1 vs L2)
-  selectorPos?: 0 | 1 | 2; // For 1-0-2 Rotary Selector Switch
-  pressed?: boolean; // For pushbuttons / emergency_stop / limit_switch
-  tripped?: boolean; // For MCB, RCCB, RCBO, MCCB, or Overload
-  blown?: boolean; // For Fuse
-  energized?: boolean; // For Contactor / Timer coil / Phase Relay
-  timerElapsed?: number; // Seconds elapsed while energized
-  timerDone?: boolean; // True when timer reached target
-  timer24On?: boolean; // For 24h Time Switch schedule output
-  floatHigh?: boolean; // For Tank Float Switch (false = tank needs water, true = tank full)
-  overloadSim?: boolean; // User toggle to simulate mechanical jam on motor
-  leakageSim?: boolean; // User toggle to simulate earth leakage fault
-  isDark?: boolean; // For Photocell (true = Night/Dark, false = Day)
-  motionActive?: boolean; // For PIR Motion Sensor
-  thermalHeat?: number; // 0..100% thermal accumulation on overload
+  closed?: boolean; // For breakers, switches, sockets, power supplies, DP switch
+  showBack?: boolean; // For switches/sockets with front & back photos
+  gangs?: boolean[]; // Per-gang state for 1..4 gang switches
+  spdtPos?: 'A' | 'B'; // For 1-gang 2-way switch
+  selectorPos?: 0 | 1 | 2 | 3; // For phase selector (0, L1, L2, L3) or changeover
+  fanSpeed?: 0 | 1 | 2 | 3 | 4 | 5; // For fan regulator
+  pressed?: boolean; // For pushbuttons / emergency stop / limit switch / manual call point
+  tripped?: boolean; // For MCB, MCCB, RCD, RCBO, Overload
+  blown?: boolean; // For fuse holder
+  energized?: boolean; // For contactors / relays / timers / soft starter
+  timerElapsed?: number;
+  timerDone?: boolean;
+  timer24On?: boolean;
+  floatHigh?: boolean; // For float level switch
+  overloadSim?: boolean;
+  leakageSim?: boolean;
+  isDark?: boolean; // For photocell
+  alarmActive?: boolean; // For fire alarm panel / smoke detector / manual call point / siren
+  sensorTriggered?: boolean; // For pressure / limit / thermostat
+  thermalHeat?: number;
+  phaseFault?: 'none' | 'L1' | 'L2' | 'L3' | 'seq'; // For phase failure relay
 }
 
 export interface PlacedComponent {
@@ -91,6 +200,7 @@ export interface PlacedComponent {
   label: string;
   x: number;
   y: number;
+  rotation?: 0 | 90 | 180 | 270;
   state: ComponentState;
   settings: ComponentSettings;
 }
@@ -137,13 +247,16 @@ export interface Wire {
   toComponentId: string;
   toTerminalId: string;
   color: WireColor;
+  strokeWidth?: number;
+  bendOffset?: number;
+  waypoints?: Array<{ x: number; y: number }>;
 }
 
 export interface Potential {
-  id: string; // e.g., 'SRC1:L', 'SRC2:L1', 'SRC2:N'
-  phaseTag: 'L1' | 'L2' | 'L3' | 'N';
-  voltageRMS: number; // 230 for phase, 0 for N
-  angleDeg: number; // 0, -120, +120
+  id: string;
+  phaseTag: 'L1' | 'L2' | 'L3' | 'N' | 'DC+' | 'DC-';
+  voltageRMS: number;
+  angleDeg: number;
   sourceLabel: string;
 }
 
@@ -193,9 +306,9 @@ export interface VoltageProtectorSimState {
 
 export interface SimulationResult {
   isRunning: boolean;
-  netPotentials: Record<string, Potential[]>; // terminalKey -> list of Potentials reaching it
-  energizedWires: Record<string, { energized: boolean; carryingCurrent: boolean; phaseTag?: 'L1' | 'L2' | 'L3' | 'N' }>;
-  energizedCoils: Record<string, boolean>; // componentId -> coil energized
+  netPotentials: Record<string, Potential[]>;
+  energizedWires: Record<string, { energized: boolean; carryingCurrent: boolean; phaseTag?: 'L1' | 'L2' | 'L3' | 'N' | 'DC+' | 'DC-' }>;
+  energizedCoils: Record<string, boolean>;
   lampStates: Record<string, LampSimState>;
   buzzerStates: Record<string, { ringing: boolean; voltageApplied: number }>;
   socketStates: Record<string, { powered: boolean; voltageApplied: number; currentAmps: number }>;

@@ -8,11 +8,13 @@ export type AtsCategoryId =
   | 'busbar'
   | 'loads'
   | 'meters'
-  | 'accessories';
+  | 'accessories'
+  | 'door';
 
 export type AtsElementType =
   // المصادر (نقاط دخول اللوحة + المصادر)
   | 'grid_source'
+  | 'gen_source'
   | 'solar_inverter'
   // ATS / أجهزة التحويل
   | 'ats_2p_cb'
@@ -71,7 +73,14 @@ export type AtsElementType =
   | 'meter_amp'
   | 'energy_meter'
   | 'energy_meter_3ph'
-  | 'phase_monitor';
+  | 'phase_monitor'
+  // عناصر باب اللوحة
+  | 'door_filter'
+  | 'door_fan'
+  | 'door_lamp'
+  | 'door_estop'
+  | 'door_selector'
+  | 'door_meter';
 
 export type AtsTerminalRole = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'control' | 'any';
 
@@ -93,7 +102,7 @@ export interface AtsElementDef {
   nameAr: string;
   enName: string;
   descriptionAr: string;
-  mountZone: 'source_side' | 'din_panel' | 'busbar_zone' | 'load_side';
+  mountZone: 'source_side' | 'din_panel' | 'busbar_zone' | 'load_side' | 'door';
   /** 3D bounding dimensions in meters */
   width: number;
   height: number;
@@ -123,6 +132,8 @@ export interface AtsNode {
   x: number;
   y: number;
   z: number;
+  /** Where the element is mounted: orange backplate or exterior steel door */
+  mount?: 'plate' | 'door';
   /** Optional ratings/settings override */
   ratedAmps?: number;
   powerWatts?: number;

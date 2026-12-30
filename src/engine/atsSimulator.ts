@@ -284,7 +284,7 @@ export function runAtsSimulation(
     // Seed active sources
     for (const n of nodes) {
       const isGrid = n.type === 'grid_source';
-      const isGen = false;
+      const isGen = n.type === 'gen_source';
       const isSolar = n.type === 'solar_inverter';
       if (!isGrid && !isGen && !isSolar) continue;
 
@@ -677,11 +677,12 @@ export function runAtsSimulation(
       }
     }
 
-    // Check missing terminals
-    for (const t of getNodeTerminals(n)) {
-      if (t.role === 'control') continue;
-      const connected = (adj.get(termKey(n.id, t.id))?.length ?? 0) > 0;
-      if (!connected && def.category !== 'busbar') {
+    // Check missing terminals (skip door-mounted accessories)
+    if (def.mountZone !== 'door') {
+      for (const t of getNodeTerminals(n)) {
+        if (t.role === 'control') continue;
+        const connected = (adj.get(termKey(n.id, t.id))?.length ?? 0) > 0;
+        if (!connected && def.category !== 'busbar') {
         if (t.role === 'PE' && (def.category === 'loads' || n.type === 'load_sub_panel')) {
           addIssue({
             id: `no_pe_${n.id}`,
@@ -712,6 +713,7 @@ export function runAtsSimulation(
             fixAr: 'اسحب سلك من الطرف إلى النقطة المناسبة.',
             targetNodeId: n.id,
           });
+          }
         }
       }
     }

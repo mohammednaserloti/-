@@ -1433,6 +1433,110 @@ export function buildSculptedDeviceGroup(
       [-w * 0.3, -w * 0.1, w * 0.1, w * 0.3].forEach((tx) => {
         addScrewLug(group, tx, h * 0.42, d * 0.28, 0.024, brassMat, darkClipMat);
       });
+    } else if (type === 'door_filter') {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lightGreyMat);
+      frame.castShadow = true;
+      frame.receiveShadow = true;
+      frame.userData = userData;
+      group.add(frame);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, h * 0.84, d * 0.4), charcoalMat);
+      back.position.z = d * 0.1;
+      group.add(back);
+      const slatCount = 6;
+      for (let i = 0; i < slatCount; i++) {
+        const sy = -h * 0.34 + (h * 0.68 * i) / (slatCount - 1);
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.042, 0.025), whiteDinMat);
+        slat.rotation.x = 0.35;
+        slat.position.set(0, sy, d * 0.42);
+        group.add(slat);
+      }
+    } else if (type === 'door_fan') {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), charcoalMat);
+      frame.castShadow = true;
+      frame.receiveShadow = true;
+      frame.userData = userData;
+      group.add(frame);
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.42, w * 0.42, d * 0.45, 24), steelMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.z = d * 0.34;
+      group.add(ring);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.1, w * 0.1, d * 0.55, 16), lightGreyMat);
+      hub.rotation.x = Math.PI / 2;
+      hub.position.z = d * 0.42;
+      group.add(hub);
+      for (let i = 0; i < 5; i++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(w * 0.11, w * 0.28, 0.014), blueBreakerMat);
+        const angle = (i * Math.PI * 2) / 5;
+        blade.position.set(Math.sin(angle) * w * 0.2, Math.cos(angle) * w * 0.2, d * 0.4);
+        blade.rotation.z = -angle;
+        group.add(blade);
+      }
+    } else if (type === 'door_lamp') {
+      const bezel = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.48, w * 0.5, d * 0.5, 20), steelMat);
+      bezel.rotation.x = Math.PI / 2;
+      bezel.userData = userData;
+      group.add(bezel);
+      const lens = new THREE.Mesh(
+        new THREE.SphereGeometry(w * 0.36, 18, 12),
+        new THREE.MeshStandardMaterial({
+          color: 0x22c55e,
+          emissive: 0x22c55e,
+          emissiveIntensity: 0.2,
+          roughness: 0.2,
+          metalness: 0.05,
+        })
+      );
+      lens.scale.set(1, 1, 0.65);
+      lens.position.z = d * 0.26;
+      lens.userData = userData;
+      group.add(lens);
+      ledMeshes.push(lens);
+    } else if (type === 'door_estop') {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(w, h, d * 0.35), yellowMat);
+      plate.userData = userData;
+      group.add(plate);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.18, w * 0.18, d * 0.45, 16), charcoalMat);
+      stem.rotation.x = Math.PI / 2;
+      stem.position.z = d * 0.22;
+      group.add(stem);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.34, w * 0.3, d * 0.36, 22), redMat);
+      cap.rotation.x = Math.PI / 2;
+      cap.position.z = d * 0.48;
+      cap.userData = userData;
+      group.add(cap);
+    } else if (type === 'door_selector') {
+      const bezel = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.44, w * 0.46, d * 0.45, 20), charcoalMat);
+      bezel.rotation.x = Math.PI / 2;
+      bezel.userData = userData;
+      group.add(bezel);
+      const knob = new THREE.Mesh(new THREE.BoxGeometry(w * 0.18, h * 0.72, d * 0.5), whiteDinMat);
+      knob.position.z = d * 0.38;
+      knob.rotation.z = nodeState.closed === false ? 0.65 : -0.65;
+      knob.userData = userData;
+      group.add(knob);
+      rotaryKnob = knob;
+    } else if (type === 'door_meter') {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), charcoalMat);
+      body.castShadow = true;
+      body.userData = userData;
+      group.add(body);
+      const dispTex = makeEngravingTex(
+        [
+          { text: '230V', y: 42, color: '#22d3ee', size: 42, mono: true },
+          { text: 'ATS-M', y: 76, color: '#34d399', size: 22, mono: true },
+        ],
+        '#020617',
+        180,
+        104,
+        maxAnisotropy
+      );
+      const disp = new THREE.Mesh(
+        new THREE.PlaneGeometry(w * 0.8, h * 0.56),
+        new THREE.MeshStandardMaterial({ map: dispTex, emissive: 0x0e7490, emissiveIntensity: 0.25, roughness: 0.2 })
+      );
+      disp.position.set(0, 0, d / 2 + 0.008);
+      group.add(disp);
+      screenMesh = disp;
     } else {
       // Clean multi-part molded industrial unit (load feeders, sub-panel, cable gland, heavy connector)
       const shell = new THREE.Mesh(new THREE.BoxGeometry(w, h, d * 0.84), bodyMat);

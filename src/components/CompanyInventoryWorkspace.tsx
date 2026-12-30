@@ -33,6 +33,7 @@ import {
 } from '../services/firestoreMarketplace';
 import { compressWorkshopImage } from '../utils/notesFaultsStore';
 import { AppSelect } from './AppSelect';
+import { InlineCalcInput } from './InlineCalcInput';
 
 interface CompanyInventoryWorkspaceProps {
   initialTab?: 'inventory' | 'manage' | 'orders';
@@ -179,6 +180,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
         phone: item.publicContactConsent ? item.phone : '',
         description: item.description,
         photoDataUrl: item.photoDataUrl,
+        photoModerationStatus: item.photoDataUrl ? 'pending' : 'none',
         active: true,
         subscriptionActive: true,
         subscriptionExpiresAt: subscription?.expiresAt ?? Date.now() + 30 * 86400000,
@@ -190,7 +192,11 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
       setItems(next);
       saveLocalCompanyInventory(next);
       setPublishedIds((m) => ({ ...m, [listingId]: true }));
-      showMsg('تم نشر المادة في السوق بنجاح!');
+      showMsg(
+        item.photoDataUrl
+          ? 'تم نشر المادة — الصورة بانتظار موافقة المشرف قبل ظهورها للعامة'
+          : 'تم نشر المادة في السوق بنجاح!'
+      );
     } catch (err) {
       showMsg(err instanceof Error ? err.message : 'تعذر نشر المادة');
     }
@@ -225,9 +231,9 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       {/* Tabs */}
-      <div className="shrink-0 px-3 sm:px-4 pt-3 pb-2 bg-white/90 dark:bg-[#222831] border-b border-blue-200/70 dark:border-[#303947]">
+      <div className="shrink-0 px-3 sm:px-4 pt-3 pb-2 bg-white/90 dark:bg-[#121215] border-b border-blue-200/70 dark:border-[#26262b]">
         <div className="max-w-3xl mx-auto flex items-center gap-2">
-          <div className="flex-1 grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#181c22] p-1 rounded-xl text-xs font-extrabold">
+          <div className="flex-1 grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#000000] p-1 rounded-xl text-xs font-extrabold">
             {(
               [
                 ['inventory', 'جرد الشركة'],
@@ -303,7 +309,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
 
           {tab === 'orders' ? (
             orders.length === 0 ? (
-              <div className="bg-white dark:bg-[#222831] border border-dashed border-slate-300 dark:border-[#303947] rounded-2xl p-8 text-center space-y-2">
+              <div className="bg-white dark:bg-[#121215] border border-dashed border-slate-300 dark:border-[#26262b] rounded-2xl p-8 text-center space-y-2">
                 <Inbox className="w-8 h-8 text-slate-400 mx-auto" />
                 <div className="font-display text-sm font-extrabold text-slate-800 dark:text-white">
                   لا توجد طلبات أو رسائل واردة بعد
@@ -313,7 +319,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
               orders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-3.5 space-y-2"
+                  className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -324,7 +330,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300">{ord.details}</p>
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-500 pt-1 border-t border-slate-100 dark:border-[#2f3744]">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-500 pt-1 border-t border-slate-100 dark:border-[#26262b]">
                     <span>
                       {ord.fromName} · <span className="font-mono-tech">{ord.fromPhone}</span>
                     </span>
@@ -348,7 +354,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
             )
           ) : (
             (tab === 'inventory' ? items : publishedItems).length === 0 ? (
-              <div className="bg-white dark:bg-[#222831] border border-dashed border-slate-300 dark:border-[#303947] rounded-2xl p-8 text-center space-y-2">
+              <div className="bg-white dark:bg-[#121215] border border-dashed border-slate-300 dark:border-[#26262b] rounded-2xl p-8 text-center space-y-2">
                 <Package className="w-8 h-8 text-slate-400 mx-auto" />
                 <div className="font-display text-sm font-extrabold text-slate-800 dark:text-white">
                   {tab === 'inventory' ? 'جرد الشركة فارغ' : 'لا توجد منشورات حالياً'}
@@ -363,9 +369,9 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
                 return (
                   <div
                     key={item.id}
-                    className="bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#2f3744] rounded-2xl p-3 flex items-center gap-3"
+                    className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-3 flex items-center gap-3"
                   >
-                    <div className="w-16 h-16 rounded-xl bg-slate-100 dark:bg-[#181c22] overflow-hidden flex items-center justify-center shrink-0">
+                    <div className="w-16 h-16 rounded-xl bg-slate-100 dark:bg-[#000000] overflow-hidden flex items-center justify-center shrink-0">
                       {item.photoDataUrl ? (
                         <img src={item.photoDataUrl} alt={item.name} className="w-full h-full object-cover" />
                       ) : (
@@ -388,7 +394,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
                         <button
                           type="button"
                           onClick={() => void handleUnpublish(item)}
-                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] text-slate-700 dark:text-slate-200 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#000000] text-slate-700 dark:text-slate-200 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
                         >
                           <EyeOff className="w-3.5 h-3.5" />
                           <span>إخفاء</span>
@@ -430,16 +436,16 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
         >
           <form
             onSubmit={handleAddItem}
-            className="w-full max-w-md max-h-[90svh] overflow-y-auto bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-3xl p-4 shadow-2xl space-y-3"
+            className="w-full max-w-md max-h-[90svh] overflow-y-auto bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-3xl p-4 shadow-2xl space-y-3"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-[#2f3744]">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-[#26262b]">
               <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
                 إضافة مادة لجرد الشركة
               </h3>
               <button
                 type="button"
                 onClick={() => setAddOpen(false)}
-                className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] text-slate-500 cursor-pointer"
+                className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#000000] text-slate-500 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -452,7 +458,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
                 className="hidden"
                 onChange={(e) => void handlePhotoPick(e.target.files?.[0])}
               />
-              <div className="w-16 h-16 rounded-2xl border-2 border-dashed border-emerald-300 bg-slate-50 dark:bg-[#181c22] flex flex-col items-center justify-center text-[10px] font-bold text-emerald-600 overflow-hidden shrink-0">
+              <div className="w-16 h-16 rounded-2xl border-2 border-dashed border-emerald-300 bg-slate-50 dark:bg-[#000000] flex flex-col items-center justify-center text-[10px] font-bold text-emerald-600 overflow-hidden shrink-0">
                 {formPhoto ? (
                   <img src={formPhoto} alt="" className="w-full h-full object-cover" />
                 ) : (
@@ -476,7 +482,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   placeholder="مثال: كيبل 4 ملم تركي 100 متر"
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white"
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white"
                 />
               </label>
 
@@ -507,25 +513,25 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
 
               <label className="block text-slate-600 dark:text-slate-300">
                 السعر (د.ع)
-                <input
-                  type="number"
+                <InlineCalcInput
                   required
                   min={0}
                   value={formPrice}
-                  onChange={(e) => setFormPrice(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech"
+                  onChangeValue={setFormPrice}
+                  className="mt-1"
+                  inputClassName="pr-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                 />
               </label>
 
               <div className="grid grid-cols-2 gap-1.5">
                 <label className="block text-slate-600 dark:text-slate-300">
                   الكمية
-                  <input
-                    type="number"
+                  <InlineCalcInput
                     min={0}
                     value={formQty}
-                    onChange={(e) => setFormQty(e.target.value)}
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech"
+                    onChangeValue={setFormQty}
+                    className="mt-1"
+                    inputClassName="pr-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                   />
                 </label>
                 <label className="block text-slate-600 dark:text-slate-300">
@@ -534,7 +540,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
                     type="text"
                     value={formUnit}
                     onChange={(e) => setFormUnit(e.target.value)}
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white"
+                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white"
                   />
                 </label>
               </div>
@@ -546,7 +552,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
                   value={formPhone}
                   onChange={(e) => setFormPhone(e.target.value)}
                   placeholder="077..."
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-slate-900 dark:text-white font-mono-tech"
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                 />
               </label>
             </div>
@@ -566,7 +572,7 @@ export const CompanyInventoryWorkspace: React.FC<CompanyInventoryWorkspaceProps>
               value={formDesc}
               onChange={(e) => setFormDesc(e.target.value)}
               placeholder="وصف مختصر للمادة / المنشأ / الضمان..."
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-xs text-slate-900 dark:text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-xs text-slate-900 dark:text-white"
             />
 
             <button

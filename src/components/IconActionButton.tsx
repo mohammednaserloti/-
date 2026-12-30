@@ -21,24 +21,24 @@ interface IconActionButtonProps
 
 const VARIANT_CLASSES: Record<IconActionVariant, string> = {
   neutral:
-    'bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-[#273040]',
+    'bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]',
   primary:
-    'bg-blue-600 hover:bg-blue-500 text-white border border-blue-500 shadow-xs',
+    'bg-white dark:bg-[#22222a] border border-slate-400 dark:border-white/60 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#2a2a34]',
   save:
-    'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500 shadow-xs',
+    'bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]',
   delete:
-    'bg-red-600 hover:bg-red-500 text-white border border-red-500 shadow-xs',
+    'bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-red-600 hover:border-red-500 hover:text-white',
   share:
-    'bg-sky-600 hover:bg-sky-500 text-white border border-sky-500 shadow-xs',
+    'bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]',
   warning:
-    'bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-400 shadow-xs',
+    'bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]',
   ghost:
-    'bg-transparent hover:bg-slate-200/70 dark:hover:bg-[#2c3543] border border-transparent text-slate-700 dark:text-slate-200',
+    'bg-transparent hover:bg-slate-200/70 dark:hover:bg-[#1e1e24] border border-transparent text-slate-900 dark:text-white',
 };
 
 /**
- * Reusable icon-only action button with compact sm toolbar option,
- * semantic colors, aria-label, and hover/long-press tooltip.
+ * Reusable icon-only action button with unified shape (w-8 h-8 rounded-xl),
+ * unified white icons in dark mode, aria-label, and hover/long-press tooltip.
  */
 export const IconActionButton: React.FC<IconActionButtonProps> = ({
   icon,
@@ -84,10 +84,10 @@ export const IconActionButton: React.FC<IconActionButtonProps> = ({
 
   const sizeClass =
     size === 'sm'
-      ? 'w-7 h-7 min-w-[28px] min-h-[28px] sm:w-8 sm:h-8 sm:min-w-[32px] sm:min-h-[32px] rounded-lg'
+      ? 'w-8 h-8 min-w-[32px] min-h-[32px] rounded-xl'
       : size === 'lg'
       ? 'min-w-[44px] min-h-[44px] rounded-xl'
-      : 'w-9 h-9 min-w-[36px] min-h-[36px] rounded-xl';
+      : 'w-8 h-8 min-w-[32px] min-h-[32px] rounded-xl';
 
   return (
     <span className="relative inline-flex shrink-0">
@@ -107,14 +107,14 @@ export const IconActionButton: React.FC<IconActionButtonProps> = ({
           setShowTip(false);
           onMouseLeave?.(e);
         }}
-        className={`relative inline-flex items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${sizeClass} ${VARIANT_CLASSES[variant]} ${
-          active ? 'ring-2 ring-blue-500/70' : ''
+        className={`relative inline-flex items-center justify-center rounded-xl transition-all active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${sizeClass} ${VARIANT_CLASSES[variant]} ${
+          active ? 'ring-2 ring-white/50' : ''
         } ${className}`}
         {...rest}
       >
         {icon}
         {badge !== undefined && badge !== '' && badge !== 0 && (
-          <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center leading-none border border-white dark:border-[#181c22]">
+          <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center leading-none border border-white dark:border-[#000000]">
             {badge}
           </span>
         )}

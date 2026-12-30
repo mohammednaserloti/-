@@ -162,23 +162,23 @@ export const ImageAnnotatorModal: React.FC<ImageAnnotatorModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92dvh]"
+        className="w-full max-w-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92dvh]"
       >
-        <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-blue-100 dark:border-[#303947]">
+        <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-blue-100 dark:border-[#26262b]">
           <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
             رسم سهم أو دائرة على الصورة
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tools row */}
-        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-100 dark:border-[#303947]">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#f4f8ff] dark:bg-[#0c0c0f] border-b border-blue-100 dark:border-[#26262b]">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -186,7 +186,7 @@ export const ImageAnnotatorModal: React.FC<ImageAnnotatorModalProps> = ({
               className={`min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer ${
                 tool === 'arrow'
                   ? 'bg-blue-600 border-blue-500 text-white'
-                  : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                  : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
               }`}
             >
               <ArrowUpRight className="w-4 h-4" />
@@ -198,7 +198,7 @@ export const ImageAnnotatorModal: React.FC<ImageAnnotatorModalProps> = ({
               className={`min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer ${
                 tool === 'circle'
                   ? 'bg-blue-600 border-blue-500 text-white'
-                  : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                  : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
               }`}
             >
               <Circle className="w-4 h-4" />
@@ -227,7 +227,7 @@ export const ImageAnnotatorModal: React.FC<ImageAnnotatorModalProps> = ({
               onClick={() => setShapes((prev) => prev.slice(0, -1))}
               disabled={shapes.length === 0}
               title="تراجع خطوة"
-              className="w-9 h-9 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
+              className="w-9 h-9 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -236,7 +236,7 @@ export const ImageAnnotatorModal: React.FC<ImageAnnotatorModalProps> = ({
               onClick={() => setShapes([])}
               disabled={shapes.length === 0}
               title="مسح الرسوم"
-              className="w-9 h-9 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] flex items-center justify-center text-red-600 dark:text-red-400 disabled:opacity-40 cursor-pointer"
+              className="w-9 h-9 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] flex items-center justify-center text-red-600 dark:text-red-400 disabled:opacity-40 cursor-pointer"
             >
               <Trash2 className="w-4 h-4" />
             </button>
@@ -255,7 +255,7 @@ export const ImageAnnotatorModal: React.FC<ImageAnnotatorModalProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-2 p-3 border-t border-blue-100 dark:border-[#303947]">
+        <div className="flex items-center gap-2 p-3 border-t border-blue-100 dark:border-[#26262b]">
           <button
             type="button"
             onClick={handleApply}
@@ -267,7 +267,7 @@ export const ImageAnnotatorModal: React.FC<ImageAnnotatorModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer"
+            className="min-h-[44px] px-4 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer"
           >
             إلغاء
           </button>

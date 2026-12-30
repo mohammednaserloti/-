@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
-import { CONTACT_PHONE, DEVELOPER_NAME } from '../config/branding';
-import { Check, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  CONTACT_PHONE,
+  DEVELOPER_NAME,
+  loadCustomSubscriberBranding,
+  saveCustomSubscriberBranding,
+} from '../config/branding';
+import { Check, FileText, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
+  DEFAULT_SUBSCRIPTION_PRICING,
   isSubscriptionValid,
   SubscriptionRecord,
   UserRole,
@@ -12,10 +18,12 @@ import {
   signInWithGoogleViaBrowser,
 } from '../firebase';
 import {
+  fetchServerSubscriptionPricing,
   qiCardPaymentService,
   startElectricianFreeTrial,
   SUBSCRIPTION_PLANS,
 } from '../services/paymentService';
+import { getSubscriptionPricingConfig } from '../services/firestoreMarketplace';
 
 interface SubscriptionModalProps {
   authUser: User | null;
@@ -38,6 +46,34 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   const [authBusy, setAuthBusy] = useState(false);
   const [sha1Info, setSha1Info] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [livePrices, setLivePrices] = useState(DEFAULT_SUBSCRIPTION_PRICING);
+  const [brandEnabled, setBrandEnabled] = useState(() => loadCustomSubscriberBranding().enabled);
+  const [brandName, setBrandName] = useState(() => loadCustomSubscriberBranding().name);
+  const [brandPhone, setBrandPhone] = useState(() => loadCustomSubscriberBranding().phone);
+  const [brandSaved, setBrandSaved] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [fsCfg, srvCfg] = await Promise.all([
+        getSubscriptionPricingConfig().catch(() => null),
+        fetchServerSubscriptionPricing().catch(() => null),
+      ]);
+      if (!active) return;
+      const chosen =
+        srvCfg && (srvCfg.updatedAt || 0) >= (fsCfg?.updatedAt || 0) ? srvCfg : fsCfg;
+      if (chosen) {
+        setLivePrices({
+          electrician_pro: chosen.electrician_pro,
+          company_monthly: chosen.company_monthly,
+          updatedAt: chosen.updatedAt || 0,
+        });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isActive = isSubscriptionValid(subscription);
   const daysLeft =
@@ -51,14 +87,22 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
       : userRole === 'electrician'
       ? plan.targetRole === 'electrician'
       : false
-  );
+  ).map((plan) => ({
+    ...plan,
+    priceIqd:
+      plan.id === 'electrician_pro'
+        ? livePrices.electrician_pro
+        : plan.id === 'company_monthly'
+        ? livePrices.company_monthly
+        : plan.priceIqd,
+  }));
 
   const roleHeadingAr =
     userRole === 'company'
       ? 'اشتراك المحلات والشركات'
       : userRole === 'electrician'
       ? 'اشتراك الكهربائي'
-      : 'ترقية الحساب (فتح ATS)';
+      : 'ترقية الحساب';
 
   const handleActivateTrial = async () => {
     setBusyPlan('electrician_trial');
@@ -107,7 +151,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
       className="fixed inset-0 z-[80] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3"
       dir="rtl"
     >
-      <div className="w-full max-w-md max-h-[92svh] overflow-y-auto bg-white dark:bg-[#222831] border border-amber-300/60 dark:border-amber-500/35 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-4">
+      <div className="w-full max-w-md max-h-[92svh] overflow-y-auto bg-white dark:bg-[#121215] border border-amber-300/60 dark:border-amber-500/35 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -121,7 +165,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] text-slate-500 cursor-pointer"
+            className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#000000] text-slate-500 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -134,7 +178,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
               ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300/80 dark:border-emerald-700/50 text-emerald-800 dark:text-emerald-200'
               : subscription?.status === 'pending_review'
               ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-300/80 text-blue-800 dark:text-blue-200'
-              : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+              : 'bg-slate-50 dark:bg-[#000000] border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -148,6 +192,71 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Custom Branding for Active Subscribers */}
+        {isActive && (
+          <div className="rounded-2xl border border-emerald-200 dark:border-emerald-700/50 bg-emerald-50/60 dark:bg-emerald-950/20 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
+                <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>اسمك ورقمك على جميع الملفات المنزّلة</span>
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={brandEnabled}
+                  onChange={(e) => {
+                    setBrandEnabled(e.target.checked);
+                    setBrandSaved(false);
+                  }}
+                  className="accent-emerald-600 w-4 h-4"
+                />
+                <span>تفعيل</span>
+              </label>
+            </div>
+            <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              عند التفعيل سيظهر اسمك ورقم هاتفك بدلاً من بيانات التطبيق في جميع ملفات PDF والصور والمخططات التي يتم تنزيلها.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={brandName}
+                onChange={(e) => {
+                  setBrandName(e.target.value);
+                  setBrandSaved(false);
+                }}
+                placeholder="اسم الكهربائي أو المكتب"
+                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#0c0c0f] border border-slate-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-500"
+              />
+              <input
+                type="tel"
+                dir="ltr"
+                value={brandPhone}
+                onChange={(e) => {
+                  setBrandPhone(e.target.value);
+                  setBrandSaved(false);
+                }}
+                placeholder="07XXXXXXXXX"
+                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#0c0c0f] border border-slate-200 dark:border-[#26262b] text-xs font-mono-tech font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-500 text-right"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                saveCustomSubscriberBranding({
+                  enabled: brandEnabled,
+                  name: brandName.trim(),
+                  phone: brandPhone.trim(),
+                });
+                setBrandSaved(true);
+              }}
+              className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              <Check className="w-4 h-4" />
+              <span>{brandSaved ? 'تم حفظ اسمك ورقمك بنجاح ✓' : 'حفظ بيانات التصدير الخاصة بي'}</span>
+            </button>
+          </div>
+        )}
 
         {!authUser && (
           <button
@@ -230,7 +339,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 
         <div className="space-y-3">
           {visiblePlans.length === 0 ? (
-            <div className="rounded-2xl border border-blue-200 dark:border-[#303947] bg-blue-50/70 dark:bg-[#181c22] p-4 text-center space-y-2">
+            <div className="rounded-2xl border border-blue-200 dark:border-[#26262b] bg-blue-50/70 dark:bg-[#000000] p-4 text-center space-y-2">
               <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
                 هذه الخدمة مخصصة للكهربائيين والمحلات والشركات
               </div>
@@ -247,7 +356,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
               return (
                 <div
                   key={plan.id}
-                  className="rounded-2xl border border-blue-100 dark:border-[#303947] bg-slate-50/70 dark:bg-[#181c22] p-3.5 space-y-2.5"
+                  className="rounded-2xl border border-blue-100 dark:border-[#26262b] bg-slate-50/70 dark:bg-[#000000] p-3.5 space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">

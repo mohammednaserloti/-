@@ -27,6 +27,7 @@ import { SolarAssumptions, SolarLoadItem } from '../types/solar';
 import { exportReportRowsToPdf, shareReportRowsPdf } from '../utils/exportHelpers';
 import { loadAllSavedCustomerNames, normalizeCustomerKey } from '../utils/projectStore';
 import { AppSelect } from './AppSelect';
+import { InlineCalcInput } from './InlineCalcInput';
 
 interface SolarLoadCalculatorPanelProps {
   loads: SolarLoadItem[];
@@ -78,9 +79,9 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
     result.dailyEnergyWh > 0 ? (result.nightEnergyWh / result.dailyEnergyWh) * 100 : 0;
 
   const cardBase =
-    'rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] shadow-sm';
+    'rounded-2xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] shadow-sm';
   const innerBoxBase =
-    'rounded-xl bg-[#eef5ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#2a3340]';
+    'rounded-xl bg-[#eef5ff] dark:bg-[#0c0c0f] border border-blue-200/70 dark:border-[#2a3340]';
 
   const handleAddLoad = (
     nameAr: string,
@@ -212,7 +213,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                 }}
                 title="تنزيل PDF"
                 aria-label="تنزيل PDF"
-                className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
+                className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
               </button>
@@ -226,7 +227,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                 }}
                 title="مشاركة PDF"
                 aria-label="مشاركة PDF"
-                className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
+                className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-600 dark:text-blue-400 disabled:opacity-40 cursor-pointer"
               >
                 <Share2 className="w-3.5 h-3.5" />
               </button>
@@ -287,7 +288,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                   const nightH = Math.max(0, Number((p.defaultHours - dayH).toFixed(1)));
                   handleAddLoad(p.nameAr, p.defaultWatts, 1, dayH, nightH, p.surgeMultiplier);
                 }}
-                className="px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] text-[11px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] text-[11px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
               >
                 + {p.nameAr}
               </button>
@@ -303,28 +304,27 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
               setNewName('');
               setNewQty(1);
             }}
-            className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] space-y-2.5"
+            className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] space-y-2.5"
           >
             <input
               type="text"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="اسم الجهاز (مثلاً: ثلاجة، مبردة، سبلت...)"
-              className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-xs sm:text-sm font-bold text-slate-900 dark:text-white"
+              className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] text-xs sm:text-sm font-bold text-slate-900 dark:text-white"
             />
 
             <div className="grid grid-cols-12 gap-2 items-center">
               <div className="col-span-7 flex items-center gap-1">
-                <input
-                  type="number"
+                <InlineCalcInput
                   min={newUnit === 'W' ? 1 : 0.1}
                   step={newUnit === 'W' ? 10 : 0.5}
                   value={newPower}
-                  onChange={(e) => setNewPower(Number(e.target.value))}
+                  onChangeValue={(v) => setNewPower(Number(v) || 0)}
                   placeholder="القدرة"
-                  className="w-full min-w-0 px-2.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] font-mono-tech text-xs sm:text-sm font-bold text-slate-900 dark:text-white"
+                  inputClassName="pr-2.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] font-mono-tech text-xs sm:text-sm font-bold text-slate-900 dark:text-white"
                 />
-                <div className="grid grid-cols-2 rounded-xl border border-blue-200 dark:border-[#303947] overflow-hidden shrink-0">
+                <div className="grid grid-cols-2 rounded-xl border border-blue-200 dark:border-[#26262b] overflow-hidden shrink-0">
                   {(['W', 'A'] as const).map((u) => (
                     <button
                       key={u}
@@ -341,7 +341,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                       className={`px-2 py-2 text-[11px] font-extrabold cursor-pointer ${
                         newUnit === u
                           ? 'bg-blue-600 text-white'
-                          : 'bg-white dark:bg-[#222831] text-slate-600 dark:text-slate-300'
+                          : 'bg-white dark:bg-[#121215] text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       {u}
@@ -350,7 +350,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                 </div>
               </div>
 
-              <div className="col-span-5 flex items-center justify-between rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] px-1 py-1">
+              <div className="col-span-5 flex items-center justify-between rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] px-1 py-1">
                 <button
                   type="button"
                   onClick={() => setNewQty((q) => Math.max(1, q - 1))}
@@ -376,14 +376,13 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                 <span className="flex items-center gap-1 text-[10px] font-bold text-amber-700 dark:text-amber-300">
                   <Sun className="w-3 h-3" /> ساعات نهاراً
                 </span>
-                <input
-                  type="number"
+                <InlineCalcInput
                   min={0}
                   max={14}
                   step={0.5}
                   value={newDayH}
-                  onChange={(e) => setNewDayH(Math.max(0, Math.min(14, Number(e.target.value))))}
-                  className="w-full px-2 py-2 rounded-xl bg-white dark:bg-[#222831] border border-amber-200 dark:border-amber-800/60 font-mono-tech text-xs font-bold text-slate-900 dark:text-white"
+                  onChangeValue={(v) => setNewDayH(Math.max(0, Math.min(14, Number(v) || 0)))}
+                  inputClassName="pr-2 py-2 rounded-xl bg-white dark:bg-[#121215] border border-amber-200 dark:border-amber-800/60 font-mono-tech text-xs font-bold text-slate-900 dark:text-white"
                 />
               </label>
 
@@ -391,14 +390,13 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                 <span className="flex items-center gap-1 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
                   <Moon className="w-3 h-3" /> ساعات ليلاً
                 </span>
-                <input
-                  type="number"
+                <InlineCalcInput
                   min={0}
                   max={14}
                   step={0.5}
                   value={newNightH}
-                  onChange={(e) => setNewNightH(Math.max(0, Math.min(14, Number(e.target.value))))}
-                  className="w-full px-2 py-2 rounded-xl bg-white dark:bg-[#222831] border border-indigo-200 dark:border-indigo-800/60 font-mono-tech text-xs font-bold text-slate-900 dark:text-white"
+                  onChangeValue={(v) => setNewNightH(Math.max(0, Math.min(14, Number(v) || 0)))}
+                  inputClassName="pr-2 py-2 rounded-xl bg-white dark:bg-[#121215] border border-indigo-200 dark:border-indigo-800/60 font-mono-tech text-xs font-bold text-slate-900 dark:text-white"
                 />
               </label>
 
@@ -409,7 +407,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                 <select
                   value={newSurge}
                   onChange={(e) => setNewSurge(Number(e.target.value))}
-                  className="w-full px-1.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-[11px] font-bold text-slate-900 dark:text-white"
+                  className="w-full px-1.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] text-[11px] font-bold text-slate-900 dark:text-white"
                 >
                   {SURGE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -454,7 +452,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
-                    className="px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-[11px] font-bold cursor-pointer"
+                    className="px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-[11px] font-bold cursor-pointer"
                   >
                     إلغاء
                   </button>
@@ -506,7 +504,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                     </div>
 
                     <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-                      <div className="flex items-center justify-between px-1.5 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200/70 dark:border-[#303947]">
+                      <div className="flex items-center justify-between px-1.5 py-1 rounded-lg bg-white dark:bg-[#121215] border border-blue-200/70 dark:border-[#26262b]">
                         <button
                           type="button"
                           onClick={() =>
@@ -681,7 +679,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
           </div>
 
           {result.dailyEnergyWh > 0 && (
-            <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-slate-200 dark:bg-[#191f28]">
+            <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-slate-200 dark:bg-[#0c0c0f]">
               <div
                 className="bg-amber-400 h-full transition-all duration-300"
                 style={{ width: `${daySharePct}%` }}
@@ -737,58 +735,55 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
           </button>
 
           {showSettings && (
-            <div className="px-4 pb-4 pt-1 border-t border-blue-100 dark:border-[#303947] grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-bold">
+            <div className="px-4 pb-4 pt-1 border-t border-blue-100 dark:border-[#26262b] grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-bold">
               <label className="space-y-1">
                 <span className="text-slate-600 dark:text-slate-300">ساعات الذروة الشمسية</span>
-                <input
-                  type="number"
+                <InlineCalcInput
                   min={2}
                   max={8}
                   step={0.5}
                   value={assumptions.sunHours}
-                  onChange={(e) =>
+                  onChangeValue={(v) =>
                     onChangeAssumptions({
                       ...assumptions,
-                      sunHours: Math.max(2, Math.min(8, Number(e.target.value) || 5)),
+                      sunHours: Math.max(2, Math.min(8, Number(v) || 5)),
                     })
                   }
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-mono-tech"
+                  inputClassName="pr-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] font-mono-tech"
                 />
               </label>
 
               <label className="space-y-1">
                 <span className="text-slate-600 dark:text-slate-300">فاقد النظام (%)</span>
-                <input
-                  type="number"
+                <InlineCalcInput
                   min={5}
                   max={45}
                   step={1}
                   value={assumptions.systemLossPercent}
-                  onChange={(e) =>
+                  onChangeValue={(v) =>
                     onChangeAssumptions({
                       ...assumptions,
-                      systemLossPercent: Math.max(5, Math.min(45, Number(e.target.value) || 20)),
+                      systemLossPercent: Math.max(5, Math.min(45, Number(v) || 20)),
                     })
                   }
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-mono-tech"
+                  inputClassName="pr-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] font-mono-tech"
                 />
               </label>
 
               <label className="space-y-1">
                 <span className="text-slate-600 dark:text-slate-300">أيام/ليالي الاحتياط</span>
-                <input
-                  type="number"
+                <InlineCalcInput
                   min={0.5}
                   max={5}
                   step={0.5}
                   value={assumptions.autonomyDays}
-                  onChange={(e) =>
+                  onChangeValue={(v) =>
                     onChangeAssumptions({
                       ...assumptions,
-                      autonomyDays: Math.max(0.5, Math.min(5, Number(e.target.value) || 1)),
+                      autonomyDays: Math.max(0.5, Math.min(5, Number(v) || 1)),
                     })
                   }
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-mono-tech"
+                  inputClassName="pr-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] font-mono-tech"
                 />
               </label>
 
@@ -808,7 +803,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                     className={`py-2 rounded-xl border cursor-pointer ${
                       assumptions.batteryType === 'lithium'
                         ? 'bg-emerald-600 border-emerald-500 text-white'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947]'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b]'
                     }`}
                   >
                     ليثيوم
@@ -827,7 +822,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                     className={`py-2 rounded-xl border cursor-pointer ${
                       assumptions.batteryType === 'gel'
                         ? 'bg-emerald-600 border-emerald-500 text-white'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947]'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b]'
                     }`}
                   >
                     أنبوبية/جل
@@ -842,7 +837,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                   onChange={(e) =>
                     onChangeAssumptions({ ...assumptions, panelWatts: Number(e.target.value) })
                   }
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-mono-tech"
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] font-mono-tech"
                 >
                   {PANEL_WATT_OPTIONS.map((w) => (
                     <option key={w} value={w}>
@@ -870,7 +865,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                       });
                     }
                   }}
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] font-mono-tech"
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] font-mono-tech"
                 >
                   <option value="auto">تلقائي ({result.effectiveVoltage}V)</option>
                   <option value="12">12V</option>
@@ -897,7 +892,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
           </button>
 
           {showFormulas && (
-            <div className="px-4 pb-4 pt-1 border-t border-blue-100 dark:border-[#303947] space-y-2.5">
+            <div className="px-4 pb-4 pt-1 border-t border-blue-100 dark:border-[#26262b] space-y-2.5">
               {result.steps.map((step) => (
                 <div key={step.id} className={`${innerBoxBase} p-3 space-y-1`}>
                   <div className="text-xs font-extrabold text-slate-900 dark:text-white">
@@ -905,7 +900,7 @@ export const SolarLoadCalculatorPanel: React.FC<SolarLoadCalculatorPanelProps> =
                   </div>
                   <div
                     dir="ltr"
-                    className="text-[11px] font-mono-tech font-bold text-blue-700 dark:text-blue-300 bg-white/80 dark:bg-[#222831] px-2.5 py-1.5 rounded-lg border border-blue-100 dark:border-[#303947] overflow-x-auto"
+                    className="text-[11px] font-mono-tech font-bold text-blue-700 dark:text-blue-300 bg-white/80 dark:bg-[#121215] px-2.5 py-1.5 rounded-lg border border-blue-100 dark:border-[#26262b] overflow-x-auto"
                   >
                     {step.formulaLtr}
                   </div>

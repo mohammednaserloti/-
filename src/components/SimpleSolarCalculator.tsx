@@ -50,7 +50,7 @@ export const SimpleSolarCalculator: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
+    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100">
       <SolarLoadCalculatorPanel
         loads={loads}
         assumptions={assumptions}

@@ -17,9 +17,13 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
-import com.google.firebase.FirebaseApp;
-import com.google.firebase.messaging.FirebaseMessaging;
 
+/**
+ * Lightweight companion helper for @capacitor/push-notifications.
+ * Ensures the high-priority "كهربجي" notification channel exists at launch
+ * and checks whether google-services.json generated Firebase resources
+ * without taking a direct compile-time dependency on firebase-messaging in :app.
+ */
 @CapacitorPlugin(
     name = "NativePush",
     permissions = {
@@ -31,21 +35,11 @@ import com.google.firebase.messaging.FirebaseMessaging;
 )
 public class NativePushPlugin extends Plugin {
     public static final String CHANNEL_ID = "kahrabji_alerts";
-    private static volatile NativePushPlugin activeInstance = null;
 
     @Override
     public void load() {
         super.load();
-        activeInstance = this;
         ensureNotificationChannel(getContext());
-    }
-
-    @Override
-    protected void handleOnDestroy() {
-        if (activeInstance == this) {
-            activeInstance = null;
-        }
-        super.handleOnDestroy();
     }
 
     public static void ensureNotificationChannel(Context context) {
@@ -63,14 +57,6 @@ public class NativePushPlugin extends Plugin {
         nm.createNotificationChannel(channel);
     }
 
-    public static void notifyTokenRefresh(String token) {
-        NativePushPlugin inst = activeInstance;
-        if (inst == null || token == null || token.trim().isEmpty()) return;
-        JSObject payload = new JSObject();
-        payload.put("token", token.trim());
-        inst.notifyListeners("tokenRefresh", payload);
-    }
-
     private boolean hasNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             return true;
@@ -81,9 +67,14 @@ public class NativePushPlugin extends Plugin {
         ) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private boolean isFirebaseInitialized() {
+    private boolean isFirebaseConfigured() {
         try {
-            return !FirebaseApp.getApps(getContext()).isEmpty();
+            int resId = getContext()
+                .getResources()
+                .getIdentifier("google_app_id", "string", getContext().getPackageName());
+            if (resId == 0) return false;
+            String appId = getContext().getString(resId);
+            return appId != null && !appId.trim().isEmpty();
         } catch (Throwable ignored) {
             return false;
         }
@@ -93,7 +84,7 @@ public class NativePushPlugin extends Plugin {
     public void checkPermission(PluginCall call) {
         JSObject ret = new JSObject();
         ret.put("permission", hasNotificationPermission() ? "granted" : "prompt");
-        ret.put("firebaseConfigured", isFirebaseInitialized());
+        ret.put("firebaseConfigured", isFirebaseConfigured());
         call.resolve(ret);
     }
 
@@ -130,56 +121,10 @@ public class NativePushPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void getToken(PluginCall call) {
-        ensureNotificationChannel(getContext());
-        if (!isFirebaseInitialized()) {
-            call.reject("google-services.json غير مضاف في بناء APK — أضف تطبيق Android في Firebase Console وضع GOOGLE_SERVICES_JSON في GitHub Secrets.", "FIREBASE_NOT_CONFIGURED");
-            return;
-        }
-        try {
-            FirebaseMessaging.getInstance().getToken()
-                .addOnSuccessListener(token -> {
-                    if (token == null || token.trim().isEmpty()) {
-                        call.reject("لم يتم استلام رمز الإشعارات من Firebase.", "EMPTY_TOKEN");
-                        return;
-                    }
-                    JSObject ret = new JSObject();
-                    ret.put("token", token.trim());
-                    call.resolve(ret);
-                })
-                .addOnFailureListener(err -> {
-                    String msg = err != null && err.getMessage() != null ? err.getMessage() : "FCM token error";
-                    call.reject("تعذر الحصول على رمز الإشعارات: " + msg, "FCM_TOKEN_ERROR");
-                });
-        } catch (Throwable t) {
-            call.reject("خدمة الإشعارات غير مهيأة في هذه النسخة: " + t.getMessage(), "FCM_INIT_ERROR");
-        }
-    }
-
-    @PluginMethod
     public void deleteToken(PluginCall call) {
-        if (!isFirebaseInitialized()) {
-            JSObject ret = new JSObject();
-            ret.put("deleted", false);
-            call.resolve(ret);
-            return;
-        }
-        try {
-            FirebaseMessaging.getInstance().deleteToken()
-                .addOnSuccessListener(v -> {
-                    JSObject ret = new JSObject();
-                    ret.put("deleted", true);
-                    call.resolve(ret);
-                })
-                .addOnFailureListener(err -> {
-                    JSObject ret = new JSObject();
-                    ret.put("deleted", false);
-                    call.resolve(ret);
-                });
-        } catch (Throwable ignored) {
-            JSObject ret = new JSObject();
-            ret.put("deleted", false);
-            call.resolve(ret);
-        }
+        // Token unregistration is handled by @capacitor/push-notifications PushNotifications.unregister().
+        JSObject ret = new JSObject();
+        ret.put("deleted", true);
+        call.resolve(ret);
     }
 }

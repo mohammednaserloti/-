@@ -28,6 +28,7 @@ import {
 import { exportDebtLedgerToPdf, shareDebtLedgerPdf } from '../utils/exportHelpers';
 import { useSubBackHandler } from '../utils/subBackRegistry';
 import { CustomerPickerDropdown } from './CustomerPickerDropdown';
+import { InlineCalcInput } from './InlineCalcInput';
 
 export type DebtDirection = 'receivable' | 'payable'; // receivable = لي, payable = عليّ
 export type DebtBillingMode = 'points' | 'lump_sum';
@@ -174,6 +175,23 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
   const [returnNoteInput, setReturnNoteInput] = useState('');
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [clientsVersion, setClientsVersion] = useState(0);
+
+  useEffect(() => {
+    const activeId = expandedRowId || payingEntryId || returningEntryId;
+    if (!activeId || linkingEntryId || confirmDeleteEntry) return;
+    const handleOutside = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest(`[data-debt-row-id="${activeId}"]`)) return;
+      // Don't collapse when interacting with portal popovers (e.g. InlineCalcInput)
+      if (target.closest('.fixed.z-\\[120\\]') || target.closest('.fixed.z-\\[160\\]')) return;
+      setExpandedRowId(null);
+      setPayingEntryId(null);
+      setReturningEntryId(null);
+    };
+    document.addEventListener('pointerdown', handleOutside, true);
+    return () => document.removeEventListener('pointerdown', handleOutside, true);
+  }, [expandedRowId, payingEntryId, returningEntryId, linkingEntryId, confirmDeleteEntry]);
 
   useSubBackHandler(Boolean(confirmDeleteEntry), () => setConfirmDeleteEntry(null));
   useSubBackHandler(Boolean(linkingEntryId), () => {
@@ -525,7 +543,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
   );
 
   return (
-    <div className="flex-1 overflow-y-auto p-2.5 sm:p-4 space-y-3 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 print:overflow-visible print:h-auto print:bg-white print:text-slate-900">
+    <div className="flex-1 overflow-y-auto p-2.5 sm:p-4 space-y-3 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100 print:overflow-visible print:h-auto print:bg-white print:text-slate-900">
       <div className="max-w-5xl mx-auto space-y-3">
         {/* Print-only Header */}
         <div className="hidden print:block border-b-2 border-slate-900 pb-2 mb-3">
@@ -537,7 +555,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
           </div>
         </div>
         {/* Compact Top Bar: Mini Summary + Top-Right + (Add) & Search & Backup/Print Icons */}
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-white/95 dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl px-3 py-2 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white/95 dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl px-3 py-2 shadow-xs">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-blue-600/15 border border-blue-500/40 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
               <Wallet className="w-4 h-4" />
@@ -578,7 +596,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               onClick={handleUndo}
               title="تراجع خطوة"
               aria-label="تراجع خطوة"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 disabled:opacity-35 hover:border-blue-500 cursor-pointer"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300 disabled:opacity-35 hover:border-blue-500 cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
@@ -594,10 +612,10 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                 }
               }}
               title="إضافة دين جديد"
-              className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
+              className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors text-white ${
                 showAddForm
-                  ? 'bg-emerald-600 border-emerald-500 text-white'
-                  : 'bg-blue-600 hover:bg-blue-500 border-blue-500 text-white'
+                  ? 'bg-blue-500 border-blue-400'
+                  : 'bg-blue-600 hover:bg-blue-500 border-blue-500'
               }`}
             >
               {showAddForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
@@ -612,11 +630,11 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               title="بحث في الديون"
               className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
                 showSearchBar || searchText
-                  ? 'bg-blue-600 border-blue-500 text-white'
-                  : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 hover:border-blue-500'
+                  ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                  : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
               }`}
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-4 h-4" />
             </button>
 
             <input
@@ -630,27 +648,27 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               title="استيراد سجل الديون"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 hover:border-blue-500 cursor-pointer"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5" />
+              <Upload className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={handleExportPdf}
               title="تنزيل القائمة بصيغة PDF"
               aria-label="تنزيل القائمة بصيغة PDF"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white cursor-pointer"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={handleSharePdf}
               title="إرسال / مشاركة ملف PDF"
               aria-label="إرسال / مشاركة ملف PDF"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
             >
-              <Share2 className="w-3.5 h-3.5" />
+              <Share2 className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -663,7 +681,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
 
         {/* Toggleable Search Bar */}
         {showSearchBar && (
-          <div className="flex items-center gap-2 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-xl px-3 py-2 print:hidden">
+          <div className="flex items-center gap-2 bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-xl px-3 py-2 print:hidden">
             <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
             <input
               type="text"
@@ -689,13 +707,13 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
         {showAddForm && (
           <form
             onSubmit={handleSubmitEntry}
-            className="print:hidden bg-white dark:bg-[#222831] border-2 border-blue-400 dark:border-blue-500/70 rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-md"
+            className="print:hidden bg-white dark:bg-[#121215] border-2 border-blue-400 dark:border-blue-500/70 rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-md"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-extrabold text-slate-900 dark:text-white">
                 {editingId ? 'تعديل قيد مالي' : 'إضافة دين جديد'}
               </span>
-              <div className="flex items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200/80 dark:border-[#303947]">
+              <div className="flex items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] p-1 rounded-xl border border-blue-200/80 dark:border-[#26262b]">
                 <button
                   type="button"
                   onClick={() => setDirection('receivable')}
@@ -723,7 +741,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
 
             {/* Billing Mode Choice: Points vs Lump Sum */}
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200/80 dark:border-[#303947] w-fit">
+              <div className="flex flex-wrap items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] p-1 rounded-xl border border-blue-200/80 dark:border-[#26262b] w-fit">
                 <button
                   type="button"
                   onClick={() => setBillingMode('lump_sum')}
@@ -776,7 +794,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                   value={personName}
                   onChange={(e) => setPersonName(e.target.value)}
                   placeholder={direction === 'receivable' ? 'اسم الزبون...' : 'اسم المحل أو العامل...'}
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-bold text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-sm font-bold text-slate-900 dark:text-white"
                 />
               </div>
               <input
@@ -784,21 +802,20 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                 value={projectOrReason}
                 onChange={(e) => setProjectOrReason(e.target.value)}
                 placeholder="السبب / المشروع (مثال: تأسيس منزل)"
-                className="px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-bold text-slate-900 dark:text-white"
+                className="px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-sm font-bold text-slate-900 dark:text-white"
               />
               <div className="flex items-center gap-1">
-                <input
-                  type="number"
+                <InlineCalcInput
                   required={billingMode === 'lump_sum'}
                   min={0}
                   value={totalAmount}
-                  onChange={(e) => setTotalAmount(e.target.value)}
+                  onChangeValue={setTotalAmount}
                   placeholder={
                     billingMode === 'points'
                       ? 'المبلغ التقديري (اختياري)'
                       : 'المبلغ الكلي (د.ع)'
                   }
-                  className="w-full min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
+                  inputClassName="pr-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
                 />
                 <button
                   type="button"
@@ -810,13 +827,12 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                 </button>
               </div>
               <div className="flex items-center gap-1">
-                <input
-                  type="number"
+                <InlineCalcInput
                   min={0}
                   value={initialPaid}
-                  onChange={(e) => setInitialPaid(e.target.value)}
+                  onChangeValue={setInitialPaid}
                   placeholder="المدفوع (اختياري)"
-                  className="w-full min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
+                  inputClassName="pr-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
                 />
                 <button
                   type="button"
@@ -833,7 +849,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="الهاتف"
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-sm font-mono-tech font-bold text-slate-900 dark:text-white"
                 />
                 <button
                   type="submit"
@@ -845,7 +861,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => resetForm(true)}
-                  className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-[#191f28] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
                 >
                   إلغاء
                 </button>
@@ -856,7 +872,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
 
         {/* Filter Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
-          <div className="flex flex-wrap items-center gap-1 bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] p-1 rounded-xl">
+          <div className="flex flex-wrap items-center gap-1 bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] p-1 rounded-xl">
             {(
               [
                 { id: 'all', label: 'الكل' },
@@ -884,7 +900,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
 
         {/* Clean Customer Rows: Name + Amounts + Link Icon + Expand Arrow */}
         {filteredEntries.length === 0 ? (
-          <div className="p-8 rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-center text-sm text-slate-600 dark:text-slate-400">
+          <div className="p-8 rounded-2xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] text-center text-sm text-slate-600 dark:text-slate-400">
             ماكو قيود مطابقة هسه. اضغط على علامة (+) فوك حتى تضيف دين جديد.
           </div>
         ) : (
@@ -902,7 +918,8 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               return (
                 <div
                   key={item.id}
-                  className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-3 shadow-xs space-y-2.5"
+                  data-debt-row-id={item.id}
+                  className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-3 shadow-xs space-y-2.5"
                 >
                   {/* Collapsed Row Header: ONLY Name + Amounts + Link2 Icon + Expand Arrow */}
                   <div className="flex items-center justify-between gap-2">
@@ -972,7 +989,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                         className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
                           item.isFavorite
                             ? 'bg-amber-50 dark:bg-amber-500/20 border-amber-400 text-amber-500'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-400 hover:text-amber-500'
+                            : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-400 hover:text-amber-500'
                         }`}
                       >
                         <Star className={`w-3.5 h-3.5 ${item.isFavorite ? 'fill-amber-400' : ''}`} />
@@ -984,7 +1001,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                           setNewLinkName('');
                         }}
                         title="ربط الاسم باسم زبون محفوظ سابقاً"
-                        className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
+                        className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
                       >
                         <Link2 className="w-4 h-4" />
                       </button>
@@ -992,7 +1009,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                         type="button"
                         onClick={() => setExpandedRowId(isExpanded ? null : item.id)}
                         title={isExpanded ? 'طي حساب الزبون' : 'فتح حساب الزبون'}
-                        className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 cursor-pointer"
+                        className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-blue-600 dark:text-blue-400 cursor-pointer"
                       >
                         {isExpanded ? (
                           <ChevronUp className="w-4 h-4" />
@@ -1005,7 +1022,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
 
                   {/* Expanded Customer Debt Details & Action Options */}
                   {isExpanded && (
-                    <div className="pt-2.5 border-t border-blue-100 dark:border-[#303947] space-y-2.5">
+                    <div className="pt-2.5 border-t border-blue-100 dark:border-[#26262b] space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
                         <div>
                           {item.projectOrReason} · <span className="font-mono-tech">{item.date}</span>
@@ -1084,7 +1101,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                               onClick={() =>
                                 setExpandedHistoryId(expandedHistoryId === item.id ? null : item.id)
                               }
-                              className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
                             >
                               السجل ({item.payments.length})
                             </button>
@@ -1096,7 +1113,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                             type="button"
                             onClick={() => handleStartEdit(item)}
                             title="تعديل بيانات القيد"
-                            className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300 hover:text-blue-600 cursor-pointer"
+                            className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 hover:text-blue-600 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -1104,7 +1121,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                             type="button"
                             onClick={() => setConfirmDeleteEntry(item)}
                             title="حذف"
-                            className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-500 hover:text-red-600 cursor-pointer"
+                            className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-500 hover:text-red-600 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1132,7 +1149,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                                   ? `المبلغ (الحد ${remaining})`
                                   : 'مبلغ الدفعة الجديدة'
                               }
-                              className="w-36 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-mono-tech font-bold"
+                              className="w-36 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-mono-tech font-bold"
                             />
                             <button
                               type="button"
@@ -1149,7 +1166,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                             value={paymentNoteInput}
                             onChange={(e) => setPaymentNoteInput(e.target.value)}
                             placeholder="ملاحظة الدفعة..."
-                            className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold"
+                            className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-bold"
                           />
                           <button
                             type="button"
@@ -1172,7 +1189,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                               value={returnAmountInput}
                               onChange={(e) => setReturnAmountInput(e.target.value)}
                               placeholder={`المرجع (الحد ${item.paidAmount})`}
-                              className="w-36 px-2.5 py-1.5 rounded-lg border border-amber-500 bg-amber-50/50 dark:bg-[#191f28] text-xs font-mono-tech font-bold"
+                              className="w-36 px-2.5 py-1.5 rounded-lg border border-amber-500 bg-amber-50/50 dark:bg-[#0c0c0f] text-xs font-mono-tech font-bold"
                             />
                             <button
                               type="button"
@@ -1189,7 +1206,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                             value={returnNoteInput}
                             onChange={(e) => setReturnNoteInput(e.target.value)}
                             placeholder="سبب الإرجاع (اختياري)..."
-                            className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold"
+                            className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-bold"
                           />
                           <button
                             type="button"
@@ -1203,7 +1220,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
 
                       {/* Payment & Return History */}
                       {expandedHistoryId === item.id && item.payments.length > 0 && (
-                        <div className="bg-[#f4f8ff] dark:bg-[#191f28] rounded-xl p-2.5 space-y-1 text-xs">
+                        <div className="bg-[#f4f8ff] dark:bg-[#0c0c0f] rounded-xl p-2.5 space-y-1 text-xs">
                           {item.payments.map((p) => (
                             <div key={p.id} className="flex items-center justify-between">
                               <span className="text-slate-700 dark:text-slate-300">
@@ -1241,7 +1258,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-sm bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -1251,7 +1268,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setLinkingEntryId(null)}
-                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1277,7 +1294,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                       key={nm}
                       type="button"
                       onClick={() => handleLinkEntryToCustomer(linkingTargetEntry.id, nm)}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#303947] text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer transition-colors"
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#26262b] text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer transition-colors"
                     >
                       <span>{nm}</span>
                       <Link2 className="w-3.5 h-3.5 opacity-75" />
@@ -1286,7 +1303,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               </div>
             )}
 
-            <div className="pt-2 border-t border-blue-100 dark:border-[#303947] space-y-2">
+            <div className="pt-2 border-t border-blue-100 dark:border-[#26262b] space-y-2">
               <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
                 أو إضافة اسم جديد والربط به مباشرة:
               </div>
@@ -1296,7 +1313,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
                   value={newLinkName}
                   onChange={(e) => setNewLinkName(e.target.value)}
                   placeholder="اكتب الاسم الجديد..."
-                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold text-slate-900 dark:text-white"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-bold text-slate-900 dark:text-white"
                 />
                 <button
                   type="button"
@@ -1320,7 +1337,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 shadow-2xl space-y-3"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 shadow-2xl space-y-3"
           >
             <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
               تأكيد حذف القيد المالي
@@ -1343,7 +1360,7 @@ export const DebtLedgerWorkspace: React.FC<DebtLedgerWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDeleteEntry(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>

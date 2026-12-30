@@ -395,7 +395,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full sm:max-w-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] animate-popover-in"
+          className="w-full sm:max-w-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] animate-popover-in"
         >
           {/* Sheet handle for mobile */}
           <div className="sm:hidden flex justify-center pt-2">
@@ -403,7 +403,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
           </div>
 
           {/* Header */}
-          <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-blue-100 dark:border-[#303947]">
+          <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-blue-100 dark:border-[#26262b]">
             <div>
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
                 {isEditing ? 'تعديل الملاحظة' : 'ملاحظة سريعة'}
@@ -441,7 +441,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
               <button
                 type="button"
                 onClick={handleCloseWithAutoDraft}
-                className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
                 aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
@@ -459,7 +459,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                     key={tpl.id}
                     type="button"
                     onClick={() => applyTemplate(tpl)}
-                    className="whitespace-nowrap shrink-0 px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-100 dark:hover:bg-[#2a3340] border border-blue-200 dark:border-[#303947] text-[11px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
+                    className="whitespace-nowrap shrink-0 px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-100 dark:hover:bg-[#2a3340] border border-blue-200 dark:border-[#26262b] text-[11px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
                   >
                     {tpl.label}
                   </button>
@@ -468,7 +468,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
             )}
 
             {/* Type Selector */}
-            <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#303947]">
+            <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-100 dark:border-[#26262b]">
               {typeButtons.map((t) => {
                 const active = draft.type === t.id;
                 return (
@@ -479,7 +479,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                     className={`min-h-[40px] rounded-lg text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                       active
                         ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-[#222831]'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-[#121215]'
                     }`}
                   >
                     {t.icon}
@@ -502,7 +502,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                     className={`min-h-[38px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                       selected
                         ? `${meta.cardTint} ${meta.borderTint} ${meta.textTint} ring-1 ring-current`
-                        : 'bg-white dark:bg-[#191f28] border-blue-100 dark:border-[#303947] text-slate-600 dark:text-slate-300'
+                        : 'bg-white dark:bg-[#0c0c0f] border-blue-100 dark:border-[#26262b] text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     <span className={`w-2.5 h-2.5 rounded-full ${meta.dotBg}`} />
@@ -518,7 +518,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
               value={draft.title}
               onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
               placeholder="عنوان الملاحظة (اختياري)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
 
             {/* Primary Text Area + Voice Mic Button */}
@@ -529,7 +529,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                 value={draft.text}
                 onChange={(e) => setDraft((prev) => ({ ...prev, text: e.target.value }))}
                 placeholder={`اكتب ${NOTE_TYPE_LABELS[draft.type]} هنا...`}
-                className="w-full px-3.5 py-2.5 pl-12 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-sm text-slate-900 dark:text-white leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3.5 py-2.5 pl-12 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-sm text-slate-900 dark:text-white leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               <button
                 type="button"
@@ -546,14 +546,14 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
             </div>
 
             {voiceMsg && (
-              <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947] rounded-xl px-3 py-2">
+              <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-[#0c0c0f] border border-blue-200/70 dark:border-[#26262b] rounded-xl px-3 py-2">
                 {voiceMsg}
               </div>
             )}
 
             {/* Type-Specific Body: Checklist */}
             {draft.type === 'checklist' && (
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2">
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -566,7 +566,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                       }
                     }}
                     placeholder="أضف مهمة أو مادة (مثلاً: شراء 3 قواطع)"
-                    className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                    className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <button
                     type="button"
@@ -581,7 +581,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                     {draft.checklist.map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-100 dark:border-[#303947]"
+                        className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b]"
                       >
                         <input
                           type="checkbox"
@@ -624,7 +624,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
 
             {/* Type-Specific Body: Measurement */}
             {draft.type === 'measurement' && (
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2.5">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2.5">
                 <input
                   type="text"
                   value={draft.measurement.pointName}
@@ -635,7 +635,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                     }))
                   }
                   placeholder="اسم النقطة المقاسة (مثال: بنل المطبخ L1-N)"
-                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -649,7 +649,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                       }))
                     }
                     placeholder="القيمة (مثلاً 224)"
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-sm font-mono-tech font-bold text-slate-900 dark:text-white text-center"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-sm font-mono-tech font-bold text-slate-900 dark:text-white text-center"
                   />
                   <div className="grid grid-cols-4 gap-1">
                     {MEASUREMENT_UNITS.map((u) => (
@@ -669,7 +669,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                         className={`rounded-lg text-xs font-mono-tech font-bold border cursor-pointer ${
                           draft.measurement.unit === u.id
                             ? 'bg-blue-600 border-blue-500 text-white'
-                            : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                            : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                         }`}
                       >
                         {u.id}
@@ -682,7 +682,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
 
             {/* Type-Specific Body: Photo */}
             {draft.type === 'photo' && (
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2.5">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2.5">
                 <input
                   ref={cameraInputRef}
                   type="file"
@@ -712,7 +712,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                     type="button"
                     disabled={photoBusy}
                     onClick={() => galleryInputRef.current?.click()}
-                    className="min-h-[42px] rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="min-h-[42px] rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <ImageIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                     <span>اختيار من المعرض</span>
@@ -721,7 +721,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
 
                 {draft.imageDataUrl && (
                   <div className="space-y-2">
-                    <div className="relative rounded-xl overflow-hidden border border-blue-200 dark:border-[#303947] bg-slate-900">
+                    <div className="relative rounded-xl overflow-hidden border border-blue-200 dark:border-[#26262b] bg-slate-900">
                       <img
                         src={draft.imageDataUrl}
                         alt="صورة الملاحظة"
@@ -753,13 +753,13 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                   value={draft.imageCaption ?? ''}
                   onChange={(e) => setDraft((prev) => ({ ...prev, imageCaption: e.target.value }))}
                   placeholder="تعليق على الصورة..."
-                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-semibold text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-semibold text-slate-900 dark:text-white"
                 />
               </div>
             )}
 
             {/* Direct Saved-Client Link (Stage 6: appears on client page without copying) */}
-            <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] space-y-1.5 text-xs">
+            <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] space-y-1.5 text-xs">
               <div className="flex items-center gap-1.5 font-extrabold text-blue-700 dark:text-blue-300">
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>ربط بزبون محفوظ</span>
@@ -810,13 +810,13 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
             <button
               type="button"
               onClick={() => setShowAdvanced((s) => !s)}
-              className="w-full py-2 rounded-xl border border-dashed border-blue-300 dark:border-[#364152] text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-50/70 dark:hover:bg-[#191f28] cursor-pointer"
+              className="w-full py-2 rounded-xl border border-dashed border-blue-300 dark:border-[#364152] text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-50/70 dark:hover:bg-[#0c0c0f] cursor-pointer"
             >
               {showAdvanced ? 'إخفاء المشروع والوسوم والتذكير' : '+ مشروع، موقع، وسوم #، أو تذكير'}
             </button>
 
             {showAdvanced && (
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2.5 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div className="font-bold text-slate-600 dark:text-slate-300">
                     <span className="block mb-1">المشروع المرتبط</span>
@@ -846,7 +846,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                       value={draft.location}
                       onChange={(e) => setDraft((prev) => ({ ...prev, location: e.target.value }))}
                       placeholder="مثلاً: الطابق الثاني - بنل المطبخ"
-                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-bold"
+                      className="w-full mt-1 px-2.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-bold"
                     />
                   </label>
                 </div>
@@ -858,7 +858,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                     value={draft.tagsText}
                     onChange={(e) => setDraft((prev) => ({ ...prev, tagsText: e.target.value }))}
                     placeholder="#إيرث #سبلت #بنل"
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 font-bold"
+                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300 font-bold"
                   />
                 </label>
 
@@ -871,7 +871,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
                     type="datetime-local"
                     value={draft.reminderAt ?? ''}
                     onChange={(e) => setDraft((prev) => ({ ...prev, reminderAt: e.target.value || undefined }))}
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                 </label>
               </div>
@@ -879,7 +879,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
           </div>
 
           {/* Footer CTA */}
-          <div className="flex items-center gap-2 p-3 border-t border-blue-100 dark:border-[#303947]">
+          <div className="flex items-center gap-2 p-3 border-t border-blue-100 dark:border-[#26262b]">
             <button
               type="button"
               onClick={() => handleCommit(true)}
@@ -891,7 +891,7 @@ export const QuickNoteModal: React.FC<QuickNoteModalProps> = ({
             <button
               type="button"
               onClick={handleCloseWithAutoDraft}
-              className="min-h-[44px] px-4 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer"
+              className="min-h-[44px] px-4 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer"
             >
               {isEditing ? 'إلغاء' : 'لاحقاً'}
             </button>

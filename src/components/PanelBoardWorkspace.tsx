@@ -22,6 +22,7 @@ import {
   PANEL_CATEGORY_LABELS,
   PANEL_MODULES_CATALOG,
 } from '../data/panelCatalog';
+import { ToggleSwitch } from './ToggleSwitch';
 import {
   PanelAccessoryItem,
   PanelBoardKind,
@@ -29,7 +30,8 @@ import {
   PanelSavedPayload,
   PlacedPanelModule,
 } from '../types/panel';
-import { ATTRIBUTION_TEXT, ProjectPointEntry } from '../types/points';
+import { ProjectPointEntry } from '../types/points';
+import { getBrandingFooterText } from '../config/branding';
 import { shareOrDownloadDataUrl } from '../utils/exportHelpers';
 import { usePinchZoom } from '../utils/usePinchZoom';
 import { AppSelect } from './AppSelect';
@@ -545,7 +547,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 15px IBM Plex Sans Arabic, Tajawal, Arial';
     ctx.textAlign = 'center';
-    ctx.fillText(ATTRIBUTION_TEXT, w / 2, h - 18);
+    ctx.fillText(getBrandingFooterText(), w / 2, h - 18);
 
     return canvas.toDataURL('image/png');
   };
@@ -568,14 +570,14 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
       dataUrl,
       `panel_board_${Date.now()}.png`,
       `لوحة التوزيع: ${titleAr}`,
-      `قائمة مواد وتوزيع لوحة: ${titleAr} — ${ATTRIBUTION_TEXT}`
+      `قائمة مواد وتوزيع لوحة: ${titleAr} — ${getBrandingFooterText()}`
     );
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
+    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100">
       {/* Icon-Only Top Action Strip */}
-      <div className="relative flex items-center justify-between gap-2 px-3 py-1.5 bg-white/95 dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] shrink-0 print:hidden z-30">
+      <div className="relative flex items-center justify-between gap-2 px-3 py-1.5 bg-white/95 dark:bg-[#121215] border-b border-blue-200/80 dark:border-[#26262b] shrink-0 print:hidden z-30">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -585,13 +587,13 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
               setShowWarningsMenu(false);
             }}
             title="القواطع والقطع"
-            className={`flex items-center justify-center w-9 h-9 rounded-xl border cursor-pointer transition-colors ${
+            className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors text-white ${
               showPartsDrawer
-                ? 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-[#2a3340]'
+                ? 'bg-orange-500 border-orange-400'
+                : 'bg-orange-600 hover:bg-orange-500 border-orange-500'
             }`}
           >
-            <LayoutGrid className="w-4 h-4" />
+            <Plus className="w-4 h-4" />
           </button>
 
           <div className="relative">
@@ -602,10 +604,10 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                 setShowWarningsMenu(false);
               }}
               title="نوع لوحة التوزيع والإعدادات (بدي سيركت / ATS / 3 فيز)"
-              className={`flex items-center justify-center w-9 h-9 rounded-xl border cursor-pointer transition-colors ${
+              className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
                 showBoardMenu
-                  ? 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                  : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-[#2a3340]'
+                  ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                  : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
               }`}
             >
               <SlidersHorizontal className="w-4 h-4" />
@@ -617,7 +619,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                   className="fixed inset-0 z-30"
                   onClick={() => setShowBoardMenu(false)}
                 />
-                <div className="absolute right-0 top-11 z-40 w-72 sm:w-80 rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-2xl p-3.5 space-y-3">
+                <div className="absolute right-0 top-11 z-40 w-72 sm:w-80 rounded-2xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] shadow-2xl p-3.5 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-extrabold text-slate-900 dark:text-white">
                       إعدادات لوحة التوزيع
@@ -635,7 +637,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                     <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1.5">
                       نوع اللوحة
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] p-1 rounded-xl text-xs font-bold">
+                    <div className="grid grid-cols-3 gap-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] p-1 rounded-xl text-xs font-bold">
                       {(
                         [
                           { id: 'home_db', label: 'بدي سيركت' },
@@ -693,7 +695,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                       type="text"
                       value={titleAr}
                       onChange={(e) => setTitleAr(e.target.value)}
-                      className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-900 dark:text-white"
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-900 dark:text-white"
                       placeholder="لوحة توزيع..."
                     />
                   </label>
@@ -710,10 +712,10 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
               setShowWarningsMenu(false);
             }}
             title="قائمة المواد والتجهيزات"
-            className={`relative flex items-center justify-center w-9 h-9 rounded-xl border cursor-pointer transition-colors ${
+            className={`relative flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
               showBomDrawer
-                ? 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-[#2a3340]'
+                ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
             }`}
           >
             <Package className="w-4 h-4" />
@@ -738,14 +740,10 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                   : 'الملاحظات والتحذيرات (سليم)'
               }
               aria-label="التحذيرات والملاحظات"
-              className={`relative flex items-center justify-center w-9 h-9 rounded-xl border cursor-pointer transition-all ${
-                analysis.warnings.length > 0
-                  ? showWarningsMenu
-                    ? 'bg-amber-500 border-amber-400 text-white shadow-md'
-                    : 'bg-amber-500/15 dark:bg-amber-500/20 border-amber-500 text-amber-600 dark:text-amber-300 shadow-xs animate-pulse'
-                  : showWarningsMenu
-                  ? 'bg-emerald-600 border-emerald-500 text-white shadow-sm'
-                  : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/70 dark:border-[#303947] text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300'
+              className={`relative flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-all ${
+                showWarningsMenu
+                  ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                  : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
               }`}
             >
               <AlertTriangle className="w-4 h-4" />
@@ -762,8 +760,8 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                   className="fixed inset-0 z-30"
                   onClick={() => setShowWarningsMenu(false)}
                 />
-                <div className="absolute right-0 top-11 z-40 w-72 sm:w-80 rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] shadow-2xl p-3.5 space-y-2.5 animate-popover-in">
-                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-blue-100 dark:border-[#303947]">
+                <div className="absolute right-0 top-11 z-40 w-72 sm:w-80 rounded-2xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] shadow-2xl p-3.5 space-y-2.5 animate-popover-in">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-blue-100 dark:border-[#26262b]">
                     <span className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                       <AlertTriangle
                         className={`w-4 h-4 ${
@@ -817,7 +815,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
             onClick={handleTransferToPoints}
             disabled={modules.length === 0}
             title="ترحيل لحاسبة النقاط"
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-40 cursor-pointer"
           >
             <ArrowUpRight className="w-4 h-4" />
           </button>
@@ -825,7 +823,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
             type="button"
             onClick={handleExportPng}
             title="حفظ صورة PNG"
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
           >
             <Download className="w-4 h-4" />
           </button>
@@ -834,7 +832,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
             onClick={handleSharePanel}
             title="إرسال / مشاركة"
             aria-label="إرسال / مشاركة"
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a3340] border border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-400 cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
           >
             <Share2 className="w-4 h-4" />
           </button>
@@ -856,7 +854,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
         {/* Right Side Dropdown Drawer (RTL): DIN Modules Palette */}
         {showPartsDrawer && (
         <aside
-          className="absolute inset-y-0 right-0 z-30 lg:static w-80 max-w-[85vw] shrink-0 h-full bg-white dark:bg-[#222831] border-l border-blue-200 dark:border-[#303947] overflow-y-auto p-3.5 space-y-4 shadow-2xl lg:shadow-none print:hidden"
+          className="absolute inset-y-0 right-0 z-30 lg:static w-80 max-w-[85vw] shrink-0 h-full bg-white dark:bg-[#121215] border-l border-blue-200 dark:border-[#26262b] overflow-y-auto p-3.5 space-y-4 shadow-2xl lg:shadow-none print:hidden"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -880,7 +878,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPartsDrawer(false)}
-                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
                 title="إغلاق"
               >
                 <X className="w-4 h-4" />
@@ -893,7 +891,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
               (m) => m.category === cat
             );
             const catStyle =
-              'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300';
+              'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300';
 
             return (
               <section key={cat} className={`p-2.5 rounded-2xl border space-y-2 ${catStyle}`}>
@@ -906,7 +904,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                       key={def.type}
                       type="button"
                       onClick={() => handleAddModule(def.type)}
-                      className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-white dark:bg-[#222831] hover:bg-blue-50 dark:hover:bg-[#2a3340] border border-blue-200/80 dark:border-[#303947] hover:border-blue-500 text-right cursor-pointer transition-colors shadow-xs"
+                      className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-white dark:bg-[#121215] hover:bg-blue-50 dark:hover:bg-[#2a3340] border border-blue-200/80 dark:border-[#26262b] hover:border-blue-500 text-right cursor-pointer transition-colors shadow-xs"
                     >
                       <span
                         style={{ backgroundColor: def.color }}
@@ -931,37 +929,34 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
           })}
 
           {/* Essential Busbars Toggle */}
-          <section className="p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2.5">
+          <section className="p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2.5">
             <h3 className="text-xs font-extrabold text-blue-700 dark:text-blue-300">
               تجهيزات الربط الأساسية
             </h3>
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={hasNeutralBar}
-                onChange={(e) => setHasNeutralBar(e.target.checked)}
-                className="accent-blue-600 w-4 h-4"
-              />
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
               <span>مجمع البارد النحاسي (Neutral Bar)</span>
-            </label>
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={hasEarthBar}
-                onChange={(e) => setHasEarthBar(e.target.checked)}
-                className="accent-emerald-600 w-4 h-4"
+              <ToggleSwitch
+                checked={hasNeutralBar}
+                ariaLabel="مجمع البارد النحاسي"
+                onChange={setHasNeutralBar}
               />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
               <span>مجمع الإيرث النحاسي (Earth Bar)</span>
-            </label>
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={hasCombBusbar}
-                onChange={(e) => setHasCombBusbar(e.target.checked)}
-                className="accent-blue-600 w-4 h-4"
+              <ToggleSwitch
+                checked={hasEarthBar}
+                ariaLabel="مجمع الإيرث النحاسي"
+                onChange={setHasEarthBar}
               />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
               <span>مشط باسبار نحاس للقواطع (Busbar)</span>
-            </label>
+              <ToggleSwitch
+                checked={hasCombBusbar}
+                ariaLabel="مشط باسبار نحاس للقواطع"
+                onChange={setHasCombBusbar}
+              />
+            </div>
           </section>
         </aside>
         )}
@@ -971,7 +966,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
           onTouchStart={pinchHandlers.onTouchStart}
           onTouchMove={pinchHandlers.onTouchMove}
           onTouchEnd={pinchHandlers.onTouchEnd}
-          className="relative flex flex-1 w-full flex-col h-full bg-[#eef5ff] dark:bg-[#181c22] p-2.5 sm:p-4 overflow-auto items-center justify-start print:hidden"
+          className="relative flex flex-1 w-full flex-col h-full bg-[#eef5ff] dark:bg-[#000000] p-2.5 sm:p-4 overflow-auto items-center justify-start print:hidden"
         >
           {/* Zoom + Summary Strip */}
           <div className="w-full max-w-5xl flex flex-wrap items-center justify-between gap-2 mb-2.5">
@@ -991,7 +986,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-1 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-xl p-1 shadow-xs">
+            <div className="flex items-center gap-1 bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-xl p-1 shadow-xs">
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
@@ -1020,10 +1015,10 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
           {/* Visual Panel Enclosure Box */}
           <div
             style={{ transform: `scale(${zoom})`, transformOrigin: 'top center' }}
-            className="w-full max-w-5xl rounded-2xl bg-slate-200 dark:bg-[#222831] border-4 border-slate-400 dark:border-[#394252] shadow-2xl p-4 sm:p-5 space-y-4 transition-transform"
+            className="w-full max-w-5xl rounded-2xl bg-slate-200 dark:bg-[#121215] border-4 border-slate-400 dark:border-[#394252] shadow-2xl p-4 sm:p-5 space-y-4 transition-transform"
           >
             {/* Enclosure Header + Top Copper Busbars (Neutral & Earth) */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-300 dark:border-[#303947]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-300 dark:border-[#26262b]">
               <div>
                 <div className="text-sm font-extrabold text-slate-900 dark:text-white">{titleAr}</div>
                 <div className="text-xs text-slate-600 dark:text-slate-400">
@@ -1068,7 +1063,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                 return (
                   <div
                     key={rIdx}
-                    className="relative rounded-xl bg-slate-100 dark:bg-[#191f28] border border-slate-300 dark:border-[#303947] p-3 min-h-[150px]"
+                    className="relative rounded-xl bg-slate-100 dark:bg-[#0c0c0f] border border-slate-300 dark:border-[#26262b] p-3 min-h-[150px]"
                   >
                     <div className="flex items-center justify-between mb-2 text-xs text-slate-600 dark:text-slate-400 font-bold">
                       <span>الصف رقم {rIdx + 1} (سكة DIN)</span>
@@ -1150,7 +1145,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
             </div>
 
             {boardKind === 'industrial_3p' && (
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-300 dark:border-[#303947] text-center text-xs">
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-300 dark:border-[#26262b] text-center text-xs">
                 <div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700/60">
                   <div className="text-xs font-bold text-amber-800 dark:text-amber-300">طور L1</div>
                   <div className="font-mono-tech text-sm font-extrabold text-slate-900 dark:text-white">{analysis.phaseAmps.L1} A</div>
@@ -1169,7 +1164,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
 
           {/* Compact Floating Quick Editor when a Breaker is Selected */}
           {selectedMod && (
-            <div className="w-full max-w-5xl mt-3 p-3.5 rounded-2xl bg-white dark:bg-[#222831] border border-blue-300 dark:border-blue-800/70 shadow-lg space-y-2.5">
+            <div className="w-full max-w-5xl mt-3 p-3.5 rounded-2xl bg-white dark:bg-[#121215] border border-blue-300 dark:border-blue-800/70 shadow-lg space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-extrabold text-blue-700 dark:text-blue-300 truncate">
                   {PANEL_MODULES_CATALOG[selectedMod.type].nameAr}
@@ -1189,7 +1184,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedModId(null)}
-                    className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-500 cursor-pointer"
+                    className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-500 cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1209,7 +1204,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                         )
                       )
                     }
-                    className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white"
+                    className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white"
                   />
                 </label>
                 <label className="text-slate-700 dark:text-slate-300">
@@ -1228,7 +1223,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                         )
                       )
                     }
-                    className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                    className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                   />
                 </label>
                 <div className="text-slate-700 dark:text-slate-300">
@@ -1274,7 +1269,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
         <aside
           className={`${
             showBomDrawer ? 'block' : 'hidden print:block'
-          } absolute inset-y-0 left-0 z-30 lg:static w-84 xl:w-96 max-w-[88vw] shrink-0 h-full bg-white dark:bg-[#222831] border-r border-blue-200 dark:border-[#303947] overflow-y-auto p-3.5 space-y-4 shadow-2xl lg:shadow-none print:w-full print:bg-white print:text-slate-900`}
+          } absolute inset-y-0 left-0 z-30 lg:static w-84 xl:w-96 max-w-[88vw] shrink-0 h-full bg-white dark:bg-[#121215] border-r border-blue-200 dark:border-[#26262b] overflow-y-auto p-3.5 space-y-4 shadow-2xl lg:shadow-none print:w-full print:bg-white print:text-slate-900`}
         >
           <div className="flex items-center justify-between print:hidden">
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -1284,7 +1279,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setShowBomDrawer(false)}
-              className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+              className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
               title="إغلاق"
             >
               <X className="w-4 h-4" />
@@ -1292,7 +1287,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
           </div>
           {/* Selected Module Settings */}
           {selectedMod && (
-            <div className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-300 dark:border-blue-800/70 space-y-3 print:hidden">
+            <div className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-300 dark:border-blue-800/70 space-y-3 print:hidden">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-extrabold text-blue-700 dark:text-blue-300">
                   {PANEL_MODULES_CATALOG[selectedMod.type].nameAr}
@@ -1322,7 +1317,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                       )
                     )
                   }
-                  className="w-full mt-1 px-3 py-1.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white text-xs sm:text-sm font-bold"
+                  className="w-full mt-1 px-3 py-1.5 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white text-xs sm:text-sm font-bold"
                 />
               </label>
 
@@ -1343,7 +1338,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                         )
                       )
                     }
-                    className="w-full mt-1 px-2 py-1.5 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                    className="w-full mt-1 px-2 py-1.5 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                   />
                 </label>
 
@@ -1387,7 +1382,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
           )}
 
           {/* Auto BOM Section */}
-          <section className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2.5">
+          <section className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-blue-700 dark:text-blue-300 print:text-slate-900 flex items-center gap-1.5">
                 <Package className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -1398,11 +1393,11 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
               </span>
             </div>
 
-            <div className="space-y-1.5 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-xl p-3 text-xs sm:text-sm print:bg-slate-50 print:border-slate-300">
+            <div className="space-y-1.5 bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-xl p-3 text-xs sm:text-sm print:bg-slate-50 print:border-slate-300">
               {bomItems.map((item, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between gap-2 py-1.5 border-b border-blue-100 dark:border-[#303947] last:border-0"
+                  className="flex items-center justify-between gap-2 py-1.5 border-b border-blue-100 dark:border-[#26262b] last:border-0"
                 >
                   <span className="text-slate-800 dark:text-slate-200 print:text-slate-800">{item.label}</span>
                   <span className="font-mono-tech font-extrabold text-blue-600 dark:text-blue-400 print:text-slate-900 shrink-0">
@@ -1414,7 +1409,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
           </section>
 
           {/* Essential Installation Accessories Checklist */}
-          <section className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2.5">
+          <section className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2.5">
             <h3 className="text-sm font-extrabold text-emerald-700 dark:text-emerald-300 print:text-slate-900 flex items-center gap-1.5">
               <CheckSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span>ملحقات ومواد التثبيت والربط</span>
@@ -1427,7 +1422,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                   className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs sm:text-sm cursor-pointer ${
                     acc.checked
                       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 dark:border-emerald-700 text-emerald-900 dark:text-emerald-100'
-                      : 'bg-white dark:bg-[#222831] border-blue-200/80 dark:border-[#303947] text-slate-700 dark:text-slate-300'
+                      : 'bg-white dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -1489,21 +1484,21 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
                 value={newAccName}
                 onChange={(e) => setNewAccName(e.target.value)}
                 placeholder="أضف مادة أخرى..."
-                className="col-span-3 px-2.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs text-slate-900 dark:text-white"
+                className="col-span-3 px-2.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs text-slate-900 dark:text-white"
               />
               <input
                 type="number"
                 min={1}
                 value={newAccQty}
                 onChange={(e) => setNewAccQty(Math.max(1, Number(e.target.value)))}
-                className="col-span-1 px-1.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs text-slate-900 dark:text-white font-mono-tech text-center"
+                className="col-span-1 px-1.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs text-slate-900 dark:text-white font-mono-tech text-center"
               />
               <input
                 type="text"
                 value={newAccUnit}
                 onChange={(e) => setNewAccUnit(e.target.value)}
                 placeholder="وحدة"
-                className="col-span-1 px-1.5 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs text-slate-900 dark:text-white text-center"
+                className="col-span-1 px-1.5 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs text-slate-900 dark:text-white text-center"
               />
               <button
                 type="submit"
@@ -1522,7 +1517,7 @@ export const PanelBoardWorkspace: React.FC<PanelBoardWorkspaceProps> = ({
           )}
 
           <div className="hidden print:block text-center text-xs font-bold text-slate-900 pt-4 border-t border-slate-300">
-            {ATTRIBUTION_TEXT}
+            {getBrandingFooterText()}
           </div>
         </aside>
       </div>

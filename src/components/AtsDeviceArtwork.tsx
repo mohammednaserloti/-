@@ -68,6 +68,7 @@ export const ARTWORK_PHOTO_MAP: Record<string, string> = {
   cable_gland: '/assets/panel-parts/cable_gland.png',
   // Feeders & Sub-panel reference
   grid_source: '/src/assets/images/grid_source_feeder_1798131238021.jpg',
+  gen_source: '/src/assets/images/grid_source_feeder_1798131238021.jpg',
   solar_inverter: '/src/assets/images/solar_inverter_source_1798131237372.jpg',
   load_sub_panel: '/assets/panel-parts-360/enclosure/front.png',
 };
@@ -168,6 +169,58 @@ export const AtsDeviceArtwork: React.FC<AtsDeviceArtworkProps> = ({
           <rect x="88" y="40" width="22" height="12" rx="3" fill="#94a3b8" />
           <rect x="42" y="12" width="22" height="12" rx="2" fill="#1e293b" />
           <rect x="26" y="68" width="54" height="8" rx="2" fill="#1e293b" />
+        </svg>
+      );
+    case 'door_filter':
+      return (
+        <svg viewBox="0 0 120 90" className={className} aria-hidden="true">
+          <rect x="22" y="10" width="76" height="70" rx="8" fill="#cbd5e1" stroke="#475569" strokeWidth="3" />
+          {[22, 32, 42, 52, 62, 70].map((y) => (
+            <line key={y} x1="30" y1={y} x2="90" y2={y} stroke="#334155" strokeWidth="4" strokeLinecap="round" />
+          ))}
+        </svg>
+      );
+    case 'door_fan':
+      return (
+        <svg viewBox="0 0 120 90" className={className} aria-hidden="true">
+          <rect x="22" y="8" width="76" height="74" rx="10" fill="#1e293b" stroke="#38bdf8" strokeWidth="2.5" />
+          <circle cx="60" cy="45" r="26" fill="#0f172a" stroke="#64748b" strokeWidth="2.5" />
+          <path d="M60 45 L60 22 A14 14 0 0 1 74 34 Z" fill="#38bdf8" />
+          <path d="M60 45 L82 54 A14 14 0 0 1 65 65 Z" fill="#38bdf8" />
+          <path d="M60 45 L38 56 A14 14 0 0 1 44 35 Z" fill="#38bdf8" />
+          <circle cx="60" cy="45" r="6" fill="#cbd5e1" />
+        </svg>
+      );
+    case 'door_lamp':
+      return (
+        <svg viewBox="0 0 120 90" className={className} aria-hidden="true">
+          <circle cx="60" cy="45" r="28" fill="#1e293b" stroke="#94a3b8" strokeWidth="4" />
+          <circle cx="60" cy="45" r="19" fill="#22c55e" />
+          <circle cx="53" cy="37" r="6" fill="#bbf7d0" opacity="0.7" />
+        </svg>
+      );
+    case 'door_estop':
+      return (
+        <svg viewBox="0 0 120 90" className={className} aria-hidden="true">
+          <rect x="24" y="10" width="72" height="70" rx="8" fill="#facc15" stroke="#854d0e" strokeWidth="2.5" />
+          <circle cx="60" cy="45" r="22" fill="#dc2626" stroke="#7f1d1d" strokeWidth="3" />
+          <circle cx="54" cy="38" r="5" fill="#fca5a5" opacity="0.6" />
+        </svg>
+      );
+    case 'door_selector':
+      return (
+        <svg viewBox="0 0 120 90" className={className} aria-hidden="true">
+          <circle cx="60" cy="45" r="28" fill="#1e293b" stroke="#cbd5e1" strokeWidth="3" />
+          <rect x="54" y="20" width="12" height="50" rx="4" fill="#f8fafc" transform="rotate(-35 60 45)" />
+        </svg>
+      );
+    case 'door_meter':
+      return (
+        <svg viewBox="0 0 120 90" className={className} aria-hidden="true">
+          <rect x="18" y="14" width="84" height="62" rx="8" fill="#0f172a" stroke="#06b6d4" strokeWidth="3" />
+          <rect x="28" y="24" width="64" height="24" rx="4" fill="#020617" />
+          <text x="60" y="42" textAnchor="middle" fill="#22d3ee" fontSize="15" fontWeight="800" fontFamily="monospace">230V</text>
+          <text x="60" y="64" textAnchor="middle" fill="#34d399" fontSize="11" fontWeight="700" fontFamily="monospace">18.4A</text>
         </svg>
       );
     default:

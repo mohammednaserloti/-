@@ -16,6 +16,7 @@ import {
 import {
   hasPasswordSignInProvider,
   reauthenticateAndDeleteAccount,
+  sendPasswordReset,
 } from '../firebase';
 import { USER_ROLE_LABELS_AR, type UserRole } from '../types/roles';
 import { useSubBackHandler } from '../utils/subBackRegistry';
@@ -68,6 +69,8 @@ export const SwitchRoleDeleteModal: React.FC<SwitchRoleDeleteModalProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [confirmEmail, setConfirmEmail] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const usesPassword = hasPasswordSignInProvider(authUser);
@@ -239,35 +242,65 @@ export const SwitchRoleDeleteModal: React.FC<SwitchRoleDeleteModalProps> = ({
           ) : (
             <form onSubmit={handleConfirmDelete} className="space-y-3.5">
               {usesPassword ? (
-                <label className="block space-y-1.5">
-                  <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
-                    <Lock className="w-3.5 h-3.5 text-rose-500" />
-                    أدخل كلمة سر حسابك لتأكيد الحذف نهائياً
-                  </span>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      dir="ltr"
-                      autoFocus
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full px-3.5 py-2.5 pl-10 rounded-xl bg-slate-50 dark:bg-[#141922] border border-slate-300 dark:border-[#344052] text-slate-900 dark:text-white text-sm font-bold focus:outline-none focus:border-rose-500"
-                    />
+                <div className="space-y-1.5">
+                  <label className="block space-y-1.5">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                      <Lock className="w-3.5 h-3.5 text-rose-500" />
+                      أدخل كلمة سر حسابك لتأكيد الحذف نهائياً
+                    </span>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        dir="ltr"
+                        autoFocus
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full px-3.5 py-2.5 pl-10 rounded-xl bg-slate-50 dark:bg-[#141922] border border-slate-300 dark:border-[#344052] text-slate-900 dark:text-white text-sm font-bold focus:outline-none focus:border-rose-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((s) => !s)}
+                        aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                      {resetMsg || ''}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setShowPassword((s) => !s)}
-                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                      className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      disabled={resetBusy || !authUser.email}
+                      onClick={async () => {
+                        if (!authUser.email) return;
+                        setErrorMsg(null);
+                        setResetMsg(null);
+                        setResetBusy(true);
+                        try {
+                          await sendPasswordReset(authUser.email);
+                          setResetMsg('تم إرسال رابط استعادة كلمة المرور إلى بريدك');
+                        } catch (err) {
+                          setErrorMsg(
+                            err instanceof Error ? err.message : 'تعذر إرسال رابط الاستعادة'
+                          );
+                        } finally {
+                          setResetBusy(false);
+                        }
+                      }}
+                      className="text-[11px] font-extrabold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer disabled:opacity-60 shrink-0"
                     >
-                      {showPassword ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
+                      {resetBusy ? 'جاري الإرسال...' : 'نسيت كلمة المرور؟'}
                     </button>
                   </div>
-                </label>
+                </div>
               ) : (
                 <div className="space-y-2">
                   <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-500/35 rounded-xl p-2.5 leading-relaxed">

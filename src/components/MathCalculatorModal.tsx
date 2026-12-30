@@ -309,7 +309,7 @@ export const MathCalculatorPad: React.FC<{
   return (
     <div className={`space-y-2.5 ${embedded ? '' : ''}`}>
       {/* Display Panel */}
-      <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] p-3 space-y-1.5">
+      <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] p-3 space-y-1.5">
         <div className="flex items-center justify-between gap-1.5 text-[11px]">
           <div className="flex items-center gap-1.5">
             <IconActionButton
@@ -335,7 +335,7 @@ export const MathCalculatorPad: React.FC<{
           <button
             type="button"
             onClick={() => appendToken(lastAns)}
-            className="min-h-[44px] px-2.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200/70 dark:border-[#303947] text-blue-600 dark:text-blue-400 font-mono-tech font-bold cursor-pointer"
+            className="min-h-[44px] px-2.5 rounded-xl bg-white dark:bg-[#121215] border border-blue-200/70 dark:border-[#26262b] text-blue-600 dark:text-blue-400 font-mono-tech font-bold cursor-pointer"
             dir="ltr"
           >
             Ans: {lastAns}
@@ -366,7 +366,7 @@ export const MathCalculatorPad: React.FC<{
 
       {/* History Drawer */}
       {showHistory && (
-        <div className="rounded-2xl bg-white dark:bg-[#1a2029] border border-blue-200/80 dark:border-[#303947] p-2.5 space-y-1.5 max-h-40 overflow-y-auto">
+        <div className="rounded-2xl bg-white dark:bg-[#1a2029] border border-blue-200/80 dark:border-[#26262b] p-2.5 space-y-1.5 max-h-40 overflow-y-auto">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 pb-1 border-b border-blue-100 dark:border-[#2c3442]">
             <span>العمليات الأخيرة</span>
             {history.length > 0 && (
@@ -418,7 +418,7 @@ export const MathCalculatorPad: React.FC<{
             key={b.label}
             type="button"
             onClick={b.action}
-            className="h-10 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#27303e] border border-blue-200/70 dark:border-[#303947] font-mono-tech text-xs font-extrabold text-blue-700 dark:text-blue-300 cursor-pointer active:scale-95 transition-transform"
+            className="h-10 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-50 dark:hover:bg-[#27303e] border border-blue-200/70 dark:border-[#26262b] font-mono-tech text-xs font-extrabold text-blue-700 dark:text-blue-300 cursor-pointer active:scale-95 transition-transform"
           >
             {b.label}
           </button>
@@ -435,7 +435,7 @@ export const MathCalculatorPad: React.FC<{
               ? 'bg-blue-50 dark:bg-[#243042] hover:bg-blue-100 dark:hover:bg-[#2e3c52] border-blue-200 dark:border-[#36465e] text-blue-700 dark:text-blue-300'
               : b.variant === 'action'
               ? 'bg-red-50 dark:bg-red-950/35 hover:bg-red-100 dark:hover:bg-red-950/55 border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-300'
-              : 'bg-white dark:bg-[#222831] hover:bg-slate-50 dark:hover:bg-[#2a313c] border-blue-200/80 dark:border-[#303947] text-slate-900 dark:text-white';
+              : 'bg-white dark:bg-[#121215] hover:bg-slate-50 dark:hover:bg-[#2a313c] border-blue-200/80 dark:border-[#26262b] text-slate-900 dark:text-white';
           return (
             <button
               key={b.label}
@@ -470,9 +470,9 @@ export const MathCalculatorModal: React.FC<MathCalculatorModalProps> = ({ open, 
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm max-h-full overflow-y-auto bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#364152] rounded-2xl p-3.5 shadow-2xl space-y-2.5 animate-popover-in"
+        className="w-full max-w-sm max-h-full overflow-y-auto bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#364152] rounded-2xl p-3.5 shadow-2xl space-y-2.5 animate-popover-in"
       >
-        <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#303947]">
+        <div className="flex items-center justify-between pb-2 border-b border-blue-100 dark:border-[#26262b]">
           <h2 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <Calculator className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             <span>الحاسبة الرياضية</span>
@@ -493,9 +493,9 @@ export const MathCalculatorModal: React.FC<MathCalculatorModalProps> = ({ open, 
 
 export const MathCalculatorWorkspace: React.FC = () => {
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100 p-3 sm:p-5 pb-24">
-      <div className="max-w-lg mx-auto bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
-        <div className="flex items-center justify-between pb-2.5 border-b border-blue-100 dark:border-[#303947]">
+    <div className="flex-1 min-h-0 overflow-y-auto bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100 p-3 sm:p-5 pb-24">
+      <div className="max-w-lg mx-auto bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
+        <div className="flex items-center justify-between pb-2.5 border-b border-blue-100 dark:border-[#26262b]">
           <div className="flex items-center gap-2">
             <span className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
               <Calculator className="w-4 h-4" />

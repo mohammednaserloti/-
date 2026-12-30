@@ -43,10 +43,10 @@ export const SolarDiagramSvg: React.FC<SolarDiagramSvgProps> = ({
       : 0;
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-2 sm:p-2.5 gap-2 shadow-lg">
+    <div className="flex flex-col flex-1 min-h-0 bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-2 sm:p-2.5 gap-2 shadow-lg">
       {/* Slim Icon-Only Diagram Controls Header */}
       <div className="flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-0.5 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] rounded-xl p-0.5">
+        <div className="flex items-center gap-0.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] rounded-xl p-0.5">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
@@ -80,7 +80,7 @@ export const SolarDiagramSvg: React.FC<SolarDiagramSvgProps> = ({
         </div>
 
         {/* Icon-Only Weather Simulation Controls */}
-        <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] p-0.5 rounded-xl">
+        <div className="flex items-center gap-1 bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] p-0.5 rounded-xl">
           <button
             type="button"
             onClick={() => onChangeWeather('sunny')}
@@ -146,7 +146,7 @@ export const SolarDiagramSvg: React.FC<SolarDiagramSvgProps> = ({
         onPointerCancel={() => {
           dragPanRef.current = null;
         }}
-        className="flex-1 min-h-[340px] sm:min-h-[440px] overflow-hidden touch-none rounded-xl border border-blue-200 dark:border-[#303947] bg-[#0f172a] cursor-grab active:cursor-grabbing flex items-center justify-center relative"
+        className="flex-1 min-h-[340px] sm:min-h-[440px] overflow-hidden touch-none rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#0f172a] cursor-grab active:cursor-grabbing flex items-center justify-center relative"
       >
         <svg
           viewBox="0 0 980 465"

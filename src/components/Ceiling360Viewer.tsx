@@ -691,7 +691,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
   return (
     <div className="fixed inset-0 z-50 w-screen h-dvh bg-[#e2e8f0] flex flex-col overflow-hidden select-none">
       {/* Compact Icon-First Fullscreen Top HUD */}
-      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-1.5 bg-white/95 dark:bg-[#222831]/95 border-b border-blue-200/80 dark:border-[#303947] shrink-0 z-20">
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-1.5 bg-white/95 dark:bg-[#121215]/95 border-b border-blue-200/80 dark:border-[#26262b] shrink-0 z-20">
         <div className="flex items-center gap-2 min-w-0">
           <Compass className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
           <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
@@ -711,7 +711,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
               className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                 showDevicePanel
                   ? 'bg-blue-600 border-blue-500 text-white'
-                  : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
+                  : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300'
               }`}
             >
               <Lightbulb className="w-4 h-4" />
@@ -729,7 +729,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
             className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
               showWallPanel
                 ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-700 dark:text-blue-300'
+                : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-blue-700 dark:text-blue-300'
             }`}
           >
             <Ruler className="w-4 h-4" />
@@ -896,7 +896,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
 
         {/* Selected Element Floating Controls in 360° (Move, Snap to Gaze, Height, Delete) */}
         {selectedEl && (
-          <div className="absolute bottom-4 right-3 z-30 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-2xl backdrop-blur-sm space-y-2 max-w-[260px]">
+          <div className="absolute bottom-4 right-3 z-30 bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#26262b] rounded-2xl p-2.5 shadow-2xl backdrop-blur-sm space-y-2 max-w-[260px]">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span
@@ -931,7 +931,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     setMoveElTouchMode(false);
                   }}
                   title="إلغاء التحديد"
-                  className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                  className="p-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -948,7 +948,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     className={`flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[11px] font-bold cursor-pointer ${
                       moveElTouchMode
                         ? 'bg-blue-600 text-white'
-                        : 'bg-[#f4f8ff] dark:bg-[#191f28] text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-[#303947]'
+                        : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-[#26262b]'
                     }`}
                   >
                     <Move className="w-3.5 h-3.5" />
@@ -972,7 +972,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     type="button"
                     onClick={() => nudgeSelectedEl(-0.25, 0)}
                     title="تحريك لليسار"
-                    className="py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -980,7 +980,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     type="button"
                     onClick={() => nudgeSelectedEl(0, 0.25)}
                     title="تحريك للأمام"
-                    className="py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
                   >
                     <ChevronUp className="w-4 h-4" />
                   </button>
@@ -988,7 +988,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     type="button"
                     onClick={() => nudgeSelectedEl(0, -0.25)}
                     title="تحريك للخلف"
-                    className="py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
                   >
                     <ChevronDown className="w-4 h-4" />
                   </button>
@@ -996,7 +996,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     type="button"
                     onClick={() => nudgeSelectedEl(0.25, 0)}
                     title="تحريك لليمين"
-                    className="py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
+                    className="py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white flex items-center justify-center cursor-pointer"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -1021,7 +1021,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                             ),
                           })
                         }
-                        className="px-2 py-0.5 rounded bg-[#f4f8ff] dark:bg-[#191f28] cursor-pointer"
+                        className="px-2 py-0.5 rounded bg-[#f4f8ff] dark:bg-[#0c0c0f] cursor-pointer"
                       >
                         -
                       </button>
@@ -1047,7 +1047,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                             ),
                           })
                         }
-                        className="px-2 py-0.5 rounded bg-[#f4f8ff] dark:bg-[#191f28] cursor-pointer"
+                        className="px-2 py-0.5 rounded bg-[#f4f8ff] dark:bg-[#0c0c0f] cursor-pointer"
                       >
                         +
                       </button>
@@ -1060,7 +1060,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
         )}
 
         {/* Easy Right / Left / Up / Down Directional Pad */}
-        <div className="absolute bottom-4 left-4 z-20 flex flex-col items-center gap-1 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] rounded-2xl p-2 shadow-xl backdrop-blur-sm">
+        <div className="absolute bottom-4 left-4 z-20 flex flex-col items-center gap-1 bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#26262b] rounded-2xl p-2 shadow-xl backdrop-blur-sm">
           <button
             type="button"
             onClick={() => {
@@ -1068,7 +1068,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
               setPitchDeg((p) => Math.min(85, p + 10));
             }}
             title="للسقف (أعلى)"
-            className="w-9 h-9 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
           >
             <ChevronUp className="w-5 h-5" />
           </button>
@@ -1080,7 +1080,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                 setYawDeg((y) => (y + 18) % 360);
               }}
               title="تحريك لليمين"
-              className="w-9 h-9 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
+              className="w-9 h-9 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -1089,7 +1089,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
               onClick={() => setAutoRotate((a) => !a)}
               title="تدوير تلقائي"
               className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${
-                autoRotate ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300 hover:bg-blue-100 dark:hover:bg-[#2a323e]'
+                autoRotate ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 hover:bg-blue-100 dark:hover:bg-[#222226]'
               }`}
             >
               <RotateCw className="w-4 h-4" />
@@ -1101,7 +1101,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                 setYawDeg((y) => (y - 18 + 360) % 360);
               }}
               title="تحريك لليسار"
-              className="w-9 h-9 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
+              className="w-9 h-9 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -1113,18 +1113,18 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
               setPitchDeg((p) => Math.max(-85, p - 10));
             }}
             title="للأسفل"
-            className="w-9 h-9 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
           >
             <ChevronDown className="w-5 h-5" />
           </button>
         </div>
 
         {/* Zoom Controls */}
-        <div className="absolute bottom-4 left-40 z-20 flex items-center gap-1 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] rounded-xl p-1 shadow-xl backdrop-blur-sm">
+        <div className="absolute bottom-4 left-40 z-20 flex items-center gap-1 bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#26262b] rounded-xl p-1 shadow-xl backdrop-blur-sm">
           <button
             type="button"
             onClick={() => setFovDeg((f) => Math.max(35, f - 10))}
-            className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-[#2a323e] text-slate-800 dark:text-white cursor-pointer"
+            className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-[#222226] text-slate-800 dark:text-white cursor-pointer"
             title="تكبير"
           >
             <ZoomIn className="w-4 h-4" />
@@ -1132,7 +1132,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
           <button
             type="button"
             onClick={() => setFovDeg((f) => Math.min(115, f + 10))}
-            className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-[#2a323e] text-slate-800 dark:text-white cursor-pointer"
+            className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-[#222226] text-slate-800 dark:text-white cursor-pointer"
             title="تصغير"
           >
             <ZoomOut className="w-4 h-4" />
@@ -1145,7 +1145,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
               setPitchDeg(34);
               setFovDeg(78);
             }}
-            className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-[#2a323e] text-blue-600 dark:text-blue-400 cursor-pointer"
+            className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-[#222226] text-blue-600 dark:text-blue-400 cursor-pointer"
             title="إعادة ضبط المنظور"
           >
             <RotateCcw className="w-4 h-4" />
@@ -1154,7 +1154,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
 
         {/* Floating Add Equipment / Devices Panel in 360° */}
         {showDevicePanel && onAddElement && (
-          <div className="absolute top-3 right-3 z-30 w-72 max-w-[calc(100vw-24px)] max-h-[calc(100%-80px)] overflow-y-auto bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] rounded-2xl p-3 space-y-2.5 shadow-2xl backdrop-blur-sm">
+          <div className="absolute top-3 right-3 z-30 w-72 max-w-[calc(100vw-24px)] max-h-[calc(100%-80px)] overflow-y-auto bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#26262b] rounded-2xl p-3 space-y-2.5 shadow-2xl backdrop-blur-sm">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-extrabold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
                 <Plus className="w-4 h-4" />
@@ -1174,7 +1174,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                   key={def.type}
                   type="button"
                   onClick={() => handlePlaceDeviceAtView(def.type)}
-                  className="flex items-center gap-1.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2a323e] border border-blue-200/80 dark:border-[#303947] text-right cursor-pointer"
+                  className="flex items-center gap-1.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-50 dark:hover:bg-[#222226] border border-blue-200/80 dark:border-[#26262b] text-right cursor-pointer"
                 >
                   <span
                     style={{ backgroundColor: def.color }}
@@ -1195,7 +1195,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
 
         {/* Floating Wall Dimensions & Add Custom Wall Panel */}
         {showWallPanel && (
-          <div className="absolute top-3 right-3 z-30 w-84 max-w-[calc(100vw-24px)] max-h-[calc(100%-80px)] overflow-y-auto bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-4 shadow-2xl backdrop-blur-sm">
+          <div className="absolute top-3 right-3 z-30 w-84 max-w-[calc(100vw-24px)] max-h-[calc(100%-80px)] overflow-y-auto bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-4 shadow-2xl backdrop-blur-sm">
             <div className="flex items-center justify-between">
               <h4 className="text-xs sm:text-sm font-extrabold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
                 <Ruler className="w-4 h-4" />
@@ -1224,7 +1224,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                       widthM: Math.max(0.5, Number(e.target.value)),
                     })
                   }
-                  className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                  className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                 />
               </label>
               <label className="text-slate-700 dark:text-slate-300">
@@ -1240,7 +1240,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                       lengthM: Math.max(0.5, Number(e.target.value)),
                     })
                   }
-                  className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                  className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                 />
               </label>
               <label className="text-slate-700 dark:text-slate-300">
@@ -1256,19 +1256,19 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     setCeilingHeightM(hVal);
                     onUpdateRoomDimensions(room.id, { heightM: hVal });
                   }}
-                  className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                  className="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                 />
               </label>
             </div>
 
-            <form onSubmit={handleAddWallSubmit} className="pt-3 border-t border-blue-200/80 dark:border-[#303947] space-y-2.5">
+            <form onSubmit={handleAddWallSubmit} className="pt-3 border-t border-blue-200/80 dark:border-[#26262b] space-y-2.5">
               <div className="text-xs sm:text-sm font-extrabold text-blue-700 dark:text-blue-300">إضافة حائط جديد بالأرقام</div>
               <input
                 type="text"
                 value={newWallName}
                 onChange={(e) => setNewWallName(e.target.value)}
                 placeholder="اسم الحائط (مثلاً: قاطع صالة)"
-                className="w-full px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs sm:text-sm text-slate-900 dark:text-white"
+                className="w-full px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs sm:text-sm text-slate-900 dark:text-white"
               />
               <div className="grid grid-cols-2 gap-2 text-xs font-bold">
                 <label className="text-slate-700 dark:text-slate-300">
@@ -1280,7 +1280,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     step="any"
                     value={newWallLen}
                     onChange={(e) => setNewWallLen(Math.max(0.5, Number(e.target.value)))}
-                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                   />
                 </label>
                 <label className="text-slate-700 dark:text-slate-300">
@@ -1292,7 +1292,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     step={0.1}
                     value={newWallHeight}
                     onChange={(e) => setNewWallHeight(Math.max(1, Number(e.target.value)))}
-                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                   />
                 </label>
                 <label className="text-slate-700 dark:text-slate-300">
@@ -1304,7 +1304,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     step={0.25}
                     value={newWallX}
                     onChange={(e) => setNewWallX(Number(e.target.value))}
-                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                   />
                 </label>
                 <label className="text-slate-700 dark:text-slate-300">
@@ -1316,7 +1316,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                     step={0.25}
                     value={newWallY}
                     onChange={(e) => setNewWallY(Number(e.target.value))}
-                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white font-mono-tech"
+                    className="w-full mt-0.5 px-2 py-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white font-mono-tech"
                   />
                 </label>
               </div>
@@ -1325,7 +1325,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                   type="button"
                   onClick={() => setNewWallOri('horizontal')}
                   className={`py-1.5 rounded-xl font-bold cursor-pointer ${
-                    newWallOri === 'horizontal' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300'
+                    newWallOri === 'horizontal' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   أفقي (يمين-يسار)
@@ -1334,7 +1334,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                   type="button"
                   onClick={() => setNewWallOri('vertical')}
                   className={`py-1.5 rounded-xl font-bold cursor-pointer ${
-                    newWallOri === 'vertical' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-700 dark:text-slate-300'
+                    newWallOri === 'vertical' ? 'bg-blue-600 text-white' : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   عمودي (شمال-جنوب)
@@ -1350,12 +1350,12 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
             </form>
 
             {walls.length > 0 && (
-              <div className="pt-2 border-t border-blue-200/80 dark:border-[#303947] space-y-1.5">
+              <div className="pt-2 border-t border-blue-200/80 dark:border-[#26262b] space-y-1.5">
                 <div className="text-xs font-bold text-slate-600 dark:text-slate-400">الحوائط المضافة ({walls.length}):</div>
                 {walls.map((w) => (
                   <div
                     key={w.id}
-                    className="flex items-center justify-between text-xs bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/80 dark:border-[#303947] px-2.5 py-1.5 rounded-lg"
+                    className="flex items-center justify-between text-xs bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/80 dark:border-[#26262b] px-2.5 py-1.5 rounded-lg"
                   >
                     <span className="text-slate-800 dark:text-slate-200 truncate font-semibold">
                       {w.nameAr} ({w.lengthM}م × {w.heightM}م)
@@ -1376,7 +1376,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
       </div>
 
       {/* Quick Angles & Ceiling Height Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-white/95 dark:bg-[#222831] border-t border-blue-200/80 dark:border-[#303947] text-xs sm:text-sm shrink-0 z-20">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-white/95 dark:bg-[#121215] border-t border-blue-200/80 dark:border-[#26262b] text-xs sm:text-sm shrink-0 z-20">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
             { lbl: 'السقف بالكامل', yaw: 20, pitch: 68 },
@@ -1393,7 +1393,7 @@ export const Ceiling360Viewer: React.FC<Ceiling360ViewerProps> = ({
                 setYawDeg(v.yaw);
                 setPitchDeg(v.pitch);
               }}
-              className="px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-slate-200 border border-blue-200 dark:border-[#303947] font-bold cursor-pointer transition-colors"
+              className="px-3 py-1.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white text-slate-800 dark:text-slate-200 border border-blue-200 dark:border-[#26262b] font-bold cursor-pointer transition-colors"
             >
               {v.lbl}
             </button>

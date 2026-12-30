@@ -157,6 +157,73 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "body", "targetType", "recipientUserCount", "sentCount", "createdAtMs"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "In-app contact message sent by an authenticated user from Settings to the Admin panel inbox.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderEmail": { "type": "string", "maxLength": 160 },
+        "senderPhone": { "type": "string", "maxLength": 32 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "message": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "read"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "senderUid", "senderName", "subject", "message", "status", "createdAt"]
+    },
+    "FaultInquiry": {
+      "title": "FaultInquiry",
+      "description": "Public electrical fault inquiry posted by a user so electricians can respond via comments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorRole": { "type": "string", "enum": ["electrician", "company", "homeowner"] },
+        "category": { "type": "string", "enum": ["breakers_panel", "lighting", "sockets_switches", "ac_heaters"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 3, "maxLength": 1200 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "authorUid", "authorName", "authorRole", "category", "title", "body", "createdAt"]
+    },
+    "FaultInquiryComment": {
+      "title": "FaultInquiryComment",
+      "description": "Comment/reply posted by an electrician or user on a specific fault inquiry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inquiryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorRole": { "type": "string", "enum": ["electrician", "company", "homeowner"] },
+        "text": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "inquiryId", "authorUid", "authorName", "authorRole", "text", "createdAt"]
+    },
+    "ChallengeLeaderboardEntry": {
+      "title": "ChallengeLeaderboardEntry",
+      "description": "Player progress and monthly points balance in the Usta Challenge (5 missions x 10 stages x 5 questions).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "governorate": { "type": "string", "maxLength": 40 },
+        "points": { "type": "number" },
+        "monthlyPoints": { "type": "number" },
+        "monthKey": { "type": "string", "maxLength": 12 },
+        "completedStages": { "type": "number" },
+        "completedMissions": { "type": "number" },
+        "bestTimeRemainingSec": { "type": "number" },
+        "rewardEligible": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "displayName", "points", "completedStages", "updatedAt"]
     }
   },
   "firestore": {
@@ -198,6 +265,37 @@
     "/content_reports/{reportId}": {
       "schema": { "$ref": "#/entities/ContentReport" },
       "description": "Moderation reports visible only to admin."
+    },
+    "/support_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "In-app contact messages sent from Settings; visible to sender and admins only."
+    },
+    "/fault_inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/FaultInquiry" },
+      "description": "Community electrical fault inquiries readable by all, writable by signed-in authors."
+    },
+    "/fault_inquiries/{inquiryId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/FaultInquiryComment" },
+      "description": "Electrician and user replies under each fault inquiry."
+    },
+    "/challenge_leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/ChallengeLeaderboardEntry" },
+      "description": "Usta Challenge scores and monthly top-points balance leaderboard."
+    },
+    "/link_invites/{codeHash}": {
+      "description": "Server-only hashed 6-character single-use 48h invite codes created by server.ts."
+    },
+    "/link_rate_limits/{uid}": {
+      "description": "Server-only wrong invite-code attempt counters enforcing a 5-attempt lockout."
+    },
+    "/links/{linkId}": {
+      "description": "Connection record between an electrician and a homeowner; readable only by the two participants."
+    },
+    "/links/{linkId}/sharedItems/{itemId}": {
+      "description": "Server-sanitized item snapshots explicitly shared by the electrician; homeowner reads only while linked and may only toggle hiddenByHomeowner."
+    },
+    "/links/{linkId}/homeownerNotes/{noteId}": {
+      "description": "Private homeowner-only notes associated with a linked electrician; strictly invisible to the electrician."
     }
   }
 }

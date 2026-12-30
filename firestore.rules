@@ -197,7 +197,8 @@ service cloud.firestore {
         && incoming().displayName.size() >= 1
         && incoming().displayName.size() <= 80
         && incoming().isVerified == false
-        && incoming().ratingCount == 0;
+        && incoming().ratingCount == 0
+        && (isAdmin() || !('photoModerationStatus' in incoming()) || incoming().photoModerationStatus in ['none', 'pending']);
 
       allow update: if isAdmin() || (
         isSignedIn()
@@ -206,6 +207,11 @@ service cloud.firestore {
         && incoming().isVerified == existing().isVerified
         && incoming().subscriptionActive == existing().subscriptionActive
         && incoming().subscriptionExpiresAt == existing().subscriptionExpiresAt
+        && (
+          !('photoModerationStatus' in incoming()) ||
+          incoming().photoModerationStatus in ['none', 'pending'] ||
+          incoming().photoModerationStatus == existing().photoModerationStatus
+        )
       ) || (
         isSignedIn()
         && incoming().diff(existing()).affectedKeys().hasOnly(['ratingAvg', 'ratingCount', 'updatedAt'])
@@ -238,12 +244,18 @@ service cloud.firestore {
         && incoming().title.size() >= 1
         && incoming().title.size() <= 120
         && incoming().priceIqd is number
-        && incoming().priceIqd >= 0;
+        && incoming().priceIqd >= 0
+        && (isAdmin() || !('photoModerationStatus' in incoming()) || incoming().photoModerationStatus in ['none', 'pending']);
 
       allow update: if isAdmin() || (
         isSignedIn()
         && existing().ownerUid == request.auth.uid
         && incoming().ownerUid == existing().ownerUid
+        && (
+          !('photoModerationStatus' in incoming()) ||
+          incoming().photoModerationStatus in ['none', 'pending'] ||
+          incoming().photoModerationStatus == existing().photoModerationStatus
+        )
       );
 
       allow delete: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
@@ -313,6 +325,211 @@ service cloud.firestore {
       allow get: if isAdmin() && isValidId(logId);
       allow list: if isAdmin();
       allow create, update, delete: if false;
+    }
+
+    match /app_config/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /support_messages/{messageId} {
+      allow get: if isAdmin() || (isSignedIn() && existing().senderUid == request.auth.uid);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(messageId)
+        && incoming().keys().hasAll(['id', 'senderUid', 'senderName', 'subject', 'message', 'status', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'senderUid', 'senderName', 'senderEmail', 'senderPhone', 'subject', 'message', 'status', 'createdAt'])
+        && incoming().id == messageId
+        && incoming().senderUid == request.auth.uid
+        && incoming().senderName is string
+        && incoming().senderName.size() >= 1
+        && incoming().senderName.size() <= 80
+        && (!('senderEmail' in incoming()) || (incoming().senderEmail is string && incoming().senderEmail.size() <= 160))
+        && (!('senderPhone' in incoming()) || (incoming().senderPhone is string && incoming().senderPhone.size() <= 32))
+        && incoming().subject is string
+        && incoming().subject.size() >= 1
+        && incoming().subject.size() <= 100
+        && incoming().message is string
+        && incoming().message.size() >= 3
+        && incoming().message.size() <= 1000
+        && incoming().status == 'open'
+        && incoming().createdAt is number;
+
+      allow update: if isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        && incoming().status in ['open', 'read'];
+
+      allow delete: if isAdmin();
+    }
+
+    match /fault_inquiries/{inquiryId} {
+      allow read: if true;
+
+      allow create: if isSignedIn()
+        && isValidId(inquiryId)
+        && incoming().keys().hasAll(['id', 'authorUid', 'authorName', 'authorRole', 'category', 'title', 'body', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'authorUid', 'authorName', 'authorRole', 'category', 'title', 'body', 'createdAt'])
+        && incoming().id == inquiryId
+        && incoming().authorUid == request.auth.uid
+        && incoming().authorName is string
+        && incoming().authorName.size() >= 1
+        && incoming().authorName.size() <= 80
+        && incoming().authorRole in ['electrician', 'company', 'homeowner']
+        && incoming().category in ['breakers_panel', 'lighting', 'sockets_switches', 'ac_heaters']
+        && incoming().title is string
+        && incoming().title.size() >= 3
+        && incoming().title.size() <= 140
+        && incoming().body is string
+        && incoming().body.size() >= 3
+        && incoming().body.size() <= 1200
+        && incoming().createdAt is number;
+
+      allow update: if false;
+      allow delete: if isAdmin() || (isSignedIn() && existing().authorUid == request.auth.uid);
+
+      match /comments/{commentId} {
+        allow read: if true;
+
+        allow create: if isSignedIn()
+          && isValidId(commentId)
+          && incoming().keys().hasAll(['id', 'inquiryId', 'authorUid', 'authorName', 'authorRole', 'text', 'createdAt'])
+          && incoming().keys().hasOnly(['id', 'inquiryId', 'authorUid', 'authorName', 'authorRole', 'text', 'createdAt'])
+          && incoming().id == commentId
+          && incoming().inquiryId == inquiryId
+          && incoming().authorUid == request.auth.uid
+          && incoming().authorName is string
+          && incoming().authorName.size() >= 1
+          && incoming().authorName.size() <= 80
+          && incoming().authorRole in ['electrician', 'company', 'homeowner']
+          && incoming().text is string
+          && incoming().text.size() >= 2
+          && incoming().text.size() <= 1000
+          && incoming().createdAt is number;
+
+        allow update: if false;
+        allow delete: if isAdmin() || (isSignedIn() && existing().authorUid == request.auth.uid);
+      }
+    }
+
+    match /challenge_leaderboard/{uid} {
+      allow read: if true;
+      allow create, update: if isSignedIn()
+        && request.auth.uid == uid
+        && incoming().uid == uid
+        && incoming().points is number
+        && incoming().points >= 0
+        && incoming().points <= 500000
+        && incoming().completedStages is number
+        && incoming().completedStages >= 0
+        && incoming().completedStages <= 100
+        && (!('monthlyPoints' in incoming()) || (incoming().monthlyPoints is number && incoming().monthlyPoints >= 0 && incoming().monthlyPoints <= 500000))
+        && (!('monthKey' in incoming()) || (incoming().monthKey is string && incoming().monthKey.size() <= 12))
+        && (!('completedMissions' in incoming()) || (incoming().completedMissions is number && incoming().completedMissions >= 0 && incoming().completedMissions <= 10))
+        && (!('rewardEligible' in incoming()) || incoming().rewardEligible is bool);
+      allow delete: if isAdmin();
+    }
+
+    // Client <-> Homeowner Linking ("ربط الزبون بصاحب البيت")
+    match /link_invites/{codeHash} {
+      // Invite codes are created, validated, and consumed exclusively by server.ts via Admin SDK.
+      allow read, write: if false;
+    }
+
+    match /link_rate_limits/{uid} {
+      allow read, write: if false;
+    }
+
+    match /links/{linkId} {
+      // Only the two parties of the link can read it.
+      allow get, list: if isSignedIn() && (
+        existing().electricianUid == request.auth.uid ||
+        existing().homeownerUid == request.auth.uid
+      );
+
+      // Links are created server-side via Admin SDK.
+      allow create, delete: if false;
+
+      // Homeowner can ONLY disconnect (change status -> disconnected) or record RCD test timestamp.
+      // Electrician can update RCD schedule or disconnect.
+      allow update: if isSignedIn() && (
+        (
+          existing().homeownerUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'disconnectedAt', 'disconnectedBy', 'rcdLastTestedAt', 'updatedAt']) &&
+          (incoming().status == existing().status || incoming().status == 'disconnected') &&
+          incoming().electricianUid == existing().electricianUid &&
+          incoming().homeownerUid == existing().homeownerUid
+        ) || (
+          existing().electricianUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'disconnectedAt', 'disconnectedBy', 'rcdIntervalMonths', 'rcdNextDueAt', 'updatedAt']) &&
+          (incoming().status == existing().status || incoming().status == 'disconnected') &&
+          incoming().electricianUid == existing().electricianUid &&
+          incoming().homeownerUid == existing().homeownerUid
+        )
+      );
+
+      match /sharedItems/{itemId} {
+        // Electrician always reads own shared items; homeowner reads ONLY while link is actively 'linked'.
+        allow read: if isSignedIn() && (
+          get(/databases/$(database)/documents/links/$(linkId)).data.electricianUid == request.auth.uid ||
+          (
+            get(/databases/$(database)/documents/links/$(linkId)).data.homeownerUid == request.auth.uid &&
+            get(/databases/$(database)/documents/links/$(linkId)).data.status == 'linked'
+          )
+        );
+
+        // Only the owning electrician writes/deletes shared items (normally via server snapshot endpoint).
+        allow create: if isSignedIn()
+          && isValidId(itemId)
+          && get(/databases/$(database)/documents/links/$(linkId)).data.electricianUid == request.auth.uid
+          && get(/databases/$(database)/documents/links/$(linkId)).data.status == 'linked'
+          && incoming().electricianUid == request.auth.uid
+          && incoming().linkId == linkId;
+
+        allow delete: if isSignedIn()
+          && get(/databases/$(database)/documents/links/$(linkId)).data.electricianUid == request.auth.uid;
+
+        // Electrician updates content; homeowner may ONLY toggle hiddenByHomeowner on their own side.
+        allow update: if isSignedIn() && (
+          (
+            get(/databases/$(database)/documents/links/$(linkId)).data.electricianUid == request.auth.uid &&
+            incoming().electricianUid == existing().electricianUid &&
+            incoming().linkId == existing().linkId
+          ) || (
+            get(/databases/$(database)/documents/links/$(linkId)).data.homeownerUid == request.auth.uid &&
+            get(/databases/$(database)/documents/links/$(linkId)).data.status == 'linked' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByHomeowner', 'updatedAt'])
+          )
+        );
+      }
+
+      match /homeownerNotes/{noteId} {
+        // Strictly private to the homeowner — invisible to the electrician and everyone else.
+        allow get, list: if isSignedIn()
+          && get(/databases/$(database)/documents/links/$(linkId)).data.homeownerUid == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isValidId(noteId)
+          && get(/databases/$(database)/documents/links/$(linkId)).data.homeownerUid == request.auth.uid
+          && incoming().homeownerUid == request.auth.uid
+          && incoming().linkId == linkId
+          && incoming().text is string
+          && incoming().text.size() >= 1
+          && incoming().text.size() <= 1500;
+
+        allow update: if isSignedIn()
+          && get(/databases/$(database)/documents/links/$(linkId)).data.homeownerUid == request.auth.uid
+          && existing().homeownerUid == request.auth.uid
+          && incoming().homeownerUid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])
+          && incoming().text is string
+          && incoming().text.size() >= 1
+          && incoming().text.size() <= 1500;
+
+        allow delete: if isSignedIn()
+          && get(/databases/$(database)/documents/links/$(linkId)).data.homeownerUid == request.auth.uid
+          && existing().homeownerUid == request.auth.uid;
+      }
     }
   }
 }

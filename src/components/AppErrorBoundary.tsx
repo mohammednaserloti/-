@@ -46,9 +46,9 @@ export class AppErrorBoundary extends React.Component<
     return (
       <div
         dir="rtl"
-        className="min-h-[100svh] flex items-center justify-center p-5 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100"
+        className="min-h-[100svh] flex items-center justify-center p-5 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100"
       >
-        <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#222831] border border-red-300/60 dark:border-red-500/40 p-6 shadow-xl text-center space-y-3">
+        <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#121215] border border-red-300/60 dark:border-red-500/40 p-6 shadow-xl text-center space-y-3">
           <div className="text-lg font-extrabold text-red-600 dark:text-red-400">
             صار خطأ أثناء فتح الصفحة
           </div>

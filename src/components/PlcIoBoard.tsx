@@ -28,8 +28,8 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
   const counters = Object.values(snapshot.counters);
 
   return (
-    <aside className="flex flex-col h-full bg-white dark:bg-[#222831] border-r border-blue-200 dark:border-[#303947] overflow-y-auto p-4 space-y-5 text-slate-900 dark:text-slate-100">
-      <section className="space-y-2.5 p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+    <aside className="flex flex-col h-full bg-white dark:bg-[#121215] border-r border-blue-200 dark:border-[#26262b] overflow-y-auto p-4 space-y-5 text-slate-900 dark:text-slate-100">
+      <section className="space-y-2.5 p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
         <div className="flex items-center justify-between">
           <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
             لوحة المداخل (المفاتيح والحساسات)
@@ -48,7 +48,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
                 className={`rounded-xl border p-2 transition-colors ${
                   isOn
                     ? 'bg-emerald-100 dark:bg-emerald-950/60 border-emerald-500'
-                    : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947]'
+                    : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1 mb-1.5">
@@ -59,7 +59,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
                     type="button"
                     onClick={() => onToggleInputMode(inp.address)}
                     title="تبديل بين ضاغط لحظي ومفتاح ثابت"
-                    className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#f4f8ff] dark:bg-[#181c22] border border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                    className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#f4f8ff] dark:bg-[#000000] border border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
                   >
                     {isToggle ? 'مفتاح ثابت' : 'ضاغط لحظي'}
                   </button>
@@ -89,7 +89,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
         </div>
       </section>
 
-      <section className="space-y-2.5 p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+      <section className="space-y-2.5 p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
         <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
           لوحة المخارج المتحركة (الأحمال الفعلية)
         </h3>
@@ -104,7 +104,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
                 className={`rounded-xl border p-2.5 flex flex-col items-center text-center transition-colors ${
                   active
                     ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-500'
-                    : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947]'
+                    : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b]'
                 }`}
               >
                 <div className="w-full flex items-center justify-between text-xs font-bold mb-1">
@@ -225,7 +225,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
       </section>
 
       {(timers.length > 0 || counters.length > 0) && (
-        <section className="space-y-2 p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+        <section className="space-y-2 p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
           <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
             حالة المؤقتات والعدادات
           </h3>
@@ -233,7 +233,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
             {timers.map((t) => (
               <div
                 key={t.address}
-                className="flex items-center justify-between px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs sm:text-sm"
+                className="flex items-center justify-between px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs sm:text-sm"
               >
                 <span className="font-mono-tech font-bold text-slate-800 dark:text-slate-200">
                   {t.address} (مؤقت)
@@ -246,7 +246,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
             {counters.map((c) => (
               <div
                 key={c.address}
-                className="flex items-center justify-between px-3 py-2 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs sm:text-sm"
+                className="flex items-center justify-between px-3 py-2 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs sm:text-sm"
               >
                 <span className="font-mono-tech font-bold text-slate-800 dark:text-slate-200">
                   {c.address} (عدّاد)
@@ -260,7 +260,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
         </section>
       )}
 
-      <section className="space-y-2.5 pt-2 border-t border-blue-200 dark:border-[#303947]">
+      <section className="space-y-2.5 pt-2 border-t border-blue-200 dark:border-[#26262b]">
         {snapshot.diagnostics.length > 0 ? (
           <div className="space-y-2">
             <h3 className="text-xs sm:text-sm font-extrabold text-red-700 dark:text-red-400 flex items-center gap-1.5">
@@ -303,7 +303,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
         )}
 
         {activeExercise && (
-          <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+          <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
             <div className="font-bold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
               <Info className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <span>تجربة: {activeExercise.titleAr}</span>
@@ -317,7 +317,7 @@ export const PlcIoBoard: React.FC<PlcIoBoardProps> = ({
           </div>
         )}
 
-        <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+        <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
           <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           <span>
             ملاحظة تعليمية: محاكاة الـ PLC للتدريب والتعليم؛ راجع مهندس تحكم وتأكد من أزرار الطوارئ الصلبة (Hardwired E-Stop) قبل تشغيل أي آلة حقيقية.

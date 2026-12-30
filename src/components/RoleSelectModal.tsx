@@ -55,7 +55,7 @@ export const RoleSelectModal: React.FC<RoleSelectModalProps> = ({
       className="fixed inset-0 z-[70] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
       dir="rtl"
     >
-      <div className="w-full max-w-md bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-3xl p-5 shadow-2xl space-y-4">
+      <div className="w-full max-w-md bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-3xl p-5 shadow-2xl space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
@@ -70,7 +70,7 @@ export const RoleSelectModal: React.FC<RoleSelectModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="إغلاق"
-              className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#1a1f27] text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer shrink-0"
+              className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#0d0d10] text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -89,7 +89,7 @@ export const RoleSelectModal: React.FC<RoleSelectModalProps> = ({
 
         {confirmRole ? (
           <div className="space-y-4 py-1">
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-[#181c22] border border-blue-200 dark:border-[#303947] text-center space-y-2">
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-[#000000] border border-blue-200 dark:border-[#26262b] text-center space-y-2">
               <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
                 تأكيد اختيار نوع الحساب
               </div>
@@ -113,7 +113,7 @@ export const RoleSelectModal: React.FC<RoleSelectModalProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmRole(null)}
-                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
               >
                 رجوع
               </button>
@@ -135,7 +135,7 @@ export const RoleSelectModal: React.FC<RoleSelectModalProps> = ({
                   className={`w-full text-right flex items-center gap-3 p-3.5 rounded-2xl border-2 transition-all active:scale-[0.99] cursor-pointer ${
                     isSelected
                       ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30'
-                      : `border-slate-200 dark:border-[#303947] bg-slate-50/60 dark:bg-[#181c22] ${opt.ringClass}`
+                      : `border-slate-200 dark:border-[#26262b] bg-slate-50/60 dark:bg-[#000000] ${opt.ringClass}`
                   }`}
                 >
                   <div

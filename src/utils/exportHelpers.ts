@@ -2,12 +2,16 @@ import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { DebtEntry } from '../components/DebtLedgerWorkspace';
-import { APP_NAME, getBrandingFooterText } from '../config/branding';
+import { APP_NAME, getActiveBrandingOwner, getBrandingFooterText } from '../config/branding';
 import { loadWorkshopSettings } from './workshopSettings';
 
-const DESIGNER_FOOTER_TEXT = getBrandingFooterText();
-
 export function getPdfOwnerHeaderLine(): string {
+  const customOwner = getActiveBrandingOwner();
+  if (customOwner.isCustom) {
+    const parts = [customOwner.name];
+    if (customOwner.phone) parts.push(customOwner.phone);
+    return parts.join(' | ');
+  }
   const s = loadWorkshopSettings();
   const parts = [s.workshopName || APP_NAME];
   if (s.ownerDisplayName?.trim() && s.ownerDisplayName.trim() !== 'كهربائي محترف') {
@@ -257,7 +261,6 @@ export function downloadPdfBlob(pdf: jsPDF, fileName: string): void {
     .trim();
   try {
     const blob = pdfToStrictBlob(pdf);
-    const shareText = `${safeFileName}\n${DESIGNER_FOOTER_TEXT}`;
     void saveBlobDirectly(blob, safeFileName, 'application/pdf').then((result) => {
       emitExportFeedback({
         phase: 'done',
@@ -266,20 +269,7 @@ export function downloadPdfBlob(pdf: jsPDF, fileName: string): void {
           result.mode === 'saved_native'
             ? 'تم حفظ PDF في التنزيلات (Downloads/Kahrabji)'
             : 'تم تنزيل ملف PDF بالهاتف',
-        showQuickShare: true,
-        shareText,
-        onRedownload: () => {
-          void saveBlobDirectly(blob, safeFileName, 'application/pdf');
-        },
-        onReshare: () => {
-          void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', safeFileName, DESIGNER_FOOTER_TEXT, true, 'system');
-        },
-        onShareWhatsApp: () => {
-          void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', safeFileName, DESIGNER_FOOTER_TEXT, true, 'whatsapp');
-        },
-        onShareTelegram: () => {
-          void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', safeFileName, DESIGNER_FOOTER_TEXT, true, 'telegram');
-        },
+        showQuickShare: false,
       });
     });
   } catch (err) {
@@ -303,26 +293,14 @@ export async function shareOrDownloadDataUrl(
   text?: string
 ): Promise<'shared' | 'downloaded' | 'ready'> {
   const file = await dataUrlToFile(dataUrl, fileName, 'image/png');
+  const outcome = await shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, true, 'system');
   emitExportFeedback({
     phase: 'done',
     fileName,
-    message: 'اختر طريقة المشاركة',
-    showQuickShare: true,
-    shareText: text || `${title} — ${DESIGNER_FOOTER_TEXT}`,
-    onRedownload: () => {
-      void saveBlobDirectly(file, fileName, 'image/png');
-    },
-    onReshare: () => {
-      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, true, 'system');
-    },
-    onShareWhatsApp: () => {
-      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, true, 'whatsapp');
-    },
-    onShareTelegram: () => {
-      void shareBlobNativeOrWeb(file, fileName, 'image/png', title, text, true, 'telegram');
-    },
+    message: outcome === 'shared' ? 'تمت مشاركة الصورة بنجاح ✓' : 'تم تنزيل الصورة بنجاح ✓',
+    showQuickShare: false,
   });
-  return 'ready';
+  return outcome;
 }
 
 export async function shareOrDownloadPdf(
@@ -336,36 +314,14 @@ export async function shareOrDownloadPdf(
     .replace(/[\\/:*?"<>|]+/g, '_')
     .trim();
   const blob = pdfToStrictBlob(pdf);
+  const outcome = await shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, true, 'system');
   emitExportFeedback({
     phase: 'done',
     fileName: safeFileName,
-    message: 'اختر طريقة إرسال ملف PDF',
-    showQuickShare: true,
-    shareText: text || `${title} — ${DESIGNER_FOOTER_TEXT}`,
-    onRedownload: () => {
-      void saveBlobDirectly(blob, safeFileName, 'application/pdf').then((result) => {
-        emitExportFeedback({
-          phase: 'done',
-          fileName: safeFileName,
-          message:
-            result.mode === 'saved_native'
-              ? 'تم حفظ PDF في التنزيلات (Downloads/Kahrabji)'
-              : 'تم تنزيل ملف PDF بالهاتف',
-          showQuickShare: false,
-        });
-      });
-    },
-    onReshare: () => {
-      void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, true, 'system');
-    },
-    onShareWhatsApp: () => {
-      void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, true, 'whatsapp');
-    },
-    onShareTelegram: () => {
-      void shareBlobNativeOrWeb(blob, safeFileName, 'application/pdf', title, text, true, 'telegram');
-    },
+    message: outcome === 'shared' ? 'تمت مشاركة ملف PDF بنجاح ✓' : 'تم تنزيل ملف PDF بنجاح ✓',
+    showQuickShare: false,
   });
-  return 'ready';
+  return outcome;
 }
 
 export async function exportEngineeringSheetFile(
@@ -423,7 +379,7 @@ export async function exportEngineeringSheetFile(
         dataUrl,
         `${safeName}_${paperSize}.png`,
         safeName,
-        `${safeName} (${paperSize}) — ${DESIGNER_FOOTER_TEXT}`
+        `${safeName} (${paperSize}) — ${getBrandingFooterText()}`
       );
     }
 
@@ -439,7 +395,7 @@ export async function exportEngineeringSheetFile(
         pdf,
         `${safeName}_${paperSize}.pdf`,
         safeName,
-        `${safeName} (${paperSize}) — ${DESIGNER_FOOTER_TEXT}`
+        `${safeName} (${paperSize}) — ${getBrandingFooterText()}`
       );
     }
 
@@ -639,7 +595,7 @@ function buildDebtLedgerPdf(
     ctx.font = 'bold 19px Cairo, Readex Pro, Tahoma, Arial';
     ctx.textAlign = 'center';
     ctx.fillText(
-      `${DESIGNER_FOOTER_TEXT}   •   صفحة ${pageNum} من ${totalPages}`,
+      `${getBrandingFooterText()}   •   صفحة ${pageNum} من ${totalPages}`,
       PAGE_W / 2,
       PAGE_H - 25
     );
@@ -708,7 +664,7 @@ export async function shareDebtLedgerPdf(
     pdf,
     `كشف-الديون-${today}.pdf`,
     'سجل الديون والحسابات',
-    `كشف الديون والحسابات (${filterLabel}) — ${DESIGNER_FOOTER_TEXT}`
+    `كشف الديون والحسابات (${filterLabel}) — ${getBrandingFooterText()}`
   );
 }
 
@@ -845,7 +801,7 @@ export function exportInventoryListToPdf(
     ctx.font = 'bold 19px Cairo, Readex Pro, Tahoma, Arial';
     ctx.textAlign = 'center';
     ctx.fillText(
-      `${DESIGNER_FOOTER_TEXT}   •   صفحة ${pageNum} من ${totalPages}`,
+      `${getBrandingFooterText()}   •   صفحة ${pageNum} من ${totalPages}`,
       PAGE_W / 2,
       PAGE_H - 25
     );
@@ -1012,7 +968,7 @@ function buildReportRowsPdf(
     ctx.font = 'bold 19px Cairo, Readex Pro, Tahoma, Arial';
     ctx.textAlign = 'center';
     ctx.fillText(
-      `${DESIGNER_FOOTER_TEXT}   •   صفحة ${pageNum} من ${totalPages}`,
+      `${getBrandingFooterText()}   •   صفحة ${pageNum} من ${totalPages}`,
       PAGE_W / 2,
       PAGE_H - 25
     );
@@ -1078,7 +1034,7 @@ export async function shareReportRowsPdf(
       pdf,
       `${safeTitle}-${today}.pdf`,
       title,
-      `${title} — ${DESIGNER_FOOTER_TEXT}`,
+      `${title} — ${getBrandingFooterText()}`,
       autoDownloadFallback
     );
   } catch {

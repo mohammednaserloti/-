@@ -19,6 +19,10 @@ export interface ElementFullInfo {
   wiringAr?: string;
   safetyTipAr?: string;
   artworkKind: string;
+  imageUrl?: string;
+  howItWorksAr?: string;
+  wiringNotesAr?: string;
+  pins?: Array<{ pin: string; desc: string }>;
 }
 
 export const ELEMENT_NAMES_DB: Record<string, ElementFullInfo> = {
@@ -268,6 +272,48 @@ export const ELEMENT_NAMES_DB: Record<string, ElementFullInfo> = {
     currentAr: '25A – 100A',
     extraSpecAr: '13-14 NO · 21-22 NC',
     artworkKind: 'contactor',
+  },
+  contactor_coil: {
+    id: 'contactor_coil',
+    shortCode: 'KM',
+    fullNameAr: 'ملف كونتاكتور (Coil)',
+    enName: 'Contactor Coil (A1-A2)',
+    functionAr: 'رمز ملف الكونتاكتور الهندسي المستقل — يشغّل النقاط المرتبطة بنفس اسمه',
+    categoryAr: 'الملفات والنقاط',
+    voltageAr: '230V AC',
+    extraSpecAr: 'A1 – A2',
+    artworkKind: 'contactor',
+  },
+  relay_coil: {
+    id: 'relay_coil',
+    shortCode: 'K',
+    fullNameAr: 'ملف ريلاي مساعد (Coil)',
+    enName: 'Relay Coil (A1-A2)',
+    functionAr: 'رمز ملف الريلاي الهندسي المستقل — يفصل ويوصّل نقاط التحكم المرتبطة باسمه',
+    categoryAr: 'الملفات والنقاط',
+    voltageAr: '230V AC',
+    extraSpecAr: 'A1 – A2',
+    artworkKind: 'relay',
+  },
+  contact_no: {
+    id: 'contact_no',
+    shortCode: 'NO',
+    fullNameAr: 'نقطة مفتوحة طبيعياً (NO)',
+    enName: 'Normally Open Contact (13-14)',
+    functionAr: 'نقطة تلامس منفصلة تغلق عند تنشيط الملف المرتبط بها أو باللمس المباشر',
+    categoryAr: 'الملفات والنقاط',
+    extraSpecAr: '13 – 14 NO',
+    artworkKind: 'relay',
+  },
+  contact_nc: {
+    id: 'contact_nc',
+    shortCode: 'NC',
+    fullNameAr: 'نقطة مغلقة طبيعياً (NC)',
+    enName: 'Normally Closed Contact (21-22)',
+    functionAr: 'نقطة تلامس منفصلة تفتح عند تنشيط الملف المرتبط بها أو باللمس المباشر',
+    categoryAr: 'الملفات والنقاط',
+    extraSpecAr: '21 – 22 NC',
+    artworkKind: 'relay',
   },
   timer: {
     id: 'timer',

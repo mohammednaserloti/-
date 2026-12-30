@@ -220,7 +220,7 @@ export const BottomTaskBar: React.FC<BottomTaskBarProps> = ({
                     />
                   </span>
                   <span
-                    className={`text-[10px] sm:text-[11px] leading-none truncate max-w-full transition-colors ${
+                    className={`text-[10px] sm:text-[11px] leading-snug whitespace-nowrap max-w-full transition-colors ${
                       isActive
                         ? accent.label
                         : 'text-slate-700/90 dark:text-slate-300 font-semibold'

@@ -17,6 +17,7 @@ import {
   Package,
   Phone,
   Plus,
+  QrCode,
   Search,
   Share2,
   StickyNote,
@@ -81,6 +82,9 @@ import { DebtBillingMode, DebtDirection, DebtEntry } from './DebtLedgerWorkspace
 import { EngineeringCalcSavedPayload } from './EngineeringCalcWorkspace';
 import { MultiShotCameraModal } from './MultiShotCameraModal';
 import { SwipeableSavedProjectCard } from './SwipeableSavedProjectCard';
+import { ClientHomeLinkModal, type ShareableClientItem } from './ClientHomeLinkModal';
+import { subscribeElectricianLinks } from '../services/homeLinkService';
+import type { ClientHomeLink } from '../types/homeLink';
 
 interface ClientsWorkspaceProps {
   recentProjects: SavedProjectMeta[];
@@ -96,6 +100,11 @@ interface ClientsWorkspaceProps {
   onEditNote?: (note: FieldNote) => void;
   onActiveClientChange?: (clientKey: string | null) => void;
   reloadNonce?: number;
+  authUserUid?: string;
+  electricianName?: string;
+  electricianPhoto?: string;
+  electricianPhone?: string;
+  governorate?: string;
 }
 
 const LEDGER_STORAGE_KEY = 'electrician_debt_ledger_v1';
@@ -161,6 +170,11 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
   onEditNote,
   onActiveClientChange,
   reloadNonce = 0,
+  authUserUid,
+  electricianName,
+  electricianPhoto,
+  electricianPhone,
+  governorate,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -261,6 +275,32 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg(null), 2300);
   };
+
+  // Client <-> Homeowner link state
+  const [homeLinks, setHomeLinks] = useState<ClientHomeLink[]>([]);
+  const [homeLinkTarget, setHomeLinkTarget] = useState<{
+    key: string;
+    displayName: string;
+    items: ShareableClientItem[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (!authUserUid) {
+      setHomeLinks([]);
+      return;
+    }
+    return subscribeElectricianLinks(authUserUid, setHomeLinks);
+  }, [authUserUid]);
+
+  const homeLinkByClientKey = useMemo(() => {
+    const map = new Map<string, ClientHomeLink>();
+    for (const lnk of homeLinks) {
+      if (lnk.clientKey && !map.has(lnk.clientKey)) {
+        map.set(lnk.clientKey, lnk);
+      }
+    }
+    return map;
+  }, [homeLinks]);
 
   useSubBackHandler(Boolean(expandedKey), () => setExpandedKey(null));
   useSubBackHandler(Boolean(inlineAction), () => setInlineAction(null));
@@ -1153,11 +1193,11 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
     <div
       ref={scrollRef}
       onScroll={(e) => saveSectionScroll('clients_list', e.currentTarget.scrollTop)}
-      className="flex-1 overflow-y-auto p-3 sm:p-5 pb-24 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100"
+      className="flex-1 overflow-y-auto p-3 sm:p-5 pb-24 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100"
     >
       <div className="max-w-5xl mx-auto space-y-3">
         {/* Compact Icon-First Top Toolbar */}
-        <div className="flex items-center justify-between gap-2 bg-white/95 dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl px-3.5 py-2 shadow-xs">
+        <div className="flex items-center justify-between gap-2 bg-white/95 dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl px-3.5 py-2 shadow-xs">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-blue-600/15 border border-blue-500/40 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Users className="w-4 h-4" />
@@ -1177,8 +1217,8 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               title="بحث عن زبون"
               className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
                 showSearchBar || searchText
-                  ? 'bg-blue-600 border-blue-500 text-white'
-                  : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400'
+                  ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                  : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
               }`}
             >
               <Search className="w-4 h-4" />
@@ -1188,7 +1228,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               type="button"
               onClick={openAddForm}
               title="إضافة زبون جديد"
-              className="flex items-center justify-center w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shrink-0"
+              className="flex items-center justify-center w-8 h-8 rounded-xl bg-cyan-600 hover:bg-cyan-500 border border-cyan-500 text-white cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -1197,7 +1237,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
         {/* Toggleable Search Input */}
         {showSearchBar && (
-          <div className="flex items-center gap-2 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-xl px-3 py-2">
+          <div className="flex items-center gap-2 bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-xl px-3 py-2">
             <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
             <input
               type="text"
@@ -1221,7 +1261,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
         {/* Customers List: ONLY Name & Amounts + Link2 Icon beside Expand Arrow */}
         {customerFolders.length === 0 ? (
-          <div className="p-8 rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] text-center space-y-3">
+          <div className="p-8 rounded-2xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] text-center space-y-3">
             <UserCheck className="w-10 h-10 text-blue-500/70 mx-auto" />
             <div className="text-sm font-extrabold text-slate-900 dark:text-white">
               ماكو أسماء زبائن محفوظة بعد
@@ -1243,7 +1283,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               return (
                 <div
                   key={folder.key}
-                  className="bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#303947] rounded-2xl p-3 shadow-xs space-y-3"
+                  className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-3 shadow-xs space-y-3"
                 >
                   {/* Collapsed Row: ONLY Name + Monetary Amounts + Link2 Icon + Expand Arrow */}
                   <div className="flex items-center justify-between gap-2">
@@ -1252,9 +1292,35 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                       onClick={() => setExpandedKey(isExpanded ? null : folder.key)}
                       className="flex-1 flex flex-wrap items-center justify-between gap-2 text-right min-w-0 cursor-pointer"
                     >
-                      <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
-                        {folder.displayName}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                          {folder.displayName}
+                        </span>
+                        {(() => {
+                          const lnk = homeLinkByClientKey.get(folder.key);
+                          if (!lnk) return null;
+                          const label =
+                            lnk.status === 'linked'
+                              ? 'مرتبط'
+                              : lnk.status === 'pending'
+                              ? 'بانتظار'
+                              : lnk.status === 'disconnected'
+                              ? 'مفصول'
+                              : '';
+                          if (!label) return null;
+                          const cls =
+                            lnk.status === 'linked'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+                              : lnk.status === 'pending'
+                              ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                              : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-700';
+                          return (
+                            <span className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold shrink-0 ${cls}`}>
+                              {label}
+                            </span>
+                          );
+                        })()}
+                      </div>
 
                       <div className="flex items-center gap-3 font-mono-tech text-right shrink-0">
                         <div>
@@ -1316,6 +1382,71 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                       />
 
                       <IconActionButton
+                        icon={<QrCode className="w-5 h-5" />}
+                        label="ربط الزبون بصاحب البيت"
+                        variant={homeLinkByClientKey.get(folder.key)?.status === 'linked' ? 'save' : 'primary'}
+                        onClick={() => {
+                          if (!authUserUid) {
+                            showToast('سجّل الدخول أولاً لربط الزبون بصاحب البيت');
+                            return;
+                          }
+                          const shareItems: ShareableClientItem[] = [];
+                          for (const proj of folder.projects) {
+                            const isPlan = proj.section === 'ceiling' || proj.section === 'circuits' || proj.section === 'plc' || proj.section === 'solar';
+                            shareItems.push({
+                              id: `proj_${proj.id}`,
+                              itemType: isPlan ? 'plan' : 'work',
+                              title: proj.nameAr,
+                              summary: proj.summaryAr || SECTION_NAMES_AR[proj.section] || '',
+                              date: new Date(proj.updatedAt || Date.now()).toISOString().slice(0, 10),
+                              hasPriceOrDebt: proj.section === 'points',
+                            });
+                          }
+                          for (const inv of folder.inventories) {
+                            shareItems.push({
+                              id: `inv_${inv.id}`,
+                              itemType: 'materials',
+                              title: inv.projectName,
+                              summary: `قائمة مواد تحتوي ${inv.lines.length} عنصر`,
+                              date: (inv.updatedAt || '').slice(0, 10),
+                              lines: inv.lines.map((l) => ({
+                                name: l.name,
+                                qty: l.finalQty,
+                                unit: l.unit,
+                              })),
+                            });
+                          }
+                          for (const d of folder.debts) {
+                            shareItems.push({
+                              id: `invdebt_${d.id}`,
+                              itemType: 'invoice',
+                              title: d.projectOrReason || 'فاتورة عمل',
+                              summary: `فاتورة / كشف حساب: ${d.projectOrReason || ''}`,
+                              date: d.date,
+                              hasPriceOrDebt: true,
+                              amountIqd: d.totalAmount,
+                              paidAmountIqd: d.paidAmount,
+                              remainingAmountIqd: Math.max(0, d.totalAmount - d.paidAmount),
+                            });
+                          }
+                          for (const flt of folder.faults) {
+                            shareItems.push({
+                              id: `flt_${flt.id}`,
+                              itemType: 'work',
+                              title: flt.name,
+                              summary: `${flt.symptoms || ''}${flt.treatment?.length ? `\nالحل: ${flt.treatment.join(' • ')}` : ''}`,
+                              date: (flt.createdAt || '').slice(0, 10),
+                            });
+                          }
+                          setHomeLinkTarget({
+                            key: folder.key,
+                            displayName: folder.displayName,
+                            items: shareItems,
+                          });
+                        }}
+                      />
+
+                      <IconActionButton
                         icon={<Link2 className="w-5 h-5" />}
                         label="ربط باسم زبون محفوظ سابقاً"
                         variant="neutral"
@@ -1341,7 +1472,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
                   {/* Expanded Account Panel */}
                   {isExpanded && (
-                    <div className="pt-2.5 border-t border-blue-100 dark:border-[#303947] space-y-2.5">
+                    <div className="pt-2.5 border-t border-blue-100 dark:border-[#26262b] space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                           {folder.profile?.phone && (
@@ -1405,11 +1536,11 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                           />
                         </div>
                         {quickMenuKey === folder.key && (
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] animate-popover-in">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] animate-popover-in">
                             <button
                               type="button"
                               onClick={() => openInlineAction('inventory', folder.displayName)}
-                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-blue-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] hover:border-blue-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
                               <Package className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                               <span>إضافة جرد</span>
@@ -1417,7 +1548,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => openInlineAction('debt', folder.displayName)}
-                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-emerald-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] hover:border-emerald-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
                               <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                               <span>دين</span>
@@ -1425,7 +1556,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => openInlineAction('fault', folder.displayName)}
-                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-amber-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] hover:border-amber-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
                               <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                               <span>عطل</span>
@@ -1433,7 +1564,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => openInlineAction('points', folder.displayName)}
-                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-rose-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] hover:border-rose-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
                               <Calculator className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                               <span>نقاط</span>
@@ -1441,7 +1572,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => openInlineAction('note', folder.displayName)}
-                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-indigo-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] hover:border-indigo-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
                               <StickyNote className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                               <span>ملاحظة</span>
@@ -1451,7 +1582,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                               onClick={() =>
                                 triggerPhotoPicker('camera', folder.key, folder.displayName)
                               }
-                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-purple-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] hover:border-purple-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
                               <Camera className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
                               <span>كاميرا</span>
@@ -1461,7 +1592,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                               onClick={() =>
                                 triggerPhotoPicker('gallery', folder.key, folder.displayName)
                               }
-                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] hover:border-teal-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                              className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] hover:border-teal-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                             >
                               <ImageIcon className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
                               <span>معرض</span>
@@ -1491,7 +1622,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                               return (
                                 <div
                                   key={photo.id}
-                                  className="rounded-xl overflow-hidden bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] flex flex-col"
+                                  className="rounded-xl overflow-hidden bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] flex flex-col"
                                 >
                                   <button
                                     type="button"
@@ -1511,7 +1642,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                                       {formatPhotoSize(photo.sizeBytes)}
                                     </span>
                                   </button>
-                                  <div className="flex items-center justify-around py-1 bg-white dark:bg-[#222831] border-t border-blue-100 dark:border-[#303947]">
+                                  <div className="flex items-center justify-around py-1 bg-white dark:bg-[#121215] border-t border-blue-100 dark:border-[#26262b]">
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1559,7 +1690,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                           {folder.inventories.map((inv) => (
                             <div
                               key={inv.id}
-                              className="flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]"
+                              className="flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]"
                             >
                               <button
                                 type="button"
@@ -1692,7 +1823,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                                 type="button"
                                 onClick={() => openEditDebtModal(d)}
                                 title="اضغط لتعديل الدين"
-                                className="w-full flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] hover:border-blue-500 border border-blue-200 dark:border-[#303947] cursor-pointer text-right transition-colors"
+                                className="w-full flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:border-blue-500 border border-blue-200 dark:border-[#26262b] cursor-pointer text-right transition-colors"
                               >
                                 <span className="truncate font-bold text-slate-900 dark:text-white">
                                   {d.projectOrReason}
@@ -1717,6 +1848,22 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
         )}
       </div>
 
+      {/* Client <-> Homeowner Link Modal */}
+      {homeLinkTarget && (
+        <ClientHomeLinkModal
+          clientKey={homeLinkTarget.key}
+          clientName={homeLinkTarget.displayName}
+          existingLink={homeLinkByClientKey.get(homeLinkTarget.key) || null}
+          electricianName={electricianName || 'كهربائي'}
+          electricianPhoto={electricianPhoto}
+          electricianPhone={electricianPhone}
+          governorate={governorate}
+          items={homeLinkTarget.items}
+          onClose={() => setHomeLinkTarget(null)}
+          onNotify={showToast}
+        />
+      )}
+
       {/* Link Customer Name to Existing Saved Customer Name Modal */}
       {linkingSource && (
         <div
@@ -1725,7 +1872,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-sm bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -1735,7 +1882,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setLinkingSource(null)}
-                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1756,7 +1903,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                       onClick={() =>
                         handleLinkCustomerToExisting(linkingSource.key, target.displayName)
                       }
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#303947] text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer transition-colors"
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] hover:bg-blue-600 hover:text-white border border-blue-200 dark:border-[#26262b] text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer transition-colors"
                     >
                       <span>{target.displayName}</span>
                       <Link2 className="w-3.5 h-3.5 opacity-75" />
@@ -1765,13 +1912,13 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               </div>
             )}
 
-            <div className="pt-2 border-t border-blue-100 dark:border-[#303947] flex items-center gap-1.5">
+            <div className="pt-2 border-t border-blue-100 dark:border-[#26262b] flex items-center gap-1.5">
               <input
                 type="text"
                 value={newLinkName}
                 onChange={(e) => setNewLinkName(e.target.value)}
                 placeholder="إضافة اسم جديد للربط..."
-                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-xs font-bold text-slate-900 dark:text-white"
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-xs font-bold text-slate-900 dark:text-white"
               />
               <button
                 type="button"
@@ -1800,7 +1947,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveEditedDebt}
-            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-sm bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -1809,13 +1956,13 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingDebt(null)}
-                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+            <div className="flex items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] p-1 rounded-xl border border-blue-200 dark:border-[#26262b]">
               <button
                 type="button"
                 onClick={() => setEditDebtDirection('receivable')}
@@ -1840,7 +1987,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+            <div className="flex items-center gap-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] p-1 rounded-xl border border-blue-200 dark:border-[#26262b]">
               <button
                 type="button"
                 onClick={() => setEditDebtBilling('lump_sum')}
@@ -1872,7 +2019,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   type="text"
                   value={editDebtReason}
                   onChange={(e) => setEditDebtReason(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                 />
               </label>
               <label className="block font-bold text-slate-700 dark:text-slate-300">
@@ -1883,7 +2030,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     min={0}
                     value={editDebtTotal}
                     onChange={(e) => setEditDebtTotal(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                   <button
                     type="button"
@@ -1902,7 +2049,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     min={0}
                     value={editDebtPaid}
                     onChange={(e) => setEditDebtPaid(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                   />
                   <button
                     type="button"
@@ -1925,7 +2072,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingDebt(null)}
-                className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-[#191f28] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -1943,7 +2090,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveClientProfile}
-            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-sm bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -1952,7 +2099,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setShowClientForm(false)}
-                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1968,7 +2115,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   placeholder="مثال: أبو علي / الحاج كريم"
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                 />
               </label>
               <label className="block font-bold text-slate-700 dark:text-slate-300">
@@ -1978,7 +2125,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={formPhone}
                   onChange={(e) => setFormPhone(e.target.value)}
                   placeholder="077..."
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-mono-tech font-bold"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-mono-tech font-bold"
                 />
               </label>
               <label className="block font-bold text-slate-700 dark:text-slate-300">
@@ -1988,7 +2135,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={formAddress}
                   onChange={(e) => setFormAddress(e.target.value)}
                   placeholder="المنطقة أو رقم الدار..."
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                 />
               </label>
               <label className="block font-bold text-slate-700 dark:text-slate-300">
@@ -1998,7 +2145,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}
                   placeholder="ملاحظات إضافية..."
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                 />
               </label>
             </div>
@@ -2013,7 +2160,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setShowClientForm(false)}
-                className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-[#191f28] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -2029,7 +2176,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[88svh] overflow-y-auto bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl text-xs"
+            className="w-full max-w-md max-h-[88svh] overflow-y-auto bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl text-xs"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -2046,7 +2193,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setInlineAction(null)}
-                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2054,7 +2201,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
 
             {inlineAction.type === 'debt' && (
               <form onSubmit={handleSaveInlineDebt} className="space-y-2.5">
-                <div className="flex gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+                <div className="flex gap-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] p-1 rounded-xl border border-blue-200 dark:border-[#26262b]">
                   <button
                     type="button"
                     onClick={() => setNewDebtDir('receivable')}
@@ -2074,7 +2221,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     عليّ
                   </button>
                 </div>
-                <div className="flex gap-1.5 bg-[#f4f8ff] dark:bg-[#191f28] p-1 rounded-xl border border-blue-200 dark:border-[#303947]">
+                <div className="flex gap-1.5 bg-[#f4f8ff] dark:bg-[#0c0c0f] p-1 rounded-xl border border-blue-200 dark:border-[#26262b]">
                   <button
                     type="button"
                     onClick={() => setNewDebtBilling('lump_sum')}
@@ -2099,7 +2246,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={newDebtReason}
                   onChange={(e) => setNewDebtReason(e.target.value)}
                   placeholder="السبب / تفاصيل العمل..."
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] text-slate-900 dark:text-white font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] text-slate-900 dark:text-white font-bold"
                 />
                 <div className="flex items-center gap-1">
                   <input
@@ -2108,7 +2255,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     value={newDebtTotal}
                     onChange={(e) => setNewDebtTotal(e.target.value)}
                     placeholder="المبلغ الكلي"
-                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-mono-tech font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-mono-tech font-bold"
                   />
                   <button
                     type="button"
@@ -2125,7 +2272,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     value={newDebtPaid}
                     onChange={(e) => setNewDebtPaid(e.target.value)}
                     placeholder="الواصل"
-                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-mono-tech font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-mono-tech font-bold"
                   />
                   <button
                     type="button"
@@ -2151,7 +2298,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={newInvTitle}
                   onChange={(e) => setNewInvTitle(e.target.value)}
                   placeholder="اسم ملف الجرد..."
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold"
                 />
                 <div className="flex items-center gap-1.5">
                   <input
@@ -2159,14 +2306,14 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     value={newInvMatName}
                     onChange={(e) => setNewInvMatName(e.target.value)}
                     placeholder="اسم المادة..."
-                    className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                    className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold"
                   />
                   <input
                     type="number"
                     min={1}
                     value={newInvMatQty}
                     onChange={(e) => setNewInvMatQty(e.target.value)}
-                    className="w-16 px-2 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-mono-tech font-bold text-center"
+                    className="w-16 px-2 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-mono-tech font-bold text-center"
                   />
                   <div className="w-20 shrink-0">
                     <AppSelect
@@ -2194,7 +2341,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     {newInvLines.map((ln) => (
                       <div
                         key={ln.id}
-                        className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947]"
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/70 dark:border-[#26262b]"
                       >
                         <span className="font-bold truncate">
                           {ln.name} — {ln.finalQty} {ln.unit}
@@ -2226,7 +2373,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={newNoteTitle}
                   onChange={(e) => setNewNoteTitle(e.target.value)}
                   placeholder="عنوان الملاحظة (اختياري)..."
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold"
                 />
                 <textarea
                   rows={4}
@@ -2234,7 +2381,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={newNoteText}
                   onChange={(e) => setNewNoteText(e.target.value)}
                   placeholder="اكتب الملاحظة الخاصة بهذا الزبون..."
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold"
                 />
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
@@ -2252,7 +2399,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                           className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
                             active
                               ? `${meta.cardTint} ${meta.borderTint} ring-1 ring-blue-500 text-slate-900 dark:text-white`
-                              : 'bg-white dark:bg-[#191f28] border-blue-200/70 dark:border-[#303947] text-slate-600 dark:text-slate-300'
+                              : 'bg-white dark:bg-[#0c0c0f] border-blue-200/70 dark:border-[#26262b] text-slate-600 dark:text-slate-300'
                           }`}
                         >
                           <span className={`w-2.5 h-2.5 rounded-full ${meta.dotBg}`} />
@@ -2279,7 +2426,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={newFaultName}
                   onChange={(e) => setNewFaultName(e.target.value)}
                   placeholder="عنوان العطل..."
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <AppSelect
@@ -2302,14 +2449,14 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                   value={newFaultSymptoms}
                   onChange={(e) => setNewFaultSymptoms(e.target.value)}
                   placeholder="وصف الأعراض والموقع..."
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold"
                 />
                 <input
                   type="text"
                   value={newFaultTreatment}
                   onChange={(e) => setNewFaultTreatment(e.target.value)}
                   placeholder="العلاج أو الإجراء المقترح..."
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold"
                 />
                 <button
                   type="submit"
@@ -2330,14 +2477,14 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     step={250}
                     value={newPointsPrice}
                     onChange={(e) => setNewPointsPrice(e.target.value)}
-                    className="w-28 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-mono-tech font-bold"
+                    className="w-28 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-mono-tech font-bold"
                   />
                   <input
                     type="text"
                     value={newPointsSearch}
                     onChange={(e) => setNewPointsSearch(e.target.value)}
                     placeholder="ابحث بند..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] font-bold"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] font-bold"
                   />
                 </div>
                 <div className="max-h-36 overflow-y-auto grid grid-cols-1 gap-1">
@@ -2367,7 +2514,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                               ];
                             });
                           }}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947] hover:border-blue-500 text-right cursor-pointer"
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200/70 dark:border-[#26262b] hover:border-blue-500 text-right cursor-pointer"
                         >
                           <span className="truncate font-bold">{it.nameAr}</span>
                           <span className="font-mono-tech text-[11px] font-extrabold text-blue-600 dark:text-blue-400 shrink-0">
@@ -2378,7 +2525,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                     })}
                 </div>
                 {newPointsDraft.length > 0 && (
-                  <div className="max-h-32 overflow-y-auto space-y-1 border-t border-blue-200/70 dark:border-[#303947] pt-2">
+                  <div className="max-h-32 overflow-y-auto space-y-1 border-t border-blue-200/70 dark:border-[#26262b] pt-2">
                     {newPointsDraft.map((d) => (
                       <div key={d.catalogId} className="flex items-center justify-between gap-2">
                         <span className="truncate font-bold">{d.nameAr}</span>
@@ -2394,7 +2541,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
                                   .filter((x) => x.qty > 0)
                               )
                             }
-                            className="w-6 h-6 rounded-md bg-slate-200 dark:bg-[#191f28] flex items-center justify-center cursor-pointer"
+                            className="w-6 h-6 rounded-md bg-slate-200 dark:bg-[#0c0c0f] flex items-center justify-center cursor-pointer"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
@@ -2562,7 +2709,7 @@ export const ClientsWorkspace: React.FC<ClientsWorkspaceProps> = ({
       )}
 
       {toastMsg && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#222831] border border-emerald-500/60 text-white text-xs font-extrabold shadow-2xl">
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-2xl bg-slate-900 dark:bg-[#121215] border border-emerald-500/60 text-white text-xs font-extrabold shadow-2xl">
           {toastMsg}
         </div>
       )}

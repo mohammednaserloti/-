@@ -175,7 +175,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       className="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3"
       dir="rtl"
     >
-      <div className="w-full max-w-md bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-3xl p-4 shadow-2xl space-y-4">
+      <div className="w-full max-w-md bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-3xl p-4 shadow-2xl space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
@@ -190,7 +190,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             type="button"
             onClick={onCancel}
             aria-label="إغلاق"
-            className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#181c22] text-slate-500 cursor-pointer"
+            className="p-1.5 rounded-xl bg-slate-100 dark:bg-[#000000] text-slate-500 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -252,7 +252,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               disabled={!imgEl}
               onClick={() => setZoom((z) => Math.max(1, Number((z - 0.15).toFixed(2))))}
               aria-label="تصغير"
-              className="p-2 rounded-xl bg-slate-100 dark:bg-[#181c22] text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-45"
+              className="p-2 rounded-xl bg-slate-100 dark:bg-[#000000] text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-45"
             >
               <Minus className="w-4 h-4" />
             </button>
@@ -271,7 +271,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               disabled={!imgEl}
               onClick={() => setZoom((z) => Math.min(3.5, Number((z + 0.15).toFixed(2))))}
               aria-label="تكبير"
-              className="p-2 rounded-xl bg-slate-100 dark:bg-[#181c22] text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-45"
+              className="p-2 rounded-xl bg-slate-100 dark:bg-[#000000] text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-45"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -288,7 +288,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                 setRotation((r) => (((r + 90) % 360) as 0 | 90 | 180 | 270));
                 setOffset({ x: 0, y: 0 });
               }}
-              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
             >
               <RotateCw className="w-3.5 h-3.5" />
               <span>تدوير 90°</span>
@@ -301,7 +301,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                 setRotation(0);
                 setOffset({ x: 0, y: 0 });
               }}
-              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-600 dark:text-slate-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-600 dark:text-slate-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>إعادة ضبط</span>
@@ -323,7 +323,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-[#181c22] border border-slate-200 dark:border-[#303947] text-slate-700 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
+            className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
           >
             إلغاء
           </button>

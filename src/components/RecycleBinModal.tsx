@@ -269,10 +269,10 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[90dvh] bg-[#eef5ff] dark:bg-[#181c22] border border-blue-200 dark:border-[#303947] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-xl max-h-[90dvh] bg-[#eef5ff] dark:bg-[#000000] border border-blue-200 dark:border-[#26262b] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <header className="shrink-0 bg-white dark:bg-[#222831] border-b border-blue-200/80 dark:border-[#303947] px-4 py-3 flex items-center justify-between gap-2">
+        <header className="shrink-0 bg-white dark:bg-[#121215] border-b border-blue-200/80 dark:border-[#26262b] px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
               <Trash2 className="w-4 h-4" />
@@ -291,7 +291,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق سلة المحذوفات"
-            className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -311,7 +311,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
         {/* Controls: Search + Retention + Multi-select / Empty */}
         <div className="shrink-0 bg-[#f4f8ff] dark:bg-[#1c222b] border-b border-blue-200/70 dark:border-[#2c3442] p-3 space-y-2.5">
           <div className="flex items-center gap-2">
-            <div className="flex-1 flex items-center gap-2 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-xl px-3 h-9">
+            <div className="flex-1 flex items-center gap-2 bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-xl px-3 h-9">
               <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
               <input
                 type="text"
@@ -341,7 +341,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                 className={`h-9 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer ${
                   multiSelect
                     ? 'bg-blue-600 border-blue-500 text-white'
-                    : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                    : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                 }`}
               >
                 <CheckSquare className="w-3.5 h-3.5" />
@@ -377,7 +377,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                   className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0 cursor-pointer ${
                     active
                       ? 'bg-blue-600 border-blue-500 text-white'
-                      : 'bg-white dark:bg-[#222831] border-blue-200/80 dark:border-[#303947] text-slate-600 dark:text-slate-300'
+                      : 'bg-white dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b] text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   {tab.label} ({count})
@@ -400,7 +400,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                   className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
                     retentionDays === opt.days
                       ? 'bg-blue-600 border-blue-500 text-white'
-                      : 'bg-white dark:bg-[#222831] border-blue-200/80 dark:border-[#303947] text-slate-600 dark:text-slate-300'
+                      : 'bg-white dark:bg-[#121215] border-blue-200/80 dark:border-[#26262b] text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   {opt.label}
@@ -446,7 +446,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
           {filteredEntries.length === 0 ? (
             <div className="py-12 text-center space-y-2">
-              <div className="w-12 h-12 mx-auto rounded-2xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-slate-400 flex items-center justify-center">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-slate-400 flex items-center justify-center">
                 <Trash2 className="w-6 h-6" />
               </div>
               <p className="font-display text-sm font-extrabold text-slate-700 dark:text-slate-200">
@@ -466,10 +466,10 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                 <div
                   key={entry.id}
                   onClick={() => multiSelect && toggleSelectId(entry.id)}
-                  className={`bg-white dark:bg-[#222831] border rounded-2xl p-3 flex items-start justify-between gap-2.5 shadow-xs ${
+                  className={`bg-white dark:bg-[#121215] border rounded-2xl p-3 flex items-start justify-between gap-2.5 shadow-xs ${
                     urgent
                       ? 'border-amber-400 dark:border-amber-600'
-                      : 'border-blue-200/80 dark:border-[#303947]'
+                      : 'border-blue-200/80 dark:border-[#26262b]'
                   } ${multiSelect ? 'cursor-pointer' : ''}`}
                 >
                   {multiSelect && (
@@ -566,7 +566,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-red-300 dark:border-red-800 rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-red-300 dark:border-red-800 rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
               حذف نهائي لا يمكن التراجع عنه؟
@@ -585,7 +585,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDeleteIds(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -605,7 +605,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-red-400 dark:border-red-700 rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-red-400 dark:border-red-700 rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
               <AlertTriangle className="w-5 h-5 shrink-0" />
@@ -629,7 +629,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
               <button
                 type="button"
                 onClick={() => setEmptyStep(0)}
-                className="px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                className="px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>
@@ -649,7 +649,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 space-y-3 shadow-2xl"
+            className="w-full max-w-sm bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl"
           >
             <div className="flex items-center gap-2 text-blue-700 dark:text-blue-400">
               <FolderKanban className="w-5 h-5 shrink-0" />
@@ -667,7 +667,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                 className={`w-full text-right px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
                   chosenProjectId === '__none__'
                     ? 'bg-blue-600 border-blue-500 text-white'
-                    : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/70 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                    : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200/70 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                 }`}
               >
                 استرجاع بدون ربط بمشروع
@@ -680,7 +680,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                   className={`w-full text-right px-3 py-2 rounded-xl border text-xs font-bold truncate cursor-pointer ${
                     chosenProjectId === p.id
                       ? 'bg-blue-600 border-blue-500 text-white'
-                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/70 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                      : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200/70 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                   }`}
                 >
                   {p.nameAr}
@@ -698,7 +698,7 @@ export const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
               <button
                 type="button"
                 onClick={() => setRestoreProjectPrompt(null)}
-                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#191f28] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#0c0c0f] text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 إلغاء
               </button>

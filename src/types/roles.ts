@@ -58,6 +58,20 @@ export const MARKET_CATEGORIES = [
   'أخرى',
 ] as const;
 
+export type PhotoModerationStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
+export interface SubscriptionPricingConfig {
+  electrician_pro: number;
+  company_monthly: number;
+  updatedAt: number;
+}
+
+export const DEFAULT_SUBSCRIPTION_PRICING: SubscriptionPricingConfig = {
+  electrician_pro: 2000,
+  company_monthly: 10000,
+  updatedAt: 0,
+};
+
 export interface ElectricianProfile {
   uid: string;
   displayName: string;
@@ -74,6 +88,7 @@ export interface ElectricianProfile {
   logoDataUrl: string;
   coverDataUrl?: string;
   portfolioUrls: string[];
+  photoModerationStatus?: PhotoModerationStatus;
   ratingAvg: number;
   ratingCount: number;
   updatedAt: number;
@@ -122,6 +137,7 @@ export interface MarketListing {
   phone: string;
   description: string;
   photoDataUrl: string;
+  photoModerationStatus?: PhotoModerationStatus;
   active: boolean;
   subscriptionActive: boolean;
   subscriptionExpiresAt: number;

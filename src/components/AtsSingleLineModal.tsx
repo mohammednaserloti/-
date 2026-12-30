@@ -140,7 +140,7 @@ export const AtsSingleLineModal: React.FC<AtsSingleLineModalProps> = ({
           </div>
         </div>
 
-        <div className="p-3 overflow-auto bg-[#0f172a]">
+        <div className="p-3 overflow-auto bg-slate-100 dark:bg-[#0f172a]">
           <svg
             ref={svgRef}
             viewBox={`0 0 ${rungs.width} 520`}

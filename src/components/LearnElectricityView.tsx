@@ -1,22 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  Award,
   BookOpen,
   Camera,
   CheckCircle2,
   ChevronLeft,
-  RotateCcw,
   ShieldAlert,
   Trash2,
   Trophy,
   X,
-  XCircle,
 } from 'lucide-react';
 import {
   LEARN_LESSONS,
   LearnLessonId,
-  USTA_CHALLENGE_QUESTIONS,
 } from '../data/learnElectricityData';
 import {
   deleteLessonPhoto,
@@ -25,15 +21,17 @@ import {
 } from '../utils/lessonPhotosDb';
 import { useSubBackHandler } from '../utils/subBackRegistry';
 import { LearnLessonSvg } from './LearnLessonSvg';
+import { UstaChallengeHub } from './UstaChallengeHub';
 
 const PROGRESS_KEY = 'electrician_learn_progress_v1';
-const CHALLENGE_BEST_KEY = 'electrician_usta_challenge_v1';
 
 export type LearnViewMode = 'lessons' | 'challenge';
 
 interface LearnElectricityViewProps {
   initialMode: LearnViewMode;
   challengeOnly?: boolean;
+  isSubscribed?: boolean;
+  onOpenSubscription?: () => void;
   onExit: () => void;
 }
 
@@ -48,19 +46,11 @@ function loadCompletedLessons(): LearnLessonId[] {
   }
 }
 
-function loadBestScore(): number {
-  try {
-    const raw = localStorage.getItem(CHALLENGE_BEST_KEY);
-    const n = Number(raw);
-    return Number.isFinite(n) && n >= 0 ? n : 0;
-  } catch {
-    return 0;
-  }
-}
-
 export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
   initialMode,
   challengeOnly = false,
+  isSubscribed = false,
+  onOpenSubscription,
   onExit,
 }) => {
   const [mode, setMode] = useState<LearnViewMode>(challengeOnly ? 'challenge' : initialMode);
@@ -75,14 +65,6 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
   const [photoBusy, setPhotoBusy] = useState(false);
   const [zoomPhotoUrl, setZoomPhotoUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Usta Challenge quiz state
-  const [qIndex, setQIndex] = useState(0);
-  const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
-  const [score, setScore] = useState(0);
-  const [streak, setStreak] = useState(0);
-  const [finished, setFinished] = useState(false);
-  const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
 
   useEffect(() => {
     setMode(challengeOnly ? 'challenge' : initialMode);
@@ -186,54 +168,6 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
     });
   };
 
-  // Challenge helpers
-  const currentQ = USTA_CHALLENGE_QUESTIONS[qIndex];
-  const handleSelectChallengeOption = (idx: number) => {
-    if (selectedOpt !== null) return;
-    setSelectedOpt(idx);
-    if (idx === currentQ.answerIndex) {
-      setScore((s) => s + 1);
-      setStreak((st) => st + 1);
-    } else {
-      setStreak(0);
-    }
-  };
-
-  const handleNextQuestion = () => {
-    if (qIndex + 1 >= USTA_CHALLENGE_QUESTIONS.length) {
-      const finalScore = score;
-      if (finalScore > bestScore) {
-        setBestScore(finalScore);
-        try {
-          localStorage.setItem(CHALLENGE_BEST_KEY, String(finalScore));
-        } catch {
-          // ignore
-        }
-      }
-      setFinished(true);
-      return;
-    }
-    setQIndex((i) => i + 1);
-    setSelectedOpt(null);
-  };
-
-  const restartChallenge = () => {
-    setQIndex(0);
-    setSelectedOpt(null);
-    setScore(0);
-    setStreak(0);
-    setFinished(false);
-  };
-
-  const rankTitle =
-    score >= 13
-      ? 'أسطة محترف'
-      : score >= 10
-      ? 'فني متمكّن'
-      : score >= 6
-      ? 'مساعد شاطر'
-      : 'مبتدئ بالطريق الصح';
-
   const progressPct = Math.round((completed.length / LEARN_LESSONS.length) * 100);
 
   return (
@@ -243,7 +177,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
         <button
           type="button"
           onClick={handleBackClick}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer"
         >
           <ArrowRight className="w-4 h-4" />
           <span>رجوع</span>
@@ -252,10 +186,10 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
         {challengeOnly ? (
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
             <Trophy className="w-3.5 h-3.5" />
-            <span>أعلى رقم: {bestScore}/{USTA_CHALLENGE_QUESTIONS.length}</span>
+            <span>تحدي الأسطة</span>
           </div>
         ) : (
-          <div className="flex items-center p-0.5 rounded-xl bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947]">
+          <div className="flex items-center p-0.5 rounded-xl bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b]">
             <button
               type="button"
               onClick={() => {
@@ -295,14 +229,14 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
         {mode === 'lessons' && !activeLesson && (
           <>
             {/* Progress Card */}
-            <div className="rounded-2xl bg-white dark:bg-[#222831] border border-orange-200/80 dark:border-[#2f3744] p-3.5 space-y-2 shadow-xs">
+            <div className="rounded-2xl bg-white dark:bg-[#121215] border border-orange-200/80 dark:border-[#26262b] p-3.5 space-y-2 shadow-xs">
               <div className="flex items-center justify-between text-xs font-extrabold">
                 <span className="text-slate-900 dark:text-white">تقدّمك بالدروس</span>
                 <span className="font-mono-tech text-orange-600 dark:text-orange-400">
                   {completed.length}/{LEARN_LESSONS.length} ({progressPct}%)
                 </span>
               </div>
-              <div className="h-2 rounded-full bg-orange-100 dark:bg-[#191f28] overflow-hidden">
+              <div className="h-2 rounded-full bg-orange-100 dark:bg-[#0c0c0f] overflow-hidden">
                 <div
                   className="h-full bg-orange-500 transition-all duration-300 rounded-full"
                   style={{ width: `${progressPct}%` }}
@@ -326,7 +260,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                     className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-2xl border text-right transition-all active:scale-[0.99] cursor-pointer shadow-xs ${
                       lesson.id === 'safety'
                         ? 'bg-emerald-50/90 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
-                        : 'bg-white dark:bg-[#222831] border-orange-100 dark:border-[#2f3744] hover:border-orange-400'
+                        : 'bg-white dark:bg-[#121215] border-orange-100 dark:border-[#26262b] hover:border-orange-400'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -336,7 +270,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                             ? 'bg-emerald-600 text-white'
                             : lesson.id === 'safety'
                             ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-orange-100 dark:bg-[#191f28] text-orange-600 dark:text-orange-400'
+                            : 'bg-orange-100 dark:bg-[#0c0c0f] text-orange-600 dark:text-orange-400'
                         }`}
                       >
                         {isDone ? <CheckCircle2 className="w-5 h-5" /> : lesson.order}
@@ -362,7 +296,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
         {mode === 'lessons' && activeLesson && (
           <div className="space-y-3">
             {/* Lesson Header + SVG Diagram */}
-            <div className="rounded-2xl bg-white dark:bg-[#222831] border border-orange-200/80 dark:border-[#2f3744] p-4 space-y-3 shadow-xs">
+            <div className="rounded-2xl bg-white dark:bg-[#121215] border border-orange-200/80 dark:border-[#26262b] p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <span className="text-[10px] font-extrabold text-orange-600 dark:text-orange-400">
@@ -378,7 +312,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                   className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border cursor-pointer shrink-0 ${
                     completed.includes(activeLesson.id)
                       ? 'bg-emerald-600 border-emerald-500 text-white'
-                      : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                      : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -396,7 +330,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                 {activeLesson.pointsAr.map((pt, i) => (
                   <li
                     key={i}
-                    className="flex items-start gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-100 dark:border-[#2a3340]"
+                    className="flex items-start gap-2 p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-100 dark:border-[#2a3340]"
                   >
                     <span className="w-5 h-5 rounded-full bg-orange-500/15 text-orange-600 dark:text-orange-400 text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
                       {i + 1}
@@ -413,7 +347,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
             </div>
 
             {/* User Photo Slot ("مكان لصوري") */}
-            <div className="rounded-2xl bg-white dark:bg-[#222831] border border-blue-200/80 dark:border-[#2f3744] p-4 space-y-2.5 shadow-xs">
+            <div className="rounded-2xl bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] p-4 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -457,7 +391,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setZoomPhotoUrl(photoUrls[activeLesson.id])}
-                  className="w-full rounded-xl overflow-hidden border border-blue-200 dark:border-[#303947] cursor-pointer block"
+                  className="w-full rounded-xl overflow-hidden border border-blue-200 dark:border-[#26262b] cursor-pointer block"
                 >
                   <img
                     src={photoUrls[activeLesson.id]}
@@ -466,14 +400,14 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                   />
                 </button>
               ) : (
-                <div className="rounded-xl border-2 border-dashed border-blue-200 dark:border-[#303947] p-5 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <div className="rounded-xl border-2 border-dashed border-blue-200 dark:border-[#26262b] p-5 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   تقدر ترفع صورة حقيقية من شغلك (مثل العدة أو البورد أو السلك) وتبقى محفوظة على جهازك هنا للرجوع إلها.
                 </div>
               )}
             </div>
 
             {/* Quick Mini-Quiz Check */}
-            <div className="rounded-2xl bg-white dark:bg-[#222831] border border-emerald-200/80 dark:border-emerald-900/60 p-4 space-y-2.5 shadow-xs">
+            <div className="rounded-2xl bg-white dark:bg-[#121215] border border-emerald-200/80 dark:border-emerald-900/60 p-4 space-y-2.5 shadow-xs">
               <div className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
                 اختبار سريع للدرس
               </div>
@@ -500,7 +434,7 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
                           ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 text-emerald-800 dark:text-emerald-200'
                           : reveal && chosen && !isRight
                           ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-500 text-rose-800 dark:text-rose-200'
-                          : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/80 dark:border-[#303947] text-slate-800 dark:text-slate-100'
+                          : 'bg-[#f4f8ff] dark:bg-[#0c0c0f] border-blue-200/80 dark:border-[#26262b] text-slate-800 dark:text-slate-100'
                       }`}
                     >
                       {opt}
@@ -519,109 +453,10 @@ export const LearnElectricityView: React.FC<LearnElectricityViewProps> = ({
         )}
 
         {mode === 'challenge' && (
-          <div className="space-y-3">
-            {finished ? (
-              <div className="rounded-2xl bg-white dark:bg-[#222831] border border-emerald-300 dark:border-emerald-800 p-6 text-center space-y-3 shadow-sm">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                  <Award className="w-8 h-8" />
-                </div>
-                <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
-                  نتيجتك بتحدي الأسطة
-                </h2>
-                <div className="font-mono-tech text-3xl font-black text-emerald-600 dark:text-emerald-400">
-                  {score} / {USTA_CHALLENGE_QUESTIONS.length}
-                </div>
-                <div className="text-sm font-extrabold text-amber-600 dark:text-amber-400">
-                  المستوى: {rankTitle}
-                </div>
-                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  أعلى رقم مسجل بجهازك: {Math.max(bestScore, score)} /{' '}
-                  {USTA_CHALLENGE_QUESTIONS.length}
-                </div>
-                <button
-                  type="button"
-                  onClick={restartChallenge}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>عيد التحدي</span>
-                </button>
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-white dark:bg-[#222831] border border-emerald-200/80 dark:border-[#2f3744] p-4 space-y-3.5 shadow-sm">
-                <div className="flex items-center justify-between text-xs font-extrabold">
-                  <span className="text-emerald-700 dark:text-emerald-300">
-                    سؤال {qIndex + 1} من {USTA_CHALLENGE_QUESTIONS.length} · {currentQ.topicAr}
-                  </span>
-                  <span className="font-mono-tech text-amber-600 dark:text-amber-400">
-                    النقاط: {score} {streak >= 2 ? `· سلسلة ${streak}🔥` : ''}
-                  </span>
-                </div>
-
-                <div className="h-2 rounded-full bg-slate-100 dark:bg-[#191f28] overflow-hidden">
-                  <div
-                    className="h-full bg-emerald-500 transition-all duration-300 rounded-full"
-                    style={{
-                      width: `${((qIndex + (selectedOpt !== null ? 1 : 0)) / USTA_CHALLENGE_QUESTIONS.length) * 100}%`,
-                    }}
-                  />
-                </div>
-
-                <h3 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-relaxed">
-                  {currentQ.questionAr}
-                </h3>
-
-                <div className="space-y-2">
-                  {currentQ.optionsAr.map((opt, idx) => {
-                    const chosen = selectedOpt === idx;
-                    const isRight = idx === currentQ.answerIndex;
-                    const reveal = selectedOpt !== null;
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        disabled={reveal}
-                        onClick={() => handleSelectChallengeOption(idx)}
-                        className={`w-full flex items-center justify-between gap-2 text-right px-3.5 py-3 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition-all ${
-                          reveal && isRight
-                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 text-emerald-800 dark:text-emerald-200'
-                            : reveal && chosen && !isRight
-                            ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-500 text-rose-800 dark:text-rose-200'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200/80 dark:border-[#303947] text-slate-800 dark:text-slate-100 hover:border-emerald-400'
-                        }`}
-                      >
-                        <span>{opt}</span>
-                        {reveal && isRight && (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        )}
-                        {reveal && chosen && !isRight && (
-                          <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {selectedOpt !== null && (
-                  <div className="space-y-2.5 pt-1">
-                    <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 bg-[#f4f8ff] dark:bg-[#191f28] p-3 rounded-xl border border-blue-100 dark:border-[#2a3340] leading-relaxed">
-                      {selectedOpt === currentQ.answerIndex ? 'عاشت إيدك! ' : 'مو مشكلة، الصح هو: '}
-                      {currentQ.explainAr}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleNextQuestion}
-                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
-                    >
-                      {qIndex + 1 >= USTA_CHALLENGE_QUESTIONS.length
-                        ? 'شوف النتيجة النهائية'
-                        : 'السؤال الجاي'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <UstaChallengeHub
+            isSubscribed={isSubscribed}
+            onOpenSubscription={onOpenSubscription}
+          />
         )}
       </div>
 

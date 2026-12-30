@@ -51,6 +51,7 @@ interface AtsScene3DProps {
   onLongPressNode: (nodeId: string, clientX: number, clientY: number) => void;
   onToggleBreaker: (nodeId: string) => void;
   onSelectedNodeScreenPos?: (pos: { x: number; y: number } | null) => void;
+  onSelectedWireScreenPos?: (pos: { x: number; y: number } | null) => void;
 }
 
 const CM_TO_WORLD = 0.055; // 60cm -> 3.30m, 70cm -> 3.85m
@@ -374,6 +375,7 @@ function buildPanelEnclosure(
   doorPivot.add(lockSlot);
 
   doorPivot.rotation.y = doorOpen ? -Math.PI * 0.66 : 0;
+  grp.userData = { doorPivot, doorW, doorH };
   grp.add(doorPivot);
 
   // ===== THE SIGNATURE ORANGE MOUNTING BACKPLATE (بليتة برتقالية RAL 2004) =====
@@ -562,16 +564,16 @@ function buildCompositeDeviceModel(
     hitSphere.userData = { nodeId: node.id, terminalId: t.id, kind: 'terminal' };
     group.add(hitSphere);
 
-    // Large high-contrast terminal name tag directly beside the screw point
+    // Compact high-contrast terminal label anchored flush to the screw point on the device
     const tagTex = makeTerminalTagTexture(t.label, tColor, maxAnisotropy);
-    const tagW = Math.max(0.145, Math.min(0.24, 0.065 + t.label.length * 0.036));
-    const tagH = 0.072;
+    const tagW = Math.max(0.115, Math.min(0.19, 0.05 + t.label.length * 0.03));
+    const tagH = 0.052;
     const tagMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(tagW, tagH),
       new THREE.MeshBasicMaterial({ map: tagTex, transparent: true, depthWrite: false })
     );
-    const tagOffsetY = t.ly >= 0 ? 0.064 : -0.064;
-    tagMesh.position.set(t.lx, t.ly + tagOffsetY, t.lz + 0.018);
+    const tagOffsetY = t.ly >= 0 ? 0.034 : -0.034;
+    tagMesh.position.set(t.lx, t.ly + tagOffsetY, t.lz + 0.004);
     tagMesh.raycast = () => {};
     group.add(tagMesh);
 
@@ -620,6 +622,7 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
       onLongPressNode,
       onToggleBreaker,
       onSelectedNodeScreenPos,
+      onSelectedWireScreenPos,
     },
     ref
   ) => {
@@ -650,6 +653,7 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
       onLongPressNode,
       onToggleBreaker,
       onSelectedNodeScreenPos,
+      onSelectedWireScreenPos,
     });
     propsRef.current = {
       nodes,
@@ -677,6 +681,7 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
       onLongPressNode,
       onToggleBreaker,
       onSelectedNodeScreenPos,
+      onSelectedWireScreenPos,
     };
 
     const sceneApiRef = useRef<{
@@ -732,7 +737,7 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
       renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.06;
+      renderer.toneMappingExposure = 0.84;
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.domElement.style.display = 'block';
@@ -769,11 +774,11 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         TWO: THREE.TOUCH.DOLLY_PAN,
       };
 
-      // Clean studio lighting so the orange backplate & real component photos pop crisply
-      const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 0.95);
+      // Balanced studio lighting without whitening/washing out dark/colored housings
+      const hemi = new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 0.56);
       scene.add(hemi);
 
-      const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.45);
+      const keyLight = new THREE.DirectionalLight(0xfff1e6, 1.08);
       keyLight.position.set(4, 5.5, 6.5);
       keyLight.castShadow = !isSoftwareGl;
       keyLight.shadow.mapSize.set(1024, 1024);
@@ -781,11 +786,11 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
       keyLight.shadow.normalBias = 0.02;
       scene.add(keyLight);
 
-      const fillLight = new THREE.DirectionalLight(0xbae6fd, 0.65);
+      const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.36);
       fillLight.position.set(-4.5, 2.5, 3.5);
       scene.add(fillLight);
 
-      const rimLight = new THREE.DirectionalLight(0xffffff, 0.5);
+      const rimLight = new THREE.DirectionalLight(0xe2e8f0, 0.25);
       rimLight.position.set(0, 3.5, -5);
       scene.add(rimLight);
 
@@ -817,6 +822,8 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
       >();
       let draggingNodeId: string | null = null;
       const wireMeshMap = new Map<string, THREE.Mesh>();
+      const wireMidpointMap = new Map<string, THREE.Vector3>();
+      let selectedWireAnchor: { wireId: string; point: THREE.Vector3 } | null = null;
       const rayTargets: THREE.Object3D[] = [];
 
       let frameId = 0;
@@ -870,11 +877,8 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         }
         const def = ATS_CATALOG[node.type];
         if (!def) return;
-        _projVec.set(
-          rig.group.position.x,
-          rig.group.position.y + def.height / 2 + 0.14,
-          rig.group.position.z + def.depth * 0.25
-        );
+        rig.group.getWorldPosition(_projVec);
+        _projVec.y += def.height / 2 + 0.14;
         _projVec.project(camera);
         if (_projVec.z < -1 || _projVec.z > 1) {
           if (lastScreenPosKey !== 'null') {
@@ -890,6 +894,50 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         const key = `${sx},${sy}`;
         if (key !== lastScreenPosKey) {
           lastScreenPosKey = key;
+          cb({ x: sx, y: sy });
+        }
+      };
+
+      let lastWireScreenPosKey = '';
+      const emitSelectedWireScreenPos = () => {
+        const cb = propsRef.current.onSelectedWireScreenPos;
+        if (!cb) return;
+        const selWireId = propsRef.current.selectedWireId;
+        if (!selWireId) {
+          selectedWireAnchor = null;
+          if (lastWireScreenPosKey !== 'null') {
+            lastWireScreenPosKey = 'null';
+            cb(null);
+          }
+          return;
+        }
+        const anchor =
+          selectedWireAnchor && selectedWireAnchor.wireId === selWireId
+            ? selectedWireAnchor.point
+            : wireMidpointMap.get(selWireId);
+        if (!anchor) {
+          if (lastWireScreenPosKey !== 'null') {
+            lastWireScreenPosKey = 'null';
+            cb(null);
+          }
+          return;
+        }
+        _projVec.copy(anchor);
+        _projVec.project(camera);
+        if (_projVec.z < -1 || _projVec.z > 1) {
+          if (lastWireScreenPosKey !== 'null') {
+            lastWireScreenPosKey = 'null';
+            cb(null);
+          }
+          return;
+        }
+        const cw = mount.clientWidth || 1;
+        const ch = mount.clientHeight || 1;
+        const sx = Math.round((_projVec.x * 0.5 + 0.5) * cw);
+        const sy = Math.round((-_projVec.y * 0.5 + 0.5) * ch);
+        const key = `${sx},${sy}`;
+        if (key !== lastWireScreenPosKey) {
+          lastWireScreenPosKey = key;
           cb({ x: sx, y: sy });
         }
       };
@@ -919,6 +967,7 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
           controls.update();
           renderer.render(scene, camera);
           emitSelectedNodeScreenPos();
+          emitSelectedWireScreenPos();
           const done = () => {
             renderBusy = false;
             if (renderDirty) requestRender();
@@ -963,6 +1012,10 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         }
       };
 
+      let activeDoorPivot: THREE.Group | null = null;
+      let activeDoorW = 3;
+      let activeDoorH = 3.5;
+
       const rebuildEnclosure = () => {
         disposeGroup(enclosureGroup);
         const built = buildPanelEnclosure(
@@ -973,6 +1026,9 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
           propsRef.current.doorOpen,
           maxAnisotropy
         );
+        activeDoorPivot = (built.userData?.doorPivot as THREE.Group) ?? null;
+        activeDoorW = typeof built.userData?.doorW === 'number' ? built.userData.doorW : 3;
+        activeDoorH = typeof built.userData?.doorH === 'number' ? built.userData.doorH : 3.5;
         enclosureGroup.add(built);
         requestRender();
       };
@@ -980,6 +1036,8 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
       const getTerminalWorldPos = (nodeId: string, terminalId: string): THREE.Vector3 | null => {
         const node = propsRef.current.nodes.find((n) => n.id === nodeId);
         if (!node) return null;
+        const def = ATS_CATALOG[node.type];
+        if (!def || def.mountZone === 'door' || node.mount === 'door') return null;
         const nodeTerms = getNodeTerminals(node);
         const t = nodeTerms.find((x) => x.id === terminalId);
         if (!t) return null;
@@ -1196,15 +1254,23 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         }
 
         // Convert 2D polyline to 3D points staying close to the backplate plane
+        // Anchor exact terminal coordinates at start/end with short orthogonal exit stubs
         const pts3 = dedupePoints(
           chosen.map(([x, y], i) => {
-            const isEnd = i === 0 || i === chosen!.length - 1;
-            const z = isEnd ? (i === 0 ? p1.z : p2.z) : baseZ;
-            return new THREE.Vector3(x, y, z);
+            if (i === 0) return p1.clone();
+            if (i === chosen!.length - 1) return p2.clone();
+            return new THREE.Vector3(x, y, baseZ);
           })
         );
         if (pts3.length < 2) return null;
-        return new THREE.CatmullRomCurve3(pts3, false, 'centripetal', 0.16);
+        if (pts3.length >= 2) {
+          // Insert subtle perpendicular lift off terminal face so wire enters screw squarely
+          const startStub = p1.clone().add(new THREE.Vector3(0, 0, Math.min(0.055, Math.max(0.02, baseZ - p1.z))));
+          const endStub = p2.clone().add(new THREE.Vector3(0, 0, Math.min(0.055, Math.max(0.02, baseZ - p2.z))));
+          pts3.splice(1, 0, startStub);
+          pts3.splice(pts3.length - 1, 0, endStub);
+        }
+        return new THREE.CatmullRomCurve3(pts3, false, 'centripetal', 0.08);
       };
 
       const rebuildSceneObjects = () => {
@@ -1213,12 +1279,35 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         disposeGroup(ghostGroup);
         nodeRigMap.clear();
         wireMeshMap.clear();
+        wireMidpointMap.clear();
         rayTargets.length = 0;
 
+        // Remove any previously mounted door node rigs from doorPivot
+        if (activeDoorPivot) {
+          const prevDoorNodes = activeDoorPivot.getObjectByName('doorNodesContainer');
+          if (prevDoorNodes) {
+            disposeGroup(prevDoorNodes as THREE.Group);
+            activeDoorPivot.remove(prevDoorNodes);
+          }
+        }
+        const doorNodesContainer = new THREE.Group();
+        doorNodesContainer.name = 'doorNodesContainer';
+        if (activeDoorPivot) {
+          activeDoorPivot.add(doorNodesContainer);
+        }
+
         for (const node of propsRef.current.nodes) {
-          if (!ATS_CATALOG[node.type]) continue;
+          const def = ATS_CATALOG[node.type];
+          if (!def) continue;
+          const isDoorNode = def.mountZone === 'door' || node.mount === 'door';
           const rig = buildCompositeDeviceModel(node, maxAnisotropy);
-          nodesGroup.add(rig.group);
+          if (isDoorNode && activeDoorPivot) {
+            rig.group.position.set(activeDoorW / 2 + node.x, node.y, 0.055 + def.depth / 2);
+            rig.group.userData = { ...rig.group.userData, isDoorNode: true };
+            doorNodesContainer.add(rig.group);
+          } else {
+            nodesGroup.add(rig.group);
+          }
           nodeRigMap.set(node.id, rig);
           rayTargets.push(rig.group);
         }
@@ -1226,24 +1315,25 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         propsRef.current.wires.forEach((w, idx) => {
           const curve = buildWireCurve(w, ((idx % 5) - 2) * 0.012, idx);
           if (!curve) return;
-          const radius = 0.012 + Math.sqrt(w.mm2) * 0.0038;
+          const radius = 0.0062 + Math.sqrt(w.mm2) * 0.002;
           const geo = new THREE.TubeGeometry(curve, 28, radius, 6, false);
           const baseColor = w.colorHex ?? ATS_ROLE_COLORS[w.role] ?? '#f97316';
           const mat = new THREE.MeshStandardMaterial({
             color: new THREE.Color(baseColor),
             emissive: new THREE.Color(baseColor),
-            emissiveIntensity: 0.04,
-            roughness: 0.42,
-            metalness: 0.12,
+            emissiveIntensity: 0.03,
+            roughness: 0.45,
+            metalness: 0.14,
           });
           const mesh = new THREE.Mesh(geo, mat);
           mesh.userData = { wireId: w.id, kind: 'wire' };
           wiresGroup.add(mesh);
           wireMeshMap.set(w.id, mesh);
+          wireMidpointMap.set(w.id, curve.getPointAt(0.5));
           rayTargets.push(mesh);
 
           // Slim invisible hit tube so tapping beside a wire doesn't steal nearby element taps
-          const hitGeo = new THREE.TubeGeometry(curve, 24, 0.04, 6, false);
+          const hitGeo = new THREE.TubeGeometry(curve, 24, 0.032, 6, false);
           const hitMat = new THREE.MeshBasicMaterial({
             transparent: true,
             opacity: 0,
@@ -1259,7 +1349,7 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
           propsRef.current.ghostWires.forEach((gw, idx) => {
             const curve = buildWireCurve(gw, 0.05, idx);
             if (!curve) return;
-            const geo = new THREE.TubeGeometry(curve, 20, 0.012, 5, false);
+            const geo = new THREE.TubeGeometry(curve, 20, 0.0068, 5, false);
             const mat = new THREE.MeshBasicMaterial({
               color: 0x38bdf8,
               transparent: true,
@@ -1560,11 +1650,14 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         if (!dragged || dragged.type === 'din_rail') return false;
         const dDef = ATS_CATALOG[dragged.type];
         if (!dDef) return false;
+        const draggedMount = dDef.mountZone === 'door' || dragged.mount === 'door' ? 'door' : 'plate';
         const pad = 0.03;
         for (const other of propsRef.current.nodes) {
           if (other.id === nodeId || other.type === 'din_rail') continue;
           const oDef = ATS_CATALOG[other.type];
           if (!oDef) continue;
+          const otherMount = oDef.mountZone === 'door' || other.mount === 'door' ? 'door' : 'plate';
+          if (otherMount !== draggedMount) continue;
           const dx = Math.abs(cx - other.x);
           const dy = Math.abs(cy - other.y);
           if (dx < (dDef.width + oDef.width) / 2 + pad && dy < (dDef.height + oDef.height) / 2 + pad) {
@@ -1574,7 +1667,7 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         return false;
       };
 
-      const findHit = (e: PointerEvent) => {
+      const findHitWithPoint = (e: PointerEvent): { ud: Record<string, unknown>; point: THREE.Vector3 } | null => {
         setPointerFromEvent(e);
         raycaster.setFromCamera(pointer, camera);
         const hits = raycaster
@@ -1583,22 +1676,23 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         if (hits.length === 0) return null;
         for (const h of hits) {
           const ud = resolveHitData(h.object);
-          if (ud?.kind === 'terminal') return ud;
+          if (ud?.kind === 'terminal') return { ud, point: h.point.clone() };
         }
         for (const h of hits) {
           const ud = resolveHitData(h.object);
-          if (ud?.kind === 'breaker_lever') return ud;
+          if (ud?.kind === 'breaker_lever') return { ud, point: h.point.clone() };
         }
         for (const h of hits) {
           const ud = resolveHitData(h.object);
-          if (ud?.kind === 'wire') return ud;
+          if (ud?.kind === 'wire') return { ud, point: h.point.clone() };
         }
         for (const h of hits) {
           const ud = resolveHitData(h.object);
-          if (ud) return ud;
+          if (ud) return { ud, point: h.point.clone() };
         }
         return null;
       };
+      const findHit = (e: PointerEvent) => findHitWithPoint(e)?.ud ?? null;
 
       const onPointerDown = (e: PointerEvent) => {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -1675,6 +1769,21 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
             }
             const rig = nodeRigMap.get(draggingNodeId);
             if (rig) {
+              const isDoorRig = Boolean(rig.group.userData?.isDoorNode);
+              if (isDoorRig && propsRef.current.doorOpen) {
+                return;
+              }
+              if (isDoorRig) {
+                const doorHalfW = Math.max(0.6, activeDoorW / 2 - 0.28);
+                const doorHalfH = Math.max(0.6, activeDoorH / 2 - 0.28);
+                const dxDoor = Math.max(-doorHalfW, Math.min(doorHalfW, _planeHit.x));
+                const dyDoor = Math.max(-doorHalfH, Math.min(doorHalfH, _planeHit.y));
+                rig.group.position.x = activeDoorW / 2 + dxDoor;
+                rig.group.position.y = dyDoor;
+                rig.group.position.z = candidateDragZ + 0.04;
+                requestRender();
+                return;
+              }
               const prevX = rig.group.position.x;
               const prevY = rig.group.position.y;
               if (!overlapsOtherNode(draggingNodeId, clampedX, targetY)) {
@@ -1703,7 +1812,9 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
             rig.group.position.z = candidateDragZ;
           }
           if (dragMoved && rig) {
-            propsRef.current.onMoveNode(nid, rig.group.position.x, rig.group.position.y);
+            const isDoorRig = Boolean(rig.group.userData?.isDoorNode);
+            const emitX = isDoorRig ? rig.group.position.x - activeDoorW / 2 : rig.group.position.x;
+            propsRef.current.onMoveNode(nid, emitX, rig.group.position.y);
             longPressDragArmed = false;
             downPos = null;
             requestRender();
@@ -1722,12 +1833,14 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
         }
         downPos = null;
 
-        const hit = findHit(e);
-        if (!hit) {
+        const hitRes = findHitWithPoint(e);
+        if (!hitRes) {
+          selectedWireAnchor = null;
           propsRef.current.onSelectNode(null);
           propsRef.current.onSelectWire(null);
           return;
         }
+        const hit = hitRes.ud;
 
         const SWITCHABLE_TYPES = new Set([
           'mcb_1p',
@@ -1749,7 +1862,10 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
           propsRef.current.onToggleBreaker(nid);
           propsRef.current.onSelectNode(nid);
         } else if (hit.kind === 'wire') {
-          propsRef.current.onSelectWire(hit.wireId as string);
+          const wid = hit.wireId as string;
+          selectedWireAnchor = { wireId: wid, point: hitRes.point };
+          propsRef.current.onSelectWire(wid);
+          emitSelectedWireScreenPos();
         } else if (hit.kind === 'node') {
           const nid = hit.nodeId as string;
           const node = propsRef.current.nodes.find((n) => n.id === nid);
@@ -1825,6 +1941,7 @@ export const AtsScene3D = forwardRef<AtsScene3DHandle, AtsScene3DProps>(
 
     useEffect(() => {
       sceneApiRef.current?.rebuildEnclosure();
+      sceneApiRef.current?.rebuildSceneObjects();
     }, [panelWidthCm, panelHeightCm, showDinRails, showWiringDucts, doorOpen]);
 
     useEffect(() => {

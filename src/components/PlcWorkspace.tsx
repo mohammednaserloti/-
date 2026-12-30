@@ -17,7 +17,6 @@ import {
   Trash2,
   Trophy,
   Undo2,
-  Wrench,
   X,
 } from 'lucide-react';
 import { createLadderCell } from '../data/plcCatalog';
@@ -549,154 +548,27 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
   );
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#181c22] text-slate-900 dark:text-slate-100">
+    <div className="flex flex-col flex-1 min-h-0 bg-[#eef5ff] dark:bg-[#000000] text-slate-900 dark:text-slate-100">
       {/* Compact Icon-Only PLC Toolbar (Maximizes Ladder Workspace) */}
-      <div className="relative flex items-center justify-between gap-2 px-3 py-1.5 bg-white dark:bg-[#222831] border-b border-blue-200 dark:border-[#303947] shrink-0 z-30">
+      <div className="relative flex items-center justify-between gap-2 px-3 py-1.5 bg-white dark:bg-[#121215] border-b border-blue-200 dark:border-[#26262b] shrink-0 z-30">
         <div className="flex items-center gap-1.5">
-          {/* Highlighted Toolbox Toggle Icon */}
+          {/* Toolbox Toggle Icon (Section Color: Emerald) */}
           <button
             type="button"
             onClick={() => {
               setShowToolbox((s) => !s);
               notifyHint('أدوات السلم: الملامسات والمؤقتات والعدادات والملفات');
             }}
-            title="أدوات السلم"
-            aria-label="أدوات السلم"
-            className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
+            title="إضافة أدوات وعناصر السلم"
+            aria-label="إضافة أدوات وعناصر السلم"
+            className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors text-white ${
               showToolbox
-                ? 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500'
+                ? 'bg-emerald-500 border-emerald-300'
+                : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-500'
             }`}
           >
-            <Wrench className="w-4 h-4" />
+            <Plus className="w-4 h-4" />
           </button>
-
-          {/* New Blank Program Icon */}
-          <button
-            type="button"
-            onClick={handleNewBlankFile}
-            title="ملف جديد"
-            aria-label="ملف جديد"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
-          >
-            <FilePlus2 className="w-4 h-4" />
-          </button>
-
-          {/* Saved Files & Examples Picker Icon */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setShowExamplePicker((s) => !s);
-                notifyHint('الملفات المحفوظة وأمثلة PLC الجاهزة');
-              }}
-              title="المحفوظات والأمثلة"
-              aria-label="المحفوظات والأمثلة"
-              className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
-                showExamplePicker
-                  ? 'bg-blue-600 border-blue-500 text-white'
-                  : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500'
-              }`}
-            >
-              <FolderOpen className="w-4 h-4" />
-            </button>
-
-            {showExamplePicker && (
-              <>
-                <div
-                  onClick={() => setShowExamplePicker(false)}
-                  className="fixed inset-0 z-40"
-                />
-                <div className="absolute right-0 top-10 z-50 w-68 bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-2.5 shadow-2xl space-y-2">
-                  <div className="flex items-center justify-between gap-1 pb-1 border-b border-blue-200 dark:border-[#303947]">
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setPickerTab('examples')}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
-                          pickerTab === 'examples'
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        الأمثلة
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPickerTab('saved')}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
-                          pickerTab === 'saved'
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-[#f4f8ff] dark:bg-[#191f28] text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        المحفوظة ({plcSavedList.length})
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowExamplePicker(false)}
-                      className="p-0.5 text-slate-500 dark:text-slate-400 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {pickerTab === 'examples' ? (
-                    <div className="max-h-52 overflow-y-auto space-y-1">
-                      {PLC_EXERCISES.map((ex) => (
-                        <button
-                          key={ex.id}
-                          type="button"
-                          onClick={() => loadExercise(ex)}
-                          className={`w-full text-right px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                            activeExerciseId === ex.id
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-[#f4f8ff] dark:bg-[#191f28] hover:bg-blue-50 dark:hover:bg-[#2b3545] text-slate-900 dark:text-slate-100'
-                          }`}
-                        >
-                          {ex.titleAr}
-                        </button>
-                      ))}
-                    </div>
-                  ) : plcSavedList.length === 0 ? (
-                    <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                      لا توجد ملفات PLC محفوظة بعد
-                    </div>
-                  ) : (
-                    <div className="max-h-52 overflow-y-auto space-y-1">
-                      {plcSavedList.map((proj) => (
-                        <div
-                          key={proj.id}
-                          className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200/70 dark:border-[#303947]"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleOpenSavedPlc(proj)}
-                            className="flex-1 min-w-0 text-right cursor-pointer"
-                          >
-                            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                              {proj.nameAr}
-                            </div>
-                          </button>
-                          {onDeleteSavedProject && (
-                            <button
-                              type="button"
-                              onClick={() => onDeleteSavedProject(proj)}
-                              title="حذف"
-                              className="p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
 
           {/* Undo 1 step */}
           <button
@@ -705,9 +577,9 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             disabled={!undoSnap}
             title="تراجع خطوة"
             aria-label="تراجع خطوة"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
           >
-            <Undo2 className="w-3.5 h-3.5" />
+            <Undo2 className="w-4 h-4" />
           </button>
 
           {/* Redo 1 step */}
@@ -717,19 +589,9 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             disabled={!redoSnap}
             title="إعادة خطوة"
             aria-label="إعادة خطوة"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
           >
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Add Rung Icon */}
-          <button
-            type="button"
-            onClick={handleAddRung}
-            title="إضافة سطر جديد"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
+            <Redo2 className="w-4 h-4" />
           </button>
 
           {/* Guided Learning Toggle Icon */}
@@ -742,8 +604,8 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             title="دورة التعلّم"
             className={`relative flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
               showGuidedPanel
-                ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500'
+                ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
             }`}
           >
             <GraduationCap className="w-4 h-4" />
@@ -754,7 +616,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             type="button"
             onClick={() => setShowResetConfirm(true)}
             title="تصفير السلم بالكامل"
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-600 dark:text-slate-300 hover:text-red-600 cursor-pointer"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24] cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
@@ -779,8 +641,8 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             aria-label={plcViewMode === 'realistic' ? 'العودة للسلم البرمجي' : 'الربط الواقعي بالأجهزة'}
             className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition-colors ${
               plcViewMode === 'realistic'
-                ? 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500'
+                ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
             }`}
           >
             {plcViewMode === 'realistic' ? (
@@ -800,8 +662,8 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
             aria-label="لوحة المداخل والمخارج"
             className={`flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer ${
               showIoBoard
-                ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-[#f4f8ff] dark:bg-[#191f28] border-blue-200 dark:border-[#303947] text-blue-600 dark:text-blue-400 hover:border-blue-500'
+                ? 'bg-slate-100 dark:bg-[#22222a] border-slate-400 dark:border-white/60 text-slate-900 dark:text-white'
+                : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#1e1e24]'
             }`}
           >
             <MonitorPlay className="w-4 h-4" />
@@ -810,14 +672,14 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
       </div>
 
       {iconHint && (
-        <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 bg-white/95 dark:bg-[#222831]/95 border border-blue-200 dark:border-[#303947] text-slate-900 dark:text-white px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-lg">
+        <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 bg-white/95 dark:bg-[#121215]/95 border border-blue-200 dark:border-[#26262b] text-slate-900 dark:text-white px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-lg">
           {iconHint}
         </div>
       )}
 
       {/* Compact Guided Step-by-Step Learning Banner */}
       {showGuidedPanel && (
-        <div className="bg-[#f4f8ff] dark:bg-[#191f28] border-b border-blue-200 dark:border-[#303947] px-3 py-2 shrink-0 space-y-2">
+        <div className="bg-[#f4f8ff] dark:bg-[#0c0c0f] border-b border-blue-200 dark:border-[#26262b] px-3 py-2 shrink-0 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex flex-wrap items-center gap-1">
               {PLC_GUIDED_STAGES.map((st, idx) => {
@@ -833,7 +695,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
                         ? 'bg-blue-600 border-blue-500 text-white shadow'
                         : isDone
                         ? 'bg-emerald-100 dark:bg-emerald-950/70 border-emerald-400 dark:border-emerald-700/70 text-emerald-900 dark:text-emerald-200'
-                        : 'bg-white dark:bg-[#222831] border-blue-200 dark:border-[#303947] text-slate-700 dark:text-slate-200'
+                        : 'bg-white dark:bg-[#121215] border-blue-200 dark:border-[#26262b] text-slate-700 dark:text-slate-200'
                     }`}
                   >
                     {isDone ? (
@@ -885,15 +747,15 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* Icon-Toggled Toolbox Drawer */}
         {showToolbox && (
-          <div className="fixed inset-0 top-12 lg:static lg:inset-auto z-50 lg:z-auto w-full lg:w-72 shrink-0 h-full overflow-hidden flex flex-col bg-white dark:bg-[#222831]">
-            <div className="flex items-center justify-between px-3 py-2 border-b border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] shrink-0">
+          <div className="fixed inset-0 top-12 lg:static lg:inset-auto z-50 lg:z-auto w-full lg:w-72 shrink-0 h-full overflow-hidden flex flex-col bg-white dark:bg-[#121215]">
+            <div className="flex items-center justify-between px-3 py-2 border-b border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] shrink-0">
               <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300">
                 أدوات السلم
               </span>
               <button
                 type="button"
                 onClick={() => setShowToolbox(false)}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold cursor-pointer"
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>إخفاء</span>
@@ -938,15 +800,15 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
 
         {/* Icon-Toggled I/O Board Drawer */}
         {showIoBoard && (
-          <div className="fixed inset-0 top-12 lg:static lg:inset-auto z-50 lg:z-auto w-full lg:w-80 xl:w-88 shrink-0 h-full overflow-hidden flex flex-col bg-white dark:bg-[#222831]">
-            <div className="flex items-center justify-between px-3 py-2 border-b border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28] shrink-0">
+          <div className="fixed inset-0 top-12 lg:static lg:inset-auto z-50 lg:z-auto w-full lg:w-80 xl:w-88 shrink-0 h-full overflow-hidden flex flex-col bg-white dark:bg-[#121215]">
+            <div className="flex items-center justify-between px-3 py-2 border-b border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f] shrink-0">
               <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300">
                 لوحة المداخل والمخارج
               </span>
               <button
                 type="button"
                 onClick={() => setShowIoBoard(false)}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] text-xs font-bold cursor-pointer"
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] text-xs font-bold cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>إخفاء</span>
@@ -974,7 +836,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white dark:bg-[#222831] border-2 border-blue-500 rounded-2xl p-5 text-center space-y-3 shadow-2xl"
+            className="w-full max-w-sm bg-white dark:bg-[#121215] border-2 border-blue-500 rounded-2xl p-5 text-center space-y-3 shadow-2xl"
           >
             <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-500/20 border border-amber-400 flex items-center justify-center mx-auto">
               <Award className="w-7 h-7 text-amber-600 dark:text-amber-400" />
@@ -1025,7 +887,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setRewardModalStage(null)}
-                className="py-2 px-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                className="py-2 px-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 متابعة
               </button>
@@ -1041,7 +903,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs bg-white dark:bg-[#222831] border border-blue-200 dark:border-[#303947] rounded-2xl p-4 shadow-2xl space-y-3 text-right"
+            className="w-full max-w-xs bg-white dark:bg-[#121215] border border-blue-200 dark:border-[#26262b] rounded-2xl p-4 shadow-2xl space-y-3 text-right"
           >
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
               تصفير سلم الـ PLC بالكامل؟
@@ -1053,7 +915,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setShowResetConfirm(false)}
-                className="px-3.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 إلغاء
               </button>

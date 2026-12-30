@@ -48,14 +48,14 @@ export const CoverMenuButton: React.FC<CoverMenuButtonProps> = ({
       </button>
 
       {open && (
-        <div className="absolute top-10 left-0 w-44 rounded-2xl bg-white dark:bg-[#222831] border border-slate-200 dark:border-[#303947] shadow-xl py-1.5 z-30 overflow-hidden">
+        <div className="absolute top-10 left-0 w-44 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-[#26262b] shadow-xl py-1.5 z-30 overflow-hidden">
           <button
             type="button"
             onClick={() => {
               setOpen(false);
               onChangeCover();
             }}
-            className="w-full px-3 py-2 text-right text-xs font-extrabold text-slate-800 dark:text-slate-100 hover:bg-blue-50 dark:hover:bg-[#181c22] flex items-center gap-2 cursor-pointer"
+            className="w-full px-3 py-2 text-right text-xs font-extrabold text-slate-800 dark:text-slate-100 hover:bg-blue-50 dark:hover:bg-[#000000] flex items-center gap-2 cursor-pointer"
           >
             <ImagePlus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
             <span>{hasCover ? 'تغيير الغلاف' : 'إضافة صورة غلاف'}</span>
@@ -68,7 +68,7 @@ export const CoverMenuButton: React.FC<CoverMenuButtonProps> = ({
                 setOpen(false);
                 onAdjustCover();
               }}
-              className="w-full px-3 py-2 text-right text-xs font-extrabold text-slate-800 dark:text-slate-100 hover:bg-blue-50 dark:hover:bg-[#181c22] flex items-center gap-2 cursor-pointer"
+              className="w-full px-3 py-2 text-right text-xs font-extrabold text-slate-800 dark:text-slate-100 hover:bg-blue-50 dark:hover:bg-[#000000] flex items-center gap-2 cursor-pointer"
             >
               <Move className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               <span>تحريك وتعديل الغلاف</span>
@@ -82,7 +82,7 @@ export const CoverMenuButton: React.FC<CoverMenuButtonProps> = ({
                 setOpen(false);
                 onDeleteCover();
               }}
-              className="w-full px-3 py-2 text-right text-xs font-extrabold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 flex items-center gap-2 cursor-pointer border-t border-slate-100 dark:border-[#2f3744]"
+              className="w-full px-3 py-2 text-right text-xs font-extrabold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 flex items-center gap-2 cursor-pointer border-t border-slate-100 dark:border-[#26262b]"
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" />
               <span>حذف الغلاف</span>

@@ -20,6 +20,7 @@ export type AppSectionId =
   | 'orders_inbox'
   | 'cost_estimator'
   | 'request_electrician'
+  | 'home_file'
   | 'admin';
 
 export interface SavedProjectMeta {
@@ -63,8 +64,9 @@ export const SECTION_NAMES_AR: Record<AppSectionId, string> = {
   company_inventory: 'جرد الشركة',
   market_manage: 'إدارة منشورات السوق',
   orders_inbox: 'الطلبات والرسائل الواردة',
-  cost_estimator: 'حاسبة تقدير التكلفة',
+  cost_estimator: 'تقدير الحسابات',
   request_electrician: 'طلب كهربائي',
+  home_file: 'ملف بيتي',
   admin: 'لوحة المشرف',
 };
 

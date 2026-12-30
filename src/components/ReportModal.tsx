@@ -70,7 +70,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm bg-white dark:bg-[#222831] border border-rose-200 dark:border-rose-500/30 rounded-2xl p-4 shadow-2xl space-y-3"
+        className="w-full max-w-sm bg-white dark:bg-[#121215] border border-rose-200 dark:border-rose-500/30 rounded-2xl p-4 shadow-2xl space-y-3"
       >
         <div className="flex items-center justify-between gap-2">
           <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -80,13 +80,13 @@ export const ReportModal: React.FC<ReportModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg bg-slate-100 dark:bg-[#181c22] text-slate-500 cursor-pointer"
+            className="p-1 rounded-lg bg-slate-100 dark:bg-[#000000] text-slate-500 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-[#181c22] rounded-xl px-2.5 py-2">
+        <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-[#000000] rounded-xl px-2.5 py-2">
           {targetTitle}
         </div>
 
@@ -105,7 +105,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                   className={`w-full text-right px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
                     reason === r
                       ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-400 text-rose-700 dark:text-rose-300'
-                      : 'bg-slate-50 dark:bg-[#181c22] border-slate-200 dark:border-[#2f3744] text-slate-700 dark:text-slate-300'
+                      : 'bg-slate-50 dark:bg-[#000000] border-slate-200 dark:border-[#26262b] text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   {r}
@@ -118,7 +118,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({
               value={details}
               onChange={(e) => setDetails(e.target.value)}
               placeholder="تفاصيل إضافية (اختياري)..."
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2f3744] text-xs text-slate-900 dark:text-white focus:outline-none"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-xs text-slate-900 dark:text-white focus:outline-none"
             />
 
             {errMsg && (

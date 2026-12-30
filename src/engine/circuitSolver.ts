@@ -42,30 +42,27 @@ class UnionFind {
   }
 }
 
-function getPotentialPhasor(p: Potential): { re: number; im: number } {
-  const rad = (p.angleDeg * Math.PI) / 180;
-  return {
-    re: p.voltageRMS * Math.cos(rad),
-    im: p.voltageRMS * Math.sin(rad),
-  };
+function pair(uf: UnionFind, id: string, a: string, b: string) {
+  uf.union(termKey(id, a), termKey(id, b));
 }
 
-function voltageBetweenPotentials(a: Potential | undefined, b: Potential | undefined): number {
-  if (!a || !b) return 0;
-  const pa = getPotentialPhasor(a);
-  const pb = getPotentialPhasor(b);
-  return Math.hypot(pa.re - pb.re, pa.im - pb.im);
+function hasPhase(pots: Potential[] | undefined): boolean {
+  if (!pots) return false;
+  return pots.some((p) => p.phaseTag === 'L1' || p.phaseTag === 'L2' || p.phaseTag === 'L3' || p.phaseTag === 'DC+');
 }
 
-function pickRepresentativePotential(pots: Potential[]): Potential | undefined {
-  if (pots.length === 0) return undefined;
-  return pots[0];
+function hasNeutral(pots: Potential[] | undefined): boolean {
+  if (!pots) return false;
+  return pots.some((p) => p.phaseTag === 'N' || p.phaseTag === 'DC-');
 }
 
-function getDistinctPhaseTags(pots: Potential[]): Set<string> {
-  const tags = new Set<string>();
-  for (const p of pots) tags.add(p.phaseTag);
-  return tags;
+function getDistinctPhases(pots: Potential[] | undefined): Set<string> {
+  const s = new Set<string>();
+  if (!pots) return s;
+  for (const p of pots) {
+    if (p.phaseTag === 'L1' || p.phaseTag === 'L2' || p.phaseTag === 'L3') s.add(p.phaseTag);
+  }
+  return s;
 }
 
 export function solveCircuit(
@@ -73,8 +70,9 @@ export function solveCircuit(
   wires: Wire[],
   isRunning: boolean
 ): SimulationResult {
-  const compMap = new Map<string, PlacedComponent>();
-  components.forEach((c) => compMap.set(c.id, c));
+  const dominantVoltage: 230 | 400 = components.some((c) => c.type === 'lp_01' || c.type === 'lp_37' || c.type === 'lp_58' || c.type === 'lp_59')
+    ? 400
+    : 230;
 
   if (!isRunning) {
     return {
@@ -95,917 +93,542 @@ export function solveCircuit(
       blownFuses: [],
       totalPowerWatts: 0,
       totalCurrentAmps: 0,
-      dominantVoltage: components.some((c) => c.type === 'source_3ph') ? 400 : 230,
+      dominantVoltage,
     };
   }
 
+  // Two-pass union-find so contactor/relay coils energize and close their contacts on pass 2
   const energizedCoils: Record<string, boolean> = {};
-  const activeProtectors: Record<string, boolean> = {};
-  const activeSensors: Record<string, boolean> = {};
-  const activePhaseRelays: Record<string, boolean> = {};
-  const activeTimers24h: Record<string, boolean> = {};
+  const faults: FaultDiagnostic[] = [];
+  const trippedComponents: string[] = [];
+  const blownFuses: string[] = [];
 
   for (const c of components) {
-    if (c.type === 'contactor' || c.type === 'timer') {
-      energizedCoils[c.id] = Boolean(c.state.energized);
-    } else if (c.type === 'voltage_protector') {
-      activeProtectors[c.id] = true;
-    } else if (c.type === 'photocell') {
-      activeSensors[c.id] = c.state.isDark !== false;
-    } else if (c.type === 'motion_sensor') {
-      activeSensors[c.id] = Boolean(c.state.motionActive);
-    } else if (c.type === 'phase_relay') {
-      activePhaseRelays[c.id] = Boolean(c.state.energized);
-    } else if (c.type === 'timer_24h') {
-      activeTimers24h[c.id] = false;
-    }
+    if (c.state.tripped) trippedComponents.push(c.id);
+    if (c.state.blown) blownFuses.push(c.id);
   }
 
-  const buildGraph = (
-    coilsState: Record<string, boolean>,
-    protState: Record<string, boolean>,
-    sensState: Record<string, boolean>,
-    phaseState: Record<string, boolean>,
-    timer24State: Record<string, boolean>
-  ): UnionFind => {
+  const runPass = (): {
+    netPotentials: Record<string, Potential[]>;
+    uf: UnionFind;
+  } => {
     const uf = new UnionFind();
 
+    // Register all terminals
     for (const c of components) {
       const def = COMPONENT_CATALOG[c.type];
-      for (const t of def.terminals) {
-        uf.add(termKey(c.id, t.id));
-      }
+      if (!def) continue;
+      for (const t of def.terminals) uf.add(termKey(c.id, t.id));
     }
 
+    // Connect wires
     for (const w of wires) {
-      if (compMap.has(w.fromComponentId) && compMap.has(w.toComponentId)) {
-        uf.union(termKey(w.fromComponentId, w.fromTerminalId), termKey(w.toComponentId, w.toTerminalId));
-      }
+      uf.union(termKey(w.fromComponentId, w.fromTerminalId), termKey(w.toComponentId, w.toTerminalId));
     }
 
+    // Connect internal conductive paths per component
     for (const c of components) {
       const st = c.state;
+      const closed = st.closed !== false && !st.tripped && !st.blown;
+
       switch (c.type) {
-        case 'mcb_1p':
-          if (st.closed && !st.tripped) {
-            uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
+        // Breakers & RCDs & RCBOs & Fuse
+        case 'lp_56':
+        case 'lp_21':
+          if (closed) pair(uf, c.id, '1', '2');
+          break;
+        case 'lp_57':
+          if (closed) {
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, '3', '4');
           }
           break;
-        case 'mcb_2p':
-          if (st.closed !== false && !st.tripped) {
-            uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
-            uf.union(termKey(c.id, '3'), termKey(c.id, '4'));
+        case 'lp_54':
+        case 'lp_58':
+          if (closed) {
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, '3', '4');
+            pair(uf, c.id, '5', '6');
           }
           break;
-        case 'mcb_3p':
-        case 'mccb_3p':
-          if (st.closed !== false && !st.tripped) {
-            uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
-            uf.union(termKey(c.id, '3'), termKey(c.id, '4'));
-            uf.union(termKey(c.id, '5'), termKey(c.id, '6'));
+        case 'lp_55':
+        case 'lp_59':
+          if (closed) {
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, '3', '4');
+            pair(uf, c.id, '5', '6');
+            pair(uf, c.id, 'N1', 'N2');
           }
           break;
-        case 'rccb':
-        case 'rcbo_1p':
-          if (st.closed !== false && !st.tripped && !st.leakageSim) {
-            uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
-            uf.union(termKey(c.id, '3'), termKey(c.id, '4'));
+        case 'lp_60':
+          if (closed) {
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, 'N1', 'N2');
           }
           break;
-        case 'voltage_protector':
-          if (protState[c.id]) {
-            uf.union(termKey(c.id, 'L_IN'), termKey(c.id, 'L_OUT'));
-            uf.union(termKey(c.id, 'N_IN'), termKey(c.id, 'N_OUT'));
+        case 'lp_61':
+          if (closed) {
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, '3', '4');
+            pair(uf, c.id, '5', '6');
+            pair(uf, c.id, 'N1', 'N2');
           }
           break;
-        case 'phase_relay':
-          if (phaseState[c.id]) {
-            uf.union(termKey(c.id, '15'), termKey(c.id, '18'));
+        case 'lp_62':
+          if (closed) {
+            pair(uf, c.id, 'L_IN', 'L_OUT');
+            pair(uf, c.id, 'N_IN', 'N_OUT');
+          }
+          break;
+        case 'lp_63':
+          if (closed) {
+            pair(uf, c.id, 'L1', 'T1');
+            pair(uf, c.id, 'L2', 'T2');
+            pair(uf, c.id, 'L3', 'T3');
+            pair(uf, c.id, 'N_IN', 'N_OUT');
+          }
+          break;
+
+        // Distribution blocks / busbar / terminal block
+        case 'lp_05':
+          pair(uf, c.id, 'L1', '1');
+          pair(uf, c.id, 'L2', '2');
+          pair(uf, c.id, 'L3', '3');
+          pair(uf, c.id, 'N', '5');
+          pair(uf, c.id, 'PE', '6');
+          break;
+        case 'lp_06':
+          pair(uf, c.id, 'IN1', 'IN2');
+          pair(uf, c.id, 'IN1', 'O1');
+          pair(uf, c.id, 'IN1', 'O2');
+          pair(uf, c.id, 'IN1', 'O3');
+          break;
+        case 'lp_07':
+          pair(uf, c.id, 'MAIN', 'O1');
+          pair(uf, c.id, 'MAIN', 'O2');
+          pair(uf, c.id, 'MAIN', 'O3');
+          pair(uf, c.id, 'MAIN', 'O4');
+          break;
+        case 'lp_08':
+          pair(uf, c.id, 'IN', 'OUT');
+          break;
+
+        // 1-way gang switches
+        case 'sw_1g_1w':
+          if (st.gangs?.[0] || st.closed) pair(uf, c.id, 'COM', 'L1');
+          break;
+        case 'sw_2g_1w':
+          if (st.gangs?.[0]) pair(uf, c.id, 'COM', 'L1');
+          if (st.gangs?.[1]) pair(uf, c.id, 'COM', 'L2');
+          break;
+        case 'sw_3g_1w':
+          if (st.gangs?.[0]) pair(uf, c.id, 'COM', 'L1');
+          if (st.gangs?.[1]) pair(uf, c.id, 'COM', 'L2');
+          if (st.gangs?.[2]) pair(uf, c.id, 'COM', 'L3');
+          break;
+        case 'sw_4g_1w':
+          if (st.gangs?.[0]) pair(uf, c.id, 'COM', 'L1');
+          if (st.gangs?.[1]) pair(uf, c.id, 'COM', 'L2');
+          if (st.gangs?.[2]) pair(uf, c.id, 'COM', 'L3');
+          if (st.gangs?.[3]) pair(uf, c.id, 'COM', 'L4');
+          break;
+
+        // 2-way SPDT switches
+        case 'sw_1g_2w': {
+          const onB = st.gangs?.[0] ?? st.spdtPos === 'B';
+          pair(uf, c.id, 'COM', onB ? 'L2' : 'L1');
+          break;
+        }
+        case 'sw_2g_2w':
+          pair(uf, c.id, 'C1', st.gangs?.[0] ? '1L2' : '1L1');
+          pair(uf, c.id, 'C2', st.gangs?.[1] ? '2L2' : '2L1');
+          break;
+        case 'sw_3g_2w':
+          pair(uf, c.id, 'C1', st.gangs?.[0] ? '1L2' : '1L1');
+          pair(uf, c.id, 'C2', st.gangs?.[1] ? '2L2' : '2L1');
+          pair(uf, c.id, 'C3', st.gangs?.[2] ? '3L2' : '3L1');
+          break;
+        case 'sw_4g_2w':
+          pair(uf, c.id, 'C1', st.gangs?.[0] ? '1L2' : '1L1');
+          pair(uf, c.id, 'C2', st.gangs?.[1] ? '2L2' : '2L1');
+          pair(uf, c.id, 'C3', st.gangs?.[2] ? '3L2' : '3L1');
+          pair(uf, c.id, 'C4', st.gangs?.[3] ? '4L2' : '4L1');
+          break;
+
+        // Fan speed regulator
+        case 'sw_fan_reg':
+          if ((st.fanSpeed ?? 0) > 0) pair(uf, c.id, 'L_IN', 'L_OUT');
+          break;
+
+        // 32A DP switch
+        case 'sw_dp_32a':
+          if (st.closed !== false) {
+            pair(uf, c.id, 'L_IN', 'L_OUT');
+            pair(uf, c.id, 'N_IN', 'N_OUT');
+          }
+          break;
+
+        // Pushbuttons & E-Stop
+        case 'lp_50':
+          if (st.pressed) pair(uf, c.id, '3', '4');
+          break;
+        case 'lp_51':
+          if (!st.pressed) pair(uf, c.id, '1', '2');
+          break;
+        case 'lp_52':
+          if (!st.pressed) pair(uf, c.id, '1', '2');
+          else pair(uf, c.id, '3', '4');
+          break;
+
+        // Contactors / Soft starter — actuated strictly by coil energization
+        case 'lp_18':
+          if (energizedCoils[c.id]) {
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, '3', '4');
+          }
+          break;
+        case 'lp_19':
+          if (energizedCoils[c.id]) {
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, '3', '4');
+            pair(uf, c.id, '5', '6');
+            pair(uf, c.id, '7', '8');
+            pair(uf, c.id, '13', '14');
           } else {
-            uf.union(termKey(c.id, '15'), termKey(c.id, '16'));
+            pair(uf, c.id, '21', '22');
           }
           break;
-        case 'fuse':
-          if (!st.blown) {
-            uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
+        case 'lp_53':
+          if (energizedCoils[c.id] || st.energized) {
+            pair(uf, c.id, 'L1', 'T1');
+            pair(uf, c.id, 'L2', 'T2');
+            pair(uf, c.id, 'L3', 'T3');
           }
           break;
-        case 'overload':
-          uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
-          uf.union(termKey(c.id, '3'), termKey(c.id, '4'));
-          uf.union(termKey(c.id, '5'), termKey(c.id, '6'));
-          if (!st.tripped) {
-            uf.union(termKey(c.id, '95'), termKey(c.id, '96'));
+
+        // Thermal overload relay
+        case 'lp_22':
+          pair(uf, c.id, 'L1', 'T1');
+          pair(uf, c.id, 'L2', 'T2');
+          pair(uf, c.id, 'L3', 'T3');
+          if (!st.tripped) pair(uf, c.id, '95', '96');
+          else pair(uf, c.id, '97', '98');
+          break;
+
+        // Timers / Relays
+        case 'lp_11':
+          if (energizedCoils[c.id] || st.energized) pair(uf, c.id, '15', '18');
+          else pair(uf, c.id, '15', '16');
+          break;
+        case 'lp_12': {
+          const healthy = (st.phaseFault ?? 'none') === 'none';
+          if (healthy) pair(uf, c.id, '15', '18');
+          else pair(uf, c.id, '15', '16');
+          break;
+        }
+        case 'lp_13':
+          if (energizedCoils[c.id]) pair(uf, c.id, '1', '2');
+          break;
+        case 'lp_14':
+          if (energizedCoils[c.id]) {
+            pair(uf, c.id, '9', '5');
+            pair(uf, c.id, '10', '6');
+            pair(uf, c.id, '11', '7');
+            pair(uf, c.id, '12', '8');
           } else {
-            uf.union(termKey(c.id, '97'), termKey(c.id, '98'));
+            pair(uf, c.id, '9', '1');
+            pair(uf, c.id, '10', '2');
+            pair(uf, c.id, '11', '3');
+            pair(uf, c.id, '12', '4');
           }
           break;
-        case 'switch_spst':
-          if (st.closed) {
-            uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
-          }
-          break;
-        case 'switch_spdt':
-          if ((st.spdtPos ?? 'A') === 'A') {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, 'L1'));
+        case 'lp_15':
+          if (energizedCoils[c.id]) {
+            pair(uf, c.id, '13', '14');
+            pair(uf, c.id, '23', '24');
+            pair(uf, c.id, '33', '34');
           } else {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, 'L2'));
+            pair(uf, c.id, '41', '42');
           }
           break;
-        case 'selector_switch':
-          if (st.selectorPos === 1) {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, '1'));
-          } else if (st.selectorPos === 2) {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, '2'));
+        case 'lp_16':
+          if (energizedCoils[c.id]) {
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, '3', '4');
           }
           break;
-        case 'limit_switch':
-          if (st.pressed) {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, 'NO'));
-          } else {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, 'NC'));
+        case 'lp_17':
+          if (st.energized || energizedCoils[c.id]) pair(uf, c.id, 'COM', 'NO');
+          else pair(uf, c.id, 'COM', 'NC');
+          break;
+
+        // Phase selector switch (0, L1, L2, L3)
+        case 'lp_23': {
+          const pos = st.selectorPos ?? 1;
+          if (pos === 1) pair(uf, c.id, 'L1', 'OUT');
+          else if (pos === 2) pair(uf, c.id, 'L2', 'OUT');
+          else if (pos === 3) pair(uf, c.id, 'L3', 'OUT');
+          break;
+        }
+
+        // Changeover switch 30A
+        case 'lp_43': {
+          const src = st.selectorPos ?? 1;
+          if (src === 1) {
+            pair(uf, c.id, 'L1', 'LOUT');
+            pair(uf, c.id, 'N1', 'NOUT');
+          } else if (src === 2) {
+            pair(uf, c.id, 'L2', 'LOUT');
+            pair(uf, c.id, 'N2', 'NOUT');
+          } else if (src === 3) {
+            pair(uf, c.id, 'L3', 'LOUT');
+            pair(uf, c.id, 'N3', 'NOUT');
           }
           break;
-        case 'float_switch':
-          if (st.floatHigh) {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, 'FULL'));
-          } else {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, 'EMPTY'));
-          }
+        }
+
+        // Sensors
+        case 'lp_46':
+          if (st.sensorTriggered) pair(uf, c.id, 'COM', 'NO');
+          else pair(uf, c.id, 'COM', 'NC');
           break;
-        case 'photocell':
-        case 'motion_sensor':
-          if (sensState[c.id]) {
-            uf.union(termKey(c.id, 'L'), termKey(c.id, 'LOAD'));
-          }
+        case 'lp_47':
+          if (st.floatHigh) pair(uf, c.id, 'COM', 'NO');
+          else pair(uf, c.id, 'COM', 'NC');
           break;
-        case 'timer_24h':
-          if (timer24State[c.id]) {
-            uf.union(termKey(c.id, 'COM'), termKey(c.id, 'NO'));
-          }
+        case 'lp_48':
+          if (st.sensorTriggered) pair(uf, c.id, '13', '14');
+          else pair(uf, c.id, '21', '22');
           break;
-        case 'pb_start':
-          if (st.pressed) {
-            uf.union(termKey(c.id, '3'), termKey(c.id, '4'));
-          }
+        case 'lp_49':
+          if (st.isDark !== false) pair(uf, c.id, 'LINE', 'LOAD');
           break;
-        case 'pb_stop':
-        case 'emergency_stop':
-          if (!st.pressed) {
-            uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
-          }
+
+        // kWh meters pass-through
+        case 'lp_41':
+          pair(uf, c.id, '1', '4');
+          pair(uf, c.id, '2', '3');
           break;
-        case 'contactor':
-          if (coilsState[c.id]) {
-            uf.union(termKey(c.id, '1'), termKey(c.id, '2'));
-            uf.union(termKey(c.id, '3'), termKey(c.id, '4'));
-            uf.union(termKey(c.id, '5'), termKey(c.id, '6'));
-            uf.union(termKey(c.id, '13'), termKey(c.id, '14'));
-          } else {
-            uf.union(termKey(c.id, '21'), termKey(c.id, '22'));
-          }
-          break;
-        case 'timer':
-          if (coilsState[c.id] && st.timerDone) {
-            uf.union(termKey(c.id, '15'), termKey(c.id, '18'));
-          } else {
-            uf.union(termKey(c.id, '15'), termKey(c.id, '16'));
-          }
+        case 'lp_42':
+          pair(uf, c.id, '1', '2');
+          pair(uf, c.id, '3', '4');
+          pair(uf, c.id, '5', '6');
+          pair(uf, c.id, '7', '8');
           break;
         default:
           break;
       }
     }
 
-    return uf;
-  };
-
-  const computeRootPotentials = (uf: UnionFind): Map<string, Potential[]> => {
+    // Collect potentials by root
     const rootPots = new Map<string, Potential[]>();
-    const addPot = (tKey: string, pot: Potential) => {
-      const r = uf.find(tKey);
-      const arr = rootPots.get(r) ?? [];
-      if (!arr.some((p) => p.phaseTag === pot.phaseTag && p.sourceLabel === pot.sourceLabel)) {
-        arr.push(pot);
-      }
-      rootPots.set(r, arr);
+    const pushPot = (key: string, pot: Potential) => {
+      const r = uf.find(key);
+      const list = rootPots.get(r) ?? [];
+      if (!list.some((p) => p.id === pot.id)) list.push(pot);
+      rootPots.set(r, list);
     };
 
     for (const c of components) {
-      if (c.type === 'source_1ph') {
-        const vGrid = c.settings.gridVoltage ?? 230;
-        addPot(termKey(c.id, 'L'), {
-          id: `${c.id}:L`,
-          phaseTag: 'L1',
-          voltageRMS: vGrid,
-          angleDeg: 0,
-          sourceLabel: c.label,
-        });
-        addPot(termKey(c.id, 'N'), {
-          id: `${c.id}:N`,
-          phaseTag: 'N',
-          voltageRMS: 0,
-          angleDeg: 0,
-          sourceLabel: c.label,
-        });
-      } else if (c.type === 'source_3ph') {
-        addPot(termKey(c.id, 'L1'), {
-          id: `${c.id}:L1`,
-          phaseTag: 'L1',
-          voltageRMS: 230,
-          angleDeg: 0,
-          sourceLabel: c.label,
-        });
-        addPot(termKey(c.id, 'L2'), {
-          id: `${c.id}:L2`,
-          phaseTag: 'L2',
-          voltageRMS: 230,
-          angleDeg: -120,
-          sourceLabel: c.label,
-        });
-        addPot(termKey(c.id, 'L3'), {
-          id: `${c.id}:L3`,
-          phaseTag: 'L3',
-          voltageRMS: 230,
-          angleDeg: 120,
-          sourceLabel: c.label,
-        });
-        addPot(termKey(c.id, 'N'), {
-          id: `${c.id}:N`,
-          phaseTag: 'N',
-          voltageRMS: 0,
-          angleDeg: 0,
-          sourceLabel: c.label,
-        });
+      if (c.type === 'lp_01' && c.state.closed !== false) {
+        const v = c.settings.gridVoltage ?? 230;
+        pushPot(termKey(c.id, 'L1'), { id: `${c.id}:L1`, phaseTag: 'L1', voltageRMS: v, angleDeg: 0, sourceLabel: c.label });
+        pushPot(termKey(c.id, 'L2'), { id: `${c.id}:L2`, phaseTag: 'L2', voltageRMS: v, angleDeg: -120, sourceLabel: c.label });
+        pushPot(termKey(c.id, 'L3'), { id: `${c.id}:L3`, phaseTag: 'L3', voltageRMS: v, angleDeg: 120, sourceLabel: c.label });
+        pushPot(termKey(c.id, 'N'), { id: `${c.id}:N`, phaseTag: 'N', voltageRMS: 0, angleDeg: 0, sourceLabel: c.label });
+      }
+      if (c.type === 'lp_02' && c.state.closed !== false) {
+        const dcV = c.settings.dcVoltage ?? 24;
+        pushPot(termKey(c.id, '+V'), { id: `${c.id}:+V`, phaseTag: 'DC+', voltageRMS: dcV, angleDeg: 0, sourceLabel: c.label });
+        pushPot(termKey(c.id, '-V'), { id: `${c.id}:-V`, phaseTag: 'DC-', voltageRMS: 0, angleDeg: 0, sourceLabel: c.label });
+      }
+      if (c.type === 'lp_24' && c.state.alarmActive) {
+        pushPot(termKey(c.id, 'NAC+'), { id: `${c.id}:NAC+`, phaseTag: 'DC+', voltageRMS: 24, angleDeg: 0, sourceLabel: c.label });
+        pushPot(termKey(c.id, 'NAC-'), { id: `${c.id}:NAC-`, phaseTag: 'DC-', voltageRMS: 0, angleDeg: 0, sourceLabel: c.label });
       }
     }
-    return rootPots;
-  };
 
-  let uf = buildGraph(energizedCoils, activeProtectors, activeSensors, activePhaseRelays, activeTimers24h);
-  let rootPots = computeRootPotentials(uf);
-  const protectorStates: SimulationResult['protectorStates'] = {};
-  const phaseRelayStates: SimulationResult['phaseRelayStates'] = {};
-
-  for (let iter = 0; iter < 6; iter++) {
-    let changed = false;
-    uf = buildGraph(energizedCoils, activeProtectors, activeSensors, activePhaseRelays, activeTimers24h);
-    rootPots = computeRootPotentials(uf);
-
-    for (const c of components) {
-      if (c.type === 'voltage_protector') {
-        const potsInL = rootPots.get(uf.find(termKey(c.id, 'L_IN'))) ?? [];
-        const potsInN = rootPots.get(uf.find(termKey(c.id, 'N_IN'))) ?? [];
-        const vIn = voltageBetweenPotentials(
-          pickRepresentativePotential(potsInL),
-          pickRepresentativePotential(potsInN)
-        );
-        const hasSupply = potsInL.length > 0 && potsInN.length > 0;
-        const ok = hasSupply && vIn >= 175 && vIn <= 255;
-        protectorStates[c.id] = {
-          active: ok,
-          measuredVoltage: Math.round(vIn),
-          cutoffReason: !hasSupply ? 'no_supply' : vIn < 175 ? 'under' : vIn > 255 ? 'over' : 'ok',
-        };
-        if (ok !== activeProtectors[c.id]) {
-          activeProtectors[c.id] = ok;
-          changed = true;
-        }
-      } else if (c.type === 'phase_relay') {
-        const p1 = pickRepresentativePotential(rootPots.get(uf.find(termKey(c.id, 'L1'))) ?? []);
-        const p2 = pickRepresentativePotential(rootPots.get(uf.find(termKey(c.id, 'L2'))) ?? []);
-        const p3 = pickRepresentativePotential(rootPots.get(uf.find(termKey(c.id, 'L3'))) ?? []);
-        const tags = [p1?.phaseTag, p2?.phaseTag, p3?.phaseTag].filter(
-          (t): t is 'L1' | 'L2' | 'L3' => t === 'L1' || t === 'L2' || t === 'L3'
-        );
-        const distinct = new Set(tags);
-        const seq = tags.join('-');
-        const rightSeq = seq === 'L1-L2-L3' || seq === 'L2-L3-L1' || seq === 'L3-L1-L2';
-        const healthy = distinct.size === 3 && rightSeq;
-        phaseRelayStates[c.id] = {
-          healthy,
-          reasonAr:
-            distinct.size < 3
-              ? 'فقدان أحد الفازات'
-              : !rightSeq
-              ? 'انقلاب تسلسل الفازات!'
-              : 'الفازات الثلاثة سليمة',
-        };
-        if (healthy !== activePhaseRelays[c.id]) {
-          activePhaseRelays[c.id] = healthy;
-          changed = true;
-        }
-      } else if (c.type === 'photocell' || c.type === 'motion_sensor') {
-        const potsL = rootPots.get(uf.find(termKey(c.id, 'L'))) ?? [];
-        const potsN = rootPots.get(uf.find(termKey(c.id, 'N'))) ?? [];
-        const vSupply = voltageBetweenPotentials(
-          pickRepresentativePotential(potsL),
-          pickRepresentativePotential(potsN)
-        );
-        const triggered =
-          c.type === 'photocell' ? c.state.isDark !== false : Boolean(c.state.motionActive);
-        const shouldClose = vSupply >= 175 && triggered;
-        if (shouldClose !== activeSensors[c.id]) {
-          activeSensors[c.id] = shouldClose;
-          changed = true;
-        }
-      } else if (c.type === 'timer_24h') {
-        const potsL = rootPots.get(uf.find(termKey(c.id, 'L'))) ?? [];
-        const potsN = rootPots.get(uf.find(termKey(c.id, 'N'))) ?? [];
-        const vSupply = voltageBetweenPotentials(
-          pickRepresentativePotential(potsL),
-          pickRepresentativePotential(potsN)
-        );
-        const shouldClose = vSupply >= 175 && c.state.timer24On !== false;
-        if (shouldClose !== activeTimers24h[c.id]) {
-          activeTimers24h[c.id] = shouldClose;
-          changed = true;
-        }
-      } else if (c.type === 'contactor' || c.type === 'timer') {
-        const potsA1 = rootPots.get(uf.find(termKey(c.id, 'A1'))) ?? [];
-        const potsA2 = rootPots.get(uf.find(termKey(c.id, 'A2'))) ?? [];
-        const vDiff = voltageBetweenPotentials(
-          pickRepresentativePotential(potsA1),
-          pickRepresentativePotential(potsA2)
-        );
-        const shouldEnergize = vDiff >= 175;
-        if (shouldEnergize !== energizedCoils[c.id]) {
-          energizedCoils[c.id] = shouldEnergize;
-          changed = true;
-        }
-      }
-    }
-    if (!changed) break;
-  }
-
-  uf = buildGraph(energizedCoils, activeProtectors, activeSensors, activePhaseRelays, activeTimers24h);
-  rootPots = computeRootPotentials(uf);
-
-  const faults: FaultDiagnostic[] = [];
-  const trippedComponents: string[] = [];
-  const blownFuses: string[] = [];
-
-  const shortedRoots = new Set<string>();
-  for (const [root, pots] of rootPots.entries()) {
-    const tags = getDistinctPhaseTags(pots);
-    if (tags.size > 1) {
-      shortedRoots.add(root);
-    }
-  }
-
-  if (shortedRoots.size > 0) {
-    const affectedComps: string[] = [];
-    const affectedWires: string[] = [];
-
-    for (const w of wires) {
-      const r = uf.find(termKey(w.fromComponentId, w.fromTerminalId));
-      if (shortedRoots.has(r)) affectedWires.push(w.id);
-    }
-
+    const netPotentials: Record<string, Potential[]> = {};
     for (const c of components) {
       const def = COMPONENT_CATALOG[c.type];
-      const touchesShort = def.terminals.some((t) =>
-        shortedRoots.has(uf.find(termKey(c.id, t.id)))
-      );
-      if (touchesShort) {
-        affectedComps.push(c.id);
-        if (
-          (c.type === 'mcb_1p' ||
-            c.type === 'mcb_2p' ||
-            c.type === 'mcb_3p' ||
-            c.type === 'mccb_3p' ||
-            c.type === 'rccb' ||
-            c.type === 'rcbo_1p') &&
-          c.state.closed !== false &&
-          !c.state.tripped
-        ) {
-          trippedComponents.push(c.id);
-        } else if (c.type === 'fuse' && !c.state.blown) {
-          blownFuses.push(c.id);
-        }
+      if (!def) continue;
+      for (const t of def.terminals) {
+        const k = termKey(c.id, t.id);
+        netPotentials[k] = rootPots.get(uf.find(k)) ?? [];
       }
     }
+    return { netPotentials, uf };
+  };
 
-    const shortedLabels = Array.from(shortedRoots)
-      .flatMap((r) => Array.from(getDistinctPhaseTags(rootPots.get(r) ?? [])))
-      .join(' مع ');
-
-    faults.push({
-      id: 'fault_short_circuit',
-      severity: 'error',
-      type: 'short_circuit',
-      componentIds: affectedComps,
-      wireIds: affectedWires,
-      title: 'خطأ خطير: قصر كهربائي (شورت)!',
-      locationText: `تلامس مباشر بين (${shortedLabels}) في المسار المؤشّر بالأحمر`,
-      reasonText:
-        'اتصل الطور الحار مباشرة بالبارد أو بطور آخر بدون وجود حمل يحد من التيار، ففصلت الحماية فوراً.',
-      solutionText:
-        'افصل القاطع، احذف السلك الذي يربط بين الطرفين مباشرة، وتأكد أن كل حمل يفصل بين الحار والبارد، ثم أعد رفع القاطع.',
-    });
-  }
-
+  // Pass 1: discover energized coils
+  let pass = runPass();
   for (const c of components) {
-    if (
-      (c.type === 'mcb_1p' ||
-        c.type === 'mcb_2p' ||
-        c.type === 'mcb_3p' ||
-        c.type === 'mccb_3p') &&
-      c.state.tripped &&
-      !trippedComponents.includes(c.id)
-    ) {
-      faults.push({
-        id: `mcb_tripped_${c.id}`,
-        severity: 'error',
-        type: 'short_circuit',
-        componentIds: [c.id],
-        wireIds: [],
-        title: `القاطع (${c.label}) مفصول بسبب عطل سابق`,
-        locationText: `القاطع ${c.label}`,
-        reasonText: 'فصل القاطع تلقائياً لحماية الدائرة والأسلاك من التلف.',
-        solutionText: 'بعد التأكد من إصلاح التوصيل، اضغط فوق القاطع لإعادة الرفع.',
-      });
-    }
-    if (c.type === 'fuse' && c.state.blown && !blownFuses.includes(c.id)) {
-      faults.push({
-        id: `fuse_blown_${c.id}`,
-        severity: 'error',
-        type: 'short_circuit',
-        componentIds: [c.id],
-        wireIds: [],
-        title: `الفيوز (${c.label}) منصهر (تالف)`,
-        locationText: `الفيوز ${c.label}`,
-        reasonText: 'انقطع سلك الفيوز الداخلي بسبب مرور تيار قصر.',
-        solutionText: 'أصلح التوصيل الخاطئ ثم اضغط على الفيوز لاستبداله.',
-      });
-    }
-    if ((c.type === 'rccb' || c.type === 'rcbo_1p') && (c.state.tripped || c.state.leakageSim)) {
-      faults.push({
-        id: `rccb_tripped_${c.id}`,
-        severity: 'error',
-        type: 'earth_leakage',
-        componentIds: [c.id],
-        wireIds: [],
-        title: `فصل قاطع التسرب الأرضي (${c.label})!`,
-        locationText: `القاطع ${c.label}`,
-        reasonText: c.state.leakageSim
-          ? 'تم اكتشاف تسرب تيار للأرض (>30mA) ففصل الجهاز فوراً لحماية الإنسان من الصعق.'
-          : 'فصل القاطع إما بسبب اختبار زر الفحص (T) أو لوجود تسرب.',
-        solutionText: 'تأكد من سلامة العزل ثم اضغط لإعادة رفع القاطع.',
-      });
-    }
-    if (c.type === 'phase_relay') {
-      const pst = phaseRelayStates[c.id];
-      if (pst && !pst.healthy) {
-        faults.push({
-          id: `phase_relay_${c.id}`,
-          severity: 'warning',
-          type: 'phase_loss',
-          componentIds: [c.id],
-          wireIds: [],
-          title: `ريلي الفازات (${c.label}): ${pst.reasonAr}`,
-          locationText: `مداخل L1-L2-L3 في ${c.label}`,
-          reasonText: 'لم تصل الفازات الثلاثة بالترتيب الصحيح فتوقفت النقطة 15-18 لحماية المحرك.',
-          solutionText: 'تأكد من وصول الفازات الثلاثة L1 و L2 و L3 بالترتيب الصحيح.',
-        });
+    if (c.type === 'lp_18' || c.type === 'lp_19' || c.type === 'lp_11' || c.type === 'lp_14' || c.type === 'lp_15' || c.type === 'lp_16' || c.type === 'lp_53') {
+      const a1 = pass.netPotentials[termKey(c.id, 'A1')];
+      const a2 = pass.netPotentials[termKey(c.id, 'A2')];
+      const coilPowered = (hasPhase(a1) && hasNeutral(a2)) || (hasPhase(a2) && hasNeutral(a1));
+      if (c.type === 'lp_15') {
+        // Safety relay requires coil power plus continuity across safety channels or direct A1-A2 power
+        const s11 = pass.netPotentials[termKey(c.id, 'S11')];
+        const s12 = pass.netPotentials[termKey(c.id, 'S12')];
+        const s21 = pass.netPotentials[termKey(c.id, 'S21')];
+        const s22 = pass.netPotentials[termKey(c.id, 'S22')];
+        const chLinked =
+          (hasPhase(s11) && hasPhase(s12)) ||
+          (hasPhase(s21) && hasPhase(s22)) ||
+          ((s11?.length ?? 0) === 0 && (s21?.length ?? 0) === 0);
+        if (coilPowered && chLinked) energizedCoils[c.id] = true;
+      } else if (coilPowered) {
+        energizedCoils[c.id] = true;
       }
-    }
-    if (c.type === 'voltage_protector') {
-      const pst = protectorStates[c.id];
-      if (pst && (pst.cutoffReason === 'under' || pst.cutoffReason === 'over')) {
-        faults.push({
-          id: `vp_cutoff_${c.id}`,
-          severity: 'error',
-          type: 'voltage_out_of_range',
-          componentIds: [c.id],
-          wireIds: [],
-          title:
-            pst.cutoffReason === 'under'
-              ? `فصل جهاز الحماية (${c.label}): هبوط فولتية (${pst.measuredVoltage}V)`
-              : `فصل جهاز الحماية (${c.label}): ارتفاع فولتية (${pst.measuredVoltage}V)`,
-          locationText: `جهاز حماية الفولتية ${c.label}`,
-          reasonText: 'الجهد خارج النطاق الآمن (175V–255V).',
-          solutionText: 'اضبط فولتية المصدر لتعود بين 200V و 240V.',
-        });
-      }
-    }
-    if (c.type === 'overload' && c.state.tripped) {
-      faults.push({
-        id: `ol_tripped_${c.id}`,
-        severity: 'error',
-        type: 'overload',
-        componentIds: [c.id],
-        wireIds: [],
-        title: `فصل الأوفرلود الحراري (${c.label})`,
-        locationText: `الأوفرلود ${c.label} (النقطة 95-96 مفتوحة)`,
-        reasonText: 'سحب المحرك تياراً أعلى من قيمة الضبط ففتح نقطة التحكم.',
-        solutionText: 'افحص الحمل الميكانيكي ثم اضغط زر الإرجاع RESET.',
-      });
+    } else if (c.type === 'lp_13') {
+      const p1 = pass.netPotentials[termKey(c.id, '3+')];
+      const p2 = pass.netPotentials[termKey(c.id, '4-')];
+      if (hasPhase(p1) && hasNeutral(p2)) energizedCoils[c.id] = true;
+    } else if (c.type === 'lp_17') {
+      const l = pass.netPotentials[termKey(c.id, 'L')];
+      const n = pass.netPotentials[termKey(c.id, 'N')];
+      if (hasPhase(l) && hasNeutral(n)) energizedCoils[c.id] = true;
     }
   }
 
-  const netPotentials: Record<string, Potential[]> = {};
-  for (const c of components) {
-    for (const t of COMPONENT_CATALOG[c.type].terminals) {
-      const k = termKey(c.id, t.id);
-      netPotentials[k] = rootPots.get(uf.find(k)) ?? [];
-    }
-  }
+  // Pass 2: re-solve with energized coils closed
+  pass = runPass();
+  const { netPotentials } = pass;
 
+  // Evaluate loads, motors, lamps, sockets, meters, and phase relays
   const lampStates: Record<string, LampSimState> = {};
   const buzzerStates: Record<string, { ringing: boolean; voltageApplied: number }> = {};
   const socketStates: Record<string, { powered: boolean; voltageApplied: number; currentAmps: number }> = {};
-  const indSocketStates: Record<string, { powered: boolean; voltageApplied: number; phaseLoss: boolean }> = {};
   const meterStates: Record<string, { powered: boolean; voltageApplied: number; currentAmps: number }> = {};
-
-  let totalPowerWatts = 0;
-  let totalCurrentAmps = 0;
-  const activeCurrentRoots = new Set<string>();
-
-  if (shortedRoots.size === 0) {
-    for (const c of components) {
-      if (c.type === 'lamp') {
-        const p1 = netPotentials[termKey(c.id, 'X1')] ?? [];
-        const p2 = netPotentials[termKey(c.id, 'X2')] ?? [];
-        const vDiff = voltageBetweenPotentials(pickRepresentativePotential(p1), pickRepresentativePotential(p2));
-        const lit = vDiff >= 170;
-        const watts = c.settings.powerWatts ?? 100;
-        const amps = lit ? watts / vDiff : 0;
-
-        lampStates[c.id] = { lit, voltageApplied: vDiff, currentAmps: amps };
-
-        if (lit) {
-          totalPowerWatts += watts;
-          totalCurrentAmps += amps;
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'X1')));
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'X2')));
-        } else if ((p1.length > 0 && p2.length === 0) || (p2.length > 0 && p1.length === 0)) {
-          const liveOnX1 = p1.length > 0 && p1[0].phaseTag !== 'N';
-          const liveOnX2 = p2.length > 0 && p2[0].phaseTag !== 'N';
-          if (liveOnX1 || liveOnX2) {
-            faults.push({
-              id: `lamp_missing_neutral_${c.id}`,
-              severity: 'warning',
-              type: 'missing_neutral',
-              componentIds: [c.id],
-              wireIds: [],
-              title: `المصباح (${c.label}) لا يضيء: ينقصه خط البارد (N)`,
-              locationText: `الطرف ${liveOnX1 ? 'X2' : 'X1'} من المصباح ${c.label}`,
-              reasonText: 'وصلت الكهرباء الحارة لطرف واحد فقط بدون خط رجوع.',
-              solutionText: `وصّل الطرف ${liveOnX1 ? 'X2' : 'X1'} بالسلك البارد (N).`,
-            });
-          }
-        }
-      } else if (c.type === 'buzzer') {
-        const p1 = netPotentials[termKey(c.id, 'X1')] ?? [];
-        const p2 = netPotentials[termKey(c.id, 'X2')] ?? [];
-        const vDiff = voltageBetweenPotentials(pickRepresentativePotential(p1), pickRepresentativePotential(p2));
-        const ringing = vDiff >= 170;
-        buzzerStates[c.id] = { ringing, voltageApplied: vDiff };
-        if (ringing) {
-          const watts = c.settings.powerWatts ?? 25;
-          totalPowerWatts += watts;
-          totalCurrentAmps += watts / vDiff;
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'X1')));
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'X2')));
-        }
-      } else if (c.type === 'socket_outlet') {
-        const pL = netPotentials[termKey(c.id, 'L')] ?? [];
-        const pN = netPotentials[termKey(c.id, 'N')] ?? [];
-        const vDiff = voltageBetweenPotentials(pickRepresentativePotential(pL), pickRepresentativePotential(pN));
-        const powered = vDiff >= 170;
-        const watts = c.settings.powerWatts ?? 1200;
-        const amps = powered ? watts / vDiff : 0;
-        socketStates[c.id] = { powered, voltageApplied: vDiff, currentAmps: amps };
-        if (powered) {
-          totalPowerWatts += watts;
-          totalCurrentAmps += amps;
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'L')));
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'N')));
-        } else if (pL.length > 0 && pN.length === 0) {
-          faults.push({
-            id: `socket_missing_n_${c.id}`,
-            severity: 'warning',
-            type: 'missing_neutral',
-            componentIds: [c.id],
-            wireIds: [],
-            title: `البريزة (${c.label}) بدون بارد (N)`,
-            locationText: `الطرف N من البريزة ${c.label}`,
-            reasonText: 'وصل الحار ولم يُوصل البارد N.',
-            solutionText: 'وصّل طرف N بالبارد.',
-          });
-        }
-      } else if (c.type === 'ind_socket_3ph') {
-        const p1 = pickRepresentativePotential(netPotentials[termKey(c.id, 'L1')] ?? []);
-        const p2 = pickRepresentativePotential(netPotentials[termKey(c.id, 'L2')] ?? []);
-        const p3 = pickRepresentativePotential(netPotentials[termKey(c.id, 'L3')] ?? []);
-        const tags = [p1?.phaseTag, p2?.phaseTag, p3?.phaseTag].filter(
-          (t): t is 'L1' | 'L2' | 'L3' => t === 'L1' || t === 'L2' || t === 'L3'
-        );
-        const distinct = new Set(tags);
-        const powered = distinct.size === 3;
-        const phaseLoss = tags.length > 0 && distinct.size < 3;
-        indSocketStates[c.id] = {
-          powered,
-          voltageApplied: powered ? 400 : 0,
-          phaseLoss,
-        };
-        if (powered) {
-          const kw = c.settings.powerKw ?? 5.5;
-          totalPowerWatts += kw * 1000;
-          totalCurrentAmps += (kw * 1000) / (Math.sqrt(3) * 400 * 0.85);
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'L1')));
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'L2')));
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'L3')));
-        }
-      }
-    }
-
-    for (const c of components) {
-      if ((c.type === 'contactor' || c.type === 'timer') && energizedCoils[c.id]) {
-        activeCurrentRoots.add(uf.find(termKey(c.id, 'A1')));
-        activeCurrentRoots.add(uf.find(termKey(c.id, 'A2')));
-        const p1 = pickRepresentativePotential(netPotentials[termKey(c.id, 'A1')] ?? []);
-        const p2 = pickRepresentativePotential(netPotentials[termKey(c.id, 'A2')] ?? []);
-        const vCoil = voltageBetweenPotentials(p1, p2);
-        if (vCoil > 320) {
-          faults.push({
-            id: `coil_overvoltage_${c.id}`,
-            severity: 'warning',
-            type: 'incomplete_wiring',
-            componentIds: [c.id],
-            wireIds: [],
-            title: `تنبيه: جهد ملف (${c.label}) هو 400V`,
-            locationText: `أطراف الملف A1 - A2 في ${c.label}`,
-            reasonText: 'وصلت طورين مختلفين على ملف الكونتكتر 230V.',
-            solutionText: 'وصّل طرف A2 بالسلك البارد (N).',
-          });
-        }
-      }
-    }
-  }
-
+  const phaseRelayStates: Record<string, { healthy: boolean; reasonAr: string }> = {};
   const motorStates: Record<string, MotorSimState> = {};
+  let totalPowerWatts = 0;
 
-  if (shortedRoots.size === 0) {
-    for (const c of components) {
-      if (c.type === 'motor_1ph') {
-        const p1 = netPotentials[termKey(c.id, 'U1')] ?? [];
-        const p2 = netPotentials[termKey(c.id, 'U2')] ?? [];
-        const vDiff = voltageBetweenPotentials(pickRepresentativePotential(p1), pickRepresentativePotential(p2));
-        const running = vDiff >= 180;
-        const kw = c.settings.powerKw ?? 1.1;
-        const cosPhi = c.settings.cosPhi ?? 0.82;
-        const baseAmps = (kw * 1000) / (230 * cosPhi * 0.85);
-        const currentAmps = running ? baseAmps * (c.state.overloadSim ? 1.7 : 1) : 0;
-
-        motorStates[c.id] = {
-          running,
-          direction: running ? 'cw' : 'stopped',
-          connectionMode: running ? 'single' : 'idle',
-          currentAmps,
-          voltageApplied: vDiff,
-          overloaded: Boolean(c.state.overloadSim) && running,
-          phaseLoss: false,
-        };
-
-        if (running) {
-          totalPowerWatts += kw * 1000;
-          totalCurrentAmps += currentAmps;
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'U1')));
-          activeCurrentRoots.add(uf.find(termKey(c.id, 'U2')));
-        }
-      } else if (c.type === 'motor_3ph') {
-        const u1 = netPotentials[termKey(c.id, 'U1')] ?? [];
-        const v1 = netPotentials[termKey(c.id, 'V1')] ?? [];
-        const w1 = netPotentials[termKey(c.id, 'W1')] ?? [];
-        const u2 = netPotentials[termKey(c.id, 'U2')] ?? [];
-        const v2 = netPotentials[termKey(c.id, 'V2')] ?? [];
-        const w2 = netPotentials[termKey(c.id, 'W2')] ?? [];
-
-        const rU2 = uf.find(termKey(c.id, 'U2'));
-        const rV2 = uf.find(termKey(c.id, 'V2'));
-        const rW2 = uf.find(termKey(c.id, 'W2'));
-
-        const rU1 = uf.find(termKey(c.id, 'U1'));
-        const rV1 = uf.find(termKey(c.id, 'V1'));
-        const rW1 = uf.find(termKey(c.id, 'W1'));
-
-        const potU1 = pickRepresentativePotential(u1);
-        const potV1 = pickRepresentativePotential(v1);
-        const potW1 = pickRepresentativePotential(w1);
-        const potU2 = pickRepresentativePotential(u2);
-        const potV2 = pickRepresentativePotential(v2);
-        const potW2 = pickRepresentativePotential(w2);
-
-        const topTags = [potU1?.phaseTag, potV1?.phaseTag, potW1?.phaseTag].filter(
-          (t): t is 'L1' | 'L2' | 'L3' => t === 'L1' || t === 'L2' || t === 'L3'
-        );
-        const topDistinct = new Set(topTags);
-
-        const bottomBridged = rU2 === rV2 && rV2 === rW2 && u2.length === 0;
-        const topBridged = rU1 === rV1 && rV1 === rW1 && u1.length === 0;
-
-        const vWindingU = voltageBetweenPotentials(potU1, potU2);
-        const vWindingV = voltageBetweenPotentials(potV1, potV2);
-        const vWindingW = voltageBetweenPotentials(potW1, potW2);
-        const isDelta = vWindingU >= 350 && vWindingV >= 350 && vWindingW >= 350;
-        const isStar =
-          (bottomBridged && topDistinct.size === 3) ||
-          (topBridged && new Set([potU2?.phaseTag, potV2?.phaseTag, potW2?.phaseTag].filter(Boolean)).size === 3);
-
-        const kw = c.settings.powerKw ?? 4.0;
-        const cosPhi = c.settings.cosPhi ?? 0.85;
-        const nominalDeltaAmps = (kw * 1000) / (Math.sqrt(3) * 400 * cosPhi * 0.88);
-
-        let direction: 'cw' | 'ccw' | 'stopped' = 'stopped';
-        if ((isStar || isDelta) && topTags.length === 3) {
-          const seq = topTags.join('-');
-          if (seq === 'L1-L2-L3' || seq === 'L2-L3-L1' || seq === 'L3-L1-L2') {
-            direction = 'cw';
-          } else {
-            direction = 'ccw';
-          }
-        }
-
-        if (isStar || isDelta) {
-          const modeMultiplier = isStar ? 0.35 : 1.0;
-          const overloadMult = c.state.overloadSim ? 1.75 : 1.0;
-          const currentAmps = nominalDeltaAmps * modeMultiplier * overloadMult;
-
-          motorStates[c.id] = {
-            running: true,
-            direction,
-            connectionMode: isStar ? 'star' : 'delta',
-            currentAmps,
-            voltageApplied: isStar ? 230 : 400,
-            overloaded: Boolean(c.state.overloadSim),
-            phaseLoss: false,
-          };
-
-          totalPowerWatts += kw * 1000 * (isStar ? 0.35 : 1);
-          totalCurrentAmps += currentAmps;
-
-          activeCurrentRoots.add(rU1);
-          activeCurrentRoots.add(rV1);
-          activeCurrentRoots.add(rW1);
-          activeCurrentRoots.add(rU2);
-          activeCurrentRoots.add(rV2);
-          activeCurrentRoots.add(rW2);
-        } else if (
-          topTags.length > 0 &&
-          topDistinct.size < 3 &&
-          (bottomBridged || u2.length > 0 || v2.length > 0 || w2.length > 0)
-        ) {
-          motorStates[c.id] = {
-            running: false,
-            direction: 'stopped',
-            connectionMode: 'fault',
-            currentAmps: nominalDeltaAmps * 1.6,
-            voltageApplied: 0,
-            overloaded: false,
-            phaseLoss: true,
-          };
-          faults.push({
-            id: `motor_phase_loss_${c.id}`,
-            severity: 'error',
-            type: 'phase_loss',
-            componentIds: [c.id],
-            wireIds: [],
-            title: `عطل خطير في المحرك (${c.label}): فقدان طور!`,
-            locationText: `أطراف المحرك ${c.label} (وصلت ${topDistinct.size} فازات فقط)`,
-            reasonText: 'المحرك الثلاثي يحتاج 3 فازات مختلفة ليدور بشكل سليم.',
-            solutionText: 'تأكد من إغلاق القاطع الثلاثي وسلامة الفازات الثلاثة.',
-          });
-        } else if (
-          topDistinct.size === 3 &&
-          !bottomBridged &&
-          u2.length === 0 &&
-          v2.length === 0 &&
-          w2.length === 0
-        ) {
-          motorStates[c.id] = {
-            running: false,
-            direction: 'stopped',
-            connectionMode: 'idle',
-            currentAmps: 0,
-            voltageApplied: 0,
-            overloaded: false,
-            phaseLoss: false,
-          };
-          faults.push({
-            id: `motor_open_star_${c.id}`,
-            severity: 'warning',
-            type: 'incomplete_wiring',
-            componentIds: [c.id],
-            wireIds: [],
-            title: `المحرك (${c.label}) توصيله غير مكتمل`,
-            locationText: `الأطراف السفلية W2 - U2 - V2 للمحرك ${c.label}`,
-            reasonText: 'نهايات الملفات السفلية غير موصولة نجمة أو دلتا.',
-            solutionText: 'اربط W2 مع U2 مع V2 كنجمة (Y) أو اربطها بستار/دلتا.',
-          });
-        } else {
-          motorStates[c.id] = {
-            running: false,
-            direction: 'stopped',
-            connectionMode: 'idle',
-            currentAmps: 0,
-            voltageApplied: 0,
-            overloaded: false,
-            phaseLoss: false,
-          };
-        }
+  for (const c of components) {
+    if (c.type === 'lp_35') {
+      const l = netPotentials[termKey(c.id, 'L')];
+      const n = netPotentials[termKey(c.id, 'N')];
+      const lit = (hasPhase(l) && hasNeutral(n)) || (hasPhase(n) && hasNeutral(l));
+      const watts = c.settings.powerWatts ?? 9;
+      lampStates[c.id] = { lit, voltageApplied: lit ? 230 : 0, currentAmps: lit ? watts / 230 : 0 };
+      if (lit) totalPowerWatts += watts;
+    } else if (c.type === 'lp_27') {
+      const p = netPotentials[termKey(c.id, '+')];
+      const m = netPotentials[termKey(c.id, '-')];
+      const ringing = hasPhase(p) && hasNeutral(m);
+      buzzerStates[c.id] = { ringing, voltageApplied: ringing ? 24 : 0 };
+      if (ringing) totalPowerWatts += 15;
+    } else if (c.type === 'sw_socket_13a') {
+      const l = netPotentials[termKey(c.id, 'L')];
+      const n = netPotentials[termKey(c.id, 'N')];
+      const powered = c.state.closed !== false && hasPhase(l) && hasNeutral(n);
+      const watts = c.settings.powerWatts ?? 1200;
+      socketStates[c.id] = { powered, voltageApplied: powered ? 230 : 0, currentAmps: powered ? watts / 230 : 0 };
+      if (powered) totalPowerWatts += watts;
+    } else if (c.type === 'lp_28' || c.type === 'lp_29' || c.type === 'lp_31' || c.type === 'lp_32' || c.type === 'lp_33' || c.type === 'lp_34') {
+      const l = netPotentials[termKey(c.id, 'L')];
+      const n = netPotentials[termKey(c.id, 'N')];
+      const powered = hasPhase(l) && hasNeutral(n);
+      const watts = c.settings.powerWatts ?? 1000;
+      motorStates[c.id] = {
+        running: powered,
+        direction: powered ? 'cw' : 'stopped',
+        connectionMode: powered ? 'single' : 'idle',
+        currentAmps: powered ? watts / 230 : 0,
+        voltageApplied: powered ? 230 : 0,
+        overloaded: false,
+        phaseLoss: false,
+      };
+      if (powered) totalPowerWatts += watts;
+    } else if (c.type === 'lp_30') {
+      const l1 = netPotentials[termKey(c.id, 'L1')];
+      const n = netPotentials[termKey(c.id, 'N')];
+      const powered = hasPhase(l1) && hasNeutral(n);
+      const watts = c.settings.powerWatts ?? 4500;
+      lampStates[c.id] = { lit: powered, voltageApplied: powered ? 230 : 0, currentAmps: powered ? watts / 230 : 0 };
+      if (powered) totalPowerWatts += watts;
+    } else if (c.type === 'lp_36') {
+      const l = netPotentials[termKey(c.id, 'L')];
+      const n = netPotentials[termKey(c.id, 'N')];
+      const running = hasPhase(l) && hasNeutral(n);
+      const watts = (c.settings.powerKw ?? 1.1) * 1000;
+      motorStates[c.id] = {
+        running,
+        direction: running ? 'cw' : 'stopped',
+        connectionMode: running ? 'single' : 'idle',
+        currentAmps: running ? watts / (230 * 0.85) : 0,
+        voltageApplied: running ? 230 : 0,
+        overloaded: false,
+        phaseLoss: false,
+      };
+      if (running) totalPowerWatts += watts;
+    } else if (c.type === 'lp_37') {
+      const phases = new Set<string>([
+        ...getDistinctPhases(netPotentials[termKey(c.id, 'U1')]),
+        ...getDistinctPhases(netPotentials[termKey(c.id, 'V1')]),
+        ...getDistinctPhases(netPotentials[termKey(c.id, 'W1')]),
+      ]);
+      const running = phases.size === 3;
+      const phaseLoss = phases.size > 0 && phases.size < 3;
+      const watts = (c.settings.powerKw ?? 4) * 1000;
+      motorStates[c.id] = {
+        running,
+        direction: running ? 'cw' : 'stopped',
+        connectionMode: running ? 'star' : phaseLoss ? 'fault' : 'idle',
+        currentAmps: running ? watts / (Math.sqrt(3) * 400 * 0.85) : 0,
+        voltageApplied: running ? 400 : 0,
+        overloaded: false,
+        phaseLoss,
+      };
+      if (running) totalPowerWatts += watts;
+      if (phaseLoss) {
+        faults.push({
+          id: `fl_${c.id}`,
+          severity: 'error',
+          type: 'phase_loss',
+          componentIds: [c.id],
+          wireIds: [],
+          title: `سقوط فيز على ${c.label}`,
+          locationText: c.label,
+          reasonText: `وصل المحرك ${phases.size} من أصل 3 فازات فقط.`,
+          solutionText: 'افحص القواطع والكونتاكتور وتأكد من وصول L1 وL2 وL3 إلى U1 وV1 وW1.',
+        });
       }
+    } else if (c.type === 'lp_38' || c.type === 'lp_39') {
+      const l = netPotentials[termKey(c.id, 'L')];
+      const n = netPotentials[termKey(c.id, 'N')];
+      const powered = hasPhase(l) && hasNeutral(n);
+      meterStates[c.id] = { powered, voltageApplied: powered ? 230 : 0, currentAmps: totalPowerWatts / 230 };
+    } else if (c.type === 'lp_40') {
+      const v1 = netPotentials[termKey(c.id, 'V1')];
+      const n = netPotentials[termKey(c.id, 'N')];
+      const powered = hasPhase(v1) && hasNeutral(n);
+      meterStates[c.id] = { powered, voltageApplied: powered ? 400 : 0, currentAmps: 0 };
+    } else if (c.type === 'lp_12') {
+      const fault = c.state.phaseFault ?? 'none';
+      phaseRelayStates[c.id] = {
+        healthy: fault === 'none',
+        reasonAr: fault === 'none' ? 'الأطوار سليمة' : `عطل طور: ${fault}`,
+      };
     }
   }
 
-  // Update panel digital volt/amp meters after totalCurrentAmps is solved
-  if (shortedRoots.size === 0) {
-    for (const c of components) {
-      if (c.type === 'digital_meter') {
-        const pL = netPotentials[termKey(c.id, 'L')] ?? [];
-        const pN = netPotentials[termKey(c.id, 'N')] ?? [];
-        const vDiff = voltageBetweenPotentials(pickRepresentativePotential(pL), pickRepresentativePotential(pN));
-        const powered = vDiff >= 80;
-        meterStates[c.id] = {
-          powered,
-          voltageApplied: Math.round(vDiff),
-          currentAmps: powered ? Number(totalCurrentAmps.toFixed(1)) : 0,
-        };
-      }
-    }
-  }
-
-  if (shortedRoots.size === 0 && totalCurrentAmps > 0) {
-    for (const c of components) {
-      if (c.type === 'overload' && !c.state.tripped) {
-        const r2 = uf.find(termKey(c.id, '2'));
-        const r4 = uf.find(termKey(c.id, '4'));
-        const r6 = uf.find(termKey(c.id, '6'));
-        const carrying =
-          activeCurrentRoots.has(r2) || activeCurrentRoots.has(r4) || activeCurrentRoots.has(r6);
-        if (carrying) {
-          const rated = c.settings.ratedAmps ?? 10;
-          const runningMotor = Object.values(motorStates).find((m) => m.running);
-          const mCurrent = runningMotor?.currentAmps ?? totalCurrentAmps;
-          if (mCurrent > rated) {
-            faults.push({
-              id: `overload_warning_${c.id}`,
-              severity: 'warning',
-              type: 'overload',
-              componentIds: [c.id],
-              wireIds: [],
-              title: `تحذير حمل زائد على الأوفرلود (${c.label})`,
-              locationText: `الأوفرلود ${c.label} (يسحب ${mCurrent.toFixed(1)}A والمضبوط ${rated}A)`,
-              reasonText: 'التيار الحالي أكبر من قيمة ضبط الأوفرلود الحراري.',
-              solutionText: 'خفف الحمل الميكانيكي أو اضبط أمبير الأوفرلود.',
-            });
-          }
-        }
-      }
-
-      if (
-        (c.type === 'mcb_1p' ||
-          c.type === 'mcb_2p' ||
-          c.type === 'mcb_3p' ||
-          c.type === 'mccb_3p' ||
-          c.type === 'rcbo_1p') &&
-        c.state.closed !== false &&
-        !c.state.tripped
-      ) {
-        const carrying = activeCurrentRoots.has(uf.find(termKey(c.id, '2')));
-        const rated = c.settings.ratedAmps ?? 16;
-        if (carrying && totalCurrentAmps > rated * 1.25) {
-          faults.push({
-            id: `breaker_undersized_${c.id}`,
-            severity: 'warning',
-            type: 'breaker_undersized',
-            componentIds: [c.id],
-            wireIds: [],
-            title: `تنبيه: القاطع (${c.label}) أصغر من تيار الحمل`,
-            locationText: `القاطع ${c.label} (${rated}A) بينما الحمل يسحب ${totalCurrentAmps.toFixed(1)}A`,
-            reasonText: 'قدرة الأحمال تتجاوز السعة الاسمية للقاطع.',
-            solutionText: 'اختر قاطعاً بسعة أكبر وتأكد من مقطع السلك.',
-          });
-        }
-      }
-    }
-  }
-
+  // Energized wires
   const energizedWires: SimulationResult['energizedWires'] = {};
   for (const w of wires) {
-    const k = termKey(w.fromComponentId, w.fromTerminalId);
-    const root = uf.find(k);
-    const pots = rootPots.get(root) ?? [];
-    const rep = pickRepresentativePotential(pots);
-    const energized = pots.length > 0;
-    const carryingCurrent = energized && activeCurrentRoots.has(root);
+    const pots = netPotentials[termKey(w.fromComponentId, w.fromTerminalId)] ?? [];
+    const active = pots.length > 0;
     energizedWires[w.id] = {
-      energized,
-      carryingCurrent,
-      phaseTag: rep?.phaseTag,
+      energized: active,
+      carryingCurrent: active && totalPowerWatts > 0,
+      phaseTag: pots[0]?.phaseTag,
     };
   }
+
+  const totalCurrentAmps = dominantVoltage === 400
+    ? totalPowerWatts / (Math.sqrt(3) * 400 * 0.85)
+    : totalPowerWatts / 230;
 
   return {
     isRunning: true,
@@ -1015,16 +638,16 @@ export function solveCircuit(
     lampStates,
     buzzerStates,
     socketStates,
-    indSocketStates,
+    indSocketStates: {},
     meterStates,
-    protectorStates,
+    protectorStates: {},
     phaseRelayStates,
     motorStates,
     faults,
     trippedComponents,
     blownFuses,
-    totalPowerWatts,
-    totalCurrentAmps,
-    dominantVoltage: components.some((c) => c.type === 'source_3ph') ? 400 : 230,
+    totalPowerWatts: Math.round(totalPowerWatts),
+    totalCurrentAmps: Number(totalCurrentAmps.toFixed(2)),
+    dominantVoltage,
   };
 }

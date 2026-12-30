@@ -15,15 +15,7 @@ import { calculateElectricalSizing } from '../engine/electricalCalc';
 import { ExerciseDefinition, PlacedComponent, SimulationResult } from '../types/circuit';
 import { AppSelect } from './AppSelect';
 
-const COLORABLE_TYPES = new Set(['lamp', 'buzzer', 'pb_start', 'pb_stop', 'switch_spst']);
-const COMPONENT_COLOR_SWATCHES = [
-  { hex: '#facc15', label: 'أصفر' },
-  { hex: '#ef4444', label: 'أحمر' },
-  { hex: '#22c55e', label: 'أخضر' },
-  { hex: '#38bdf8', label: 'أزرق' },
-  { hex: '#f97316', label: 'برتقالي' },
-  { hex: '#f8fafc', label: 'أبيض' },
-];
+// Element properties are driven directly by COMPONENT_CATALOG metadata.
 
 interface InspectorCalculatorPanelProps {
   activeMode?: 'diagnostics' | 'calculator' | 'safety';
@@ -82,10 +74,10 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
   };
 
   return (
-    <aside className="flex flex-col h-full bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100">
+    <aside className="flex flex-col h-full bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100">
       {!activeMode && (
-        <div className="p-2.5 border-b border-blue-200 dark:border-[#303947] bg-[#f4f8ff] dark:bg-[#191f28]">
-          <div className="grid grid-cols-3 gap-1 bg-white dark:bg-[#181c22] border border-blue-200 dark:border-[#303947] p-1 rounded-xl">
+        <div className="p-2.5 border-b border-blue-200 dark:border-[#26262b] bg-[#f4f8ff] dark:bg-[#0c0c0f]">
+          <div className="grid grid-cols-3 gap-1 bg-white dark:bg-[#000000] border border-blue-200 dark:border-[#26262b] p-1 rounded-xl">
             <button
               type="button"
               onClick={() => setInternalTab('diagnostics')}
@@ -130,13 +122,13 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
         {tab === 'diagnostics' && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
                 <div className="text-xs font-bold text-blue-700 dark:text-blue-300">الجهد النشط</div>
                 <div className="text-lg font-extrabold font-mono-tech text-slate-900 dark:text-slate-100 mt-0.5">
                   {simulation.isRunning ? `${simulation.dominantVoltage} V` : 'متوقف'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
                 <div className="text-xs font-bold text-blue-700 dark:text-blue-300">التيار الكلي المسحوب</div>
                 <div className="text-lg font-extrabold font-mono-tech text-blue-600 dark:text-blue-400 mt-0.5">
                   {simulation.isRunning ? `${simulation.totalCurrentAmps.toFixed(2)} A` : '0.00 A'}
@@ -194,7 +186,7 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
             )}
 
             {selectedComponent ? (
-              <div className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-3">
+              <div className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <Sliders className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -236,48 +228,11 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                     onChange={(e) =>
                       onUpdateComponent(selectedComponent.id, { label: e.target.value })
                     }
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
-                {COLORABLE_TYPES.has(selectedComponent.type) && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                      لون القطعة / الإضاءة
-                    </label>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {COMPONENT_COLOR_SWATCHES.map((sw) => {
-                        const active = selectedComponent.settings.color === sw.hex;
-                        return (
-                          <button
-                            key={sw.hex}
-                            type="button"
-                            title={sw.label}
-                            onClick={() =>
-                              onUpdateComponent(selectedComponent.id, {
-                                settings: { ...selectedComponent.settings, color: sw.hex },
-                              })
-                            }
-                            style={{ backgroundColor: sw.hex }}
-                            className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
-                              active ? 'border-slate-900 dark:border-white scale-115 ring-2 ring-blue-500' : 'border-slate-400 dark:border-slate-600'
-                            }`}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {(selectedComponent.type === 'mcb_1p' ||
-                  selectedComponent.type === 'mcb_2p' ||
-                  selectedComponent.type === 'mcb_3p' ||
-                  selectedComponent.type === 'mccb_3p' ||
-                  selectedComponent.type === 'rccb' ||
-                  selectedComponent.type === 'rcbo_1p' ||
-                  selectedComponent.type === 'voltage_protector' ||
-                  selectedComponent.type === 'fuse' ||
-                  selectedComponent.type === 'overload') && (
+                {COMPONENT_CATALOG[selectedComponent.type].category === 'protection' && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                       تيار القطع / الضبط (أمبير):{' '}
@@ -287,9 +242,9 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                     </label>
                     <input
                       type="range"
-                      min={selectedComponent.type === 'overload' ? 2 : 6}
-                      max={selectedComponent.type === 'overload' ? 32 : selectedComponent.type === 'mccb_3p' ? 250 : 63}
-                      step={selectedComponent.type === 'mccb_3p' ? 10 : 1}
+                      min={COMPONENT_CATALOG[selectedComponent.type].interactiveKind === 'overload' ? 2 : 6}
+                      max={COMPONENT_CATALOG[selectedComponent.type].interactiveKind === 'overload' ? 63 : 250}
+                      step={1}
                       value={selectedComponent.settings.ratedAmps ?? 16}
                       onChange={(e) =>
                         onUpdateComponent(selectedComponent.id, {
@@ -304,20 +259,20 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                   </div>
                 )}
 
-                {selectedComponent.type === 'source_1ph' && (
+                {COMPONENT_CATALOG[selectedComponent.type].category === 'sources' && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      جهد الشبكة التجريبي (فولت):{' '}
+                      جهد المصدر التجريبي (فولت):{' '}
                       <span className="font-mono-tech font-extrabold text-blue-700 dark:text-blue-300">
-                        {selectedComponent.settings.gridVoltage ?? 230} V
+                        {selectedComponent.settings.gridVoltage ?? (COMPONENT_CATALOG[selectedComponent.type].sourceKind === 'dc' ? 24 : 230)} V
                       </span>
                     </label>
                     <input
                       type="range"
-                      min={150}
-                      max={275}
-                      step={5}
-                      value={selectedComponent.settings.gridVoltage ?? 230}
+                      min={COMPONENT_CATALOG[selectedComponent.type].sourceKind === 'dc' ? 12 : 150}
+                      max={COMPONENT_CATALOG[selectedComponent.type].sourceKind === 'dc' ? 48 : 440}
+                      step={COMPONENT_CATALOG[selectedComponent.type].sourceKind === 'dc' ? 6 : 5}
+                      value={selectedComponent.settings.gridVoltage ?? (COMPONENT_CATALOG[selectedComponent.type].sourceKind === 'dc' ? 24 : 230)}
                       onChange={(e) =>
                         onUpdateComponent(selectedComponent.id, {
                           settings: {
@@ -328,45 +283,10 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                       }
                       className="w-full accent-blue-600 cursor-pointer"
                     />
-                    <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300 mt-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateComponent(selectedComponent.id, {
-                            settings: { ...selectedComponent.settings, gridVoltage: 160 },
-                          })
-                        }
-                        className="hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
-                      >
-                        تجربة هبوط 160V
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateComponent(selectedComponent.id, {
-                            settings: { ...selectedComponent.settings, gridVoltage: 230 },
-                          })
-                        }
-                        className="hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
-                      >
-                        طبيعي 230V
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateComponent(selectedComponent.id, {
-                            settings: { ...selectedComponent.settings, gridVoltage: 265 },
-                          })
-                        }
-                        className="hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
-                      >
-                        تجربة ارتفاع 265V
-                      </button>
-                    </div>
                   </div>
                 )}
 
-                {(selectedComponent.type === 'rccb' || selectedComponent.type === 'rcbo_1p') && (
+                {COMPONENT_CATALOG[selectedComponent.type].interactiveKind === 'rcd' && (
                   <button
                     type="button"
                     onClick={() =>
@@ -390,20 +310,22 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                   </button>
                 )}
 
-                {(selectedComponent.type === 'lamp' || selectedComponent.type === 'socket_outlet') && (
+                {COMPONENT_CATALOG[selectedComponent.type].isLoad &&
+                  COMPONENT_CATALOG[selectedComponent.type].loadKind !== 'motor_1ph' &&
+                  COMPONENT_CATALOG[selectedComponent.type].loadKind !== 'motor_3ph' && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      {selectedComponent.type === 'socket_outlet' ? 'حمل البريزة (واط): ' : 'قدرة المصباح (واط): '}
+                      قدرة الحمل (واط):{' '}
                       <span className="font-mono-tech font-extrabold text-slate-900 dark:text-slate-100">
-                        {selectedComponent.settings.powerWatts ?? (selectedComponent.type === 'socket_outlet' ? 1200 : 100)} W
+                        {selectedComponent.settings.powerWatts ?? 500} W
                       </span>
                     </label>
                     <input
                       type="range"
                       min={15}
-                      max={selectedComponent.type === 'socket_outlet' ? 3500 : 1000}
-                      step={selectedComponent.type === 'socket_outlet' ? 50 : 5}
-                      value={selectedComponent.settings.powerWatts ?? (selectedComponent.type === 'socket_outlet' ? 1200 : 100)}
+                      max={6000}
+                      step={25}
+                      value={selectedComponent.settings.powerWatts ?? 500}
                       onChange={(e) =>
                         onUpdateComponent(selectedComponent.id, {
                           settings: {
@@ -417,13 +339,12 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                   </div>
                 )}
 
-                {(selectedComponent.type === 'motor_1ph' ||
-                  selectedComponent.type === 'motor_3ph' ||
-                  selectedComponent.type === 'ind_socket_3ph') && (
+                {(COMPONENT_CATALOG[selectedComponent.type].loadKind === 'motor_1ph' ||
+                  COMPONENT_CATALOG[selectedComponent.type].loadKind === 'motor_3ph') && (
                   <div className="space-y-3">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        {selectedComponent.type === 'ind_socket_3ph' ? 'حمل المأخذ الصناعي (كيلوواط): ' : 'قدرة المحرك (كيلوواط): '}
+                        قدرة المحرك (كيلوواط):{' '}
                         <span className="font-mono-tech font-extrabold text-slate-900 dark:text-slate-100">
                           {selectedComponent.settings.powerKw ?? 4} kW
                         </span>
@@ -446,32 +367,30 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                       />
                     </div>
 
-                    {selectedComponent.type !== 'ind_socket_3ph' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateComponent(selectedComponent.id, {
-                            state: {
-                              ...selectedComponent.state,
-                              overloadSim: !selectedComponent.state.overloadSim,
-                            },
-                          })
-                        }
-                        className={`w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
-                          selectedComponent.state.overloadSim
-                            ? 'bg-red-600 border-red-500 text-white'
-                            : 'bg-amber-100 dark:bg-amber-950/60 border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-900/60'
-                        }`}
-                      >
-                        {selectedComponent.state.overloadSim
-                          ? 'إلغاء محاكاة الحمل الزائد (175%)'
-                          : 'تجربة عطل: محاكاة حمل ميكانيكي زائد (175%)'}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateComponent(selectedComponent.id, {
+                          state: {
+                            ...selectedComponent.state,
+                            overloadSim: !selectedComponent.state.overloadSim,
+                          },
+                        })
+                      }
+                      className={`w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border transition-colors cursor-pointer ${
+                        selectedComponent.state.overloadSim
+                          ? 'bg-red-600 border-red-500 text-white'
+                          : 'bg-amber-100 dark:bg-amber-950/60 border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-900/60'
+                      }`}
+                    >
+                      {selectedComponent.state.overloadSim
+                        ? 'إلغاء محاكاة الحمل الزائد (175%)'
+                        : 'تجربة عطل: محاكاة حمل ميكانيكي زائد (175%)'}
+                    </button>
                   </div>
                 )}
 
-                {selectedComponent.type === 'timer' && (
+                {COMPONENT_CATALOG[selectedComponent.type].interactiveKind === 'timer' && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                       زمن التحويل (ثانية):{' '}
@@ -500,7 +419,7 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
               </div>
             ) : (
               activeExercise && (
-                <div className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2.5">
+                <div className="p-3.5 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2.5">
                   <div className="flex items-center gap-1.5 text-blue-900 dark:text-blue-200 font-extrabold text-sm sm:text-base">
                     <Wrench className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                     <span>خطوات تجربة: {activeExercise.titleAr}</span>
@@ -536,7 +455,7 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 bg-[#f4f8ff] dark:bg-[#181c22] border border-blue-200 dark:border-[#303947] p-1 rounded-xl">
+            <div className="grid grid-cols-2 gap-1.5 bg-[#f4f8ff] dark:bg-[#000000] border border-blue-200 dark:border-[#26262b] p-1 rounded-xl">
               <button
                 type="button"
                 onClick={() => setPhaseType('1ph')}
@@ -557,7 +476,7 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
               </button>
             </div>
 
-            <div className="p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-3">
+            <div className="p-3 rounded-2xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-3">
               <div className="grid grid-cols-3 gap-2">
                 <div className="col-span-2">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -569,7 +488,7 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                     step="any"
                     value={powerValue}
                     onChange={(e) => setPowerValue(Math.max(0, Number(e.target.value)))}
-                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#303947] bg-white dark:bg-[#222831] text-slate-900 dark:text-slate-100 font-mono-tech text-sm font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-[#26262b] bg-white dark:bg-[#121215] text-slate-900 dark:text-slate-100 font-mono-tech text-sm font-bold"
                   />
                 </div>
                 <div>
@@ -627,7 +546,7 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
             </div>
 
             <div className="grid grid-cols-3 gap-2">
-              <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-center">
+              <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-center">
                 <div className="text-xs text-blue-700 dark:text-blue-300 font-bold">التيار</div>
                 <div className="text-base font-extrabold font-mono-tech text-slate-900 dark:text-white mt-0.5">
                   {calc.currentAmps.toFixed(1)} A
@@ -639,7 +558,7 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
                   {calc.recommendedCableMm2} mm²
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] text-center">
+              <div className="p-2.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] text-center">
                 <div className="text-xs text-blue-700 dark:text-blue-300 font-bold">القاطع (MCB)</div>
                 <div className="text-base font-extrabold font-mono-tech text-slate-900 dark:text-white mt-0.5">
                   {calc.recommendedBreakerA} A
@@ -647,13 +566,13 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947] space-y-2">
+            <div className="p-3.5 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b] space-y-2">
               <div className="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-200">
                 المعادلة وخطوات الحساب:
               </div>
               <div
                 dir="ltr"
-                className="font-mono-tech text-xs sm:text-sm bg-white dark:bg-[#181c22] border border-blue-200 dark:border-[#303947] rounded-lg px-3 py-2 text-slate-900 dark:text-slate-100 font-semibold"
+                className="font-mono-tech text-xs sm:text-sm bg-white dark:bg-[#000000] border border-blue-200 dark:border-[#26262b] rounded-lg px-3 py-2 text-slate-900 dark:text-slate-100 font-semibold"
               >
                 <div>{calc.formulaText}</div>
                 <div className="text-blue-600 dark:text-blue-400 mt-1">{calc.substitutionText}</div>
@@ -695,16 +614,16 @@ export const InspectorCalculatorPanel: React.FC<InspectorCalculatorPanelProps> =
               <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
                 الخطوات الذهبية للسلامة الكهربائية:
               </h4>
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
                 1. افصل القاطع الرئيسي أولاً وتأكد من وضع علامة تحذير (LOTO) حتى لا يرفعه أحد أثناء عملك.
               </div>
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
                 2. افحص انعدام الجهد (Zero Voltage) باستخدام مفك فحص معتمد أو جهاز الملتيميتر قبل لمس أي سلك.
               </div>
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
                 3. التزم بألوان الأسلاك القياسية (IEC): البني/الأسود/الرمادي للفازات، الأزرق للبارد (N)، والأصفر-الأخضر للتأريض (PE).
               </div>
-              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#191f28] border border-blue-200 dark:border-[#303947]">
+              <div className="p-3 rounded-xl bg-[#f4f8ff] dark:bg-[#0c0c0f] border border-blue-200 dark:border-[#26262b]">
                 4. لا تضع قاطعاً أكبر من قدرة تحمّل السلك، لأن وظيفة القاطع حماية السلك من الاحتراق قبل أن يحترق العازل.
               </div>
             </div>
