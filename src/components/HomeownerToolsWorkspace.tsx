@@ -1,6 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Calculator, Check, CheckCircle2, Loader2, MapPin, MessageCircle, Phone, Send, Star, Wrench } from 'lucide-react';
+import {
+  Calculator,
+  Check,
+  CheckCircle2,
+  ListChecks,
+  Loader2,
+  MapPin,
+  MessageCircle,
+  MessageSquare,
+  Phone,
+  Plus,
+  Search,
+  Send,
+  Star,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react';
 import {
   getServiceRequestDaysLeft,
   IRAQI_GOVERNORATES,
@@ -15,8 +32,23 @@ import {
   listElectricianProfiles,
   listMyServiceRequests,
 } from '../services/firestoreMarketplace';
+import { computeEntryPoints, DEFAULT_POINTS_CATALOG } from '../data/pointsCatalog';
 import { AppSelect } from './AppSelect';
 import { InlineCalcInput } from './InlineCalcInput';
+import { ToggleSwitch } from './ToggleSwitch';
+
+interface EstimatedPointRow {
+  rowId: string;
+  name: string;
+  quantity: number;
+  unit: 'count' | 'meter';
+  unitStep: number;
+  basePoints: number | null;
+  altPoints?: number;
+  useAlt: boolean;
+  heightMeters: number;
+  isAgreedByContract?: boolean;
+}
 
 interface HomeownerToolsWorkspaceProps {
   mode: 'cost_estimator' | 'request_electrician';
@@ -43,6 +75,21 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
   const [targetRating, setTargetRating] = useState<number>(4);
   const [electricians, setElectricians] = useState<ElectricianProfile[]>([]);
   const [elecLoading, setElecLoading] = useState(false);
+
+  // Optional named points picker state
+  const [useDetailedPoints, setUseDetailedPoints] = useState(false);
+  const [pointRows, setPointRows] = useState<EstimatedPointRow[]>([]);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [customPointName, setCustomPointName] = useState('');
+  const [customPointValue, setCustomPointValue] = useState(2);
+
+  // In-page direct messaging modal state
+  const [dmTarget, setDmTarget] = useState<ElectricianProfile | null>(null);
+  const [dmName, setDmName] = useState(defaultName || authUser?.displayName || '');
+  const [dmPhone, setDmPhone] = useState(defaultPhone || '');
+  const [dmMessage, setDmMessage] = useState('');
+  const [dmBusy, setDmBusy] = useState(false);
+  const [dmStatus, setDmStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Request Electrician state
   const [reqName, setReqName] = useState(defaultName || authUser?.displayName || '');
@@ -93,9 +140,36 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
     };
   }, [mode, authUser?.uid]);
 
+  const filteredCatalog = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    if (!q) return DEFAULT_POINTS_CATALOG.slice(0, 12);
+    return DEFAULT_POINTS_CATALOG.filter((item) => item.nameAr.toLowerCase().includes(q)).slice(0, 16);
+  }, [catalogSearch]);
+
+  const detailedCalc = useMemo(() => {
+    let totalPts = 0;
+    let agreedCount = 0;
+    const perRow = pointRows.map((row) => {
+      if (row.isAgreedByContract || row.basePoints === null) {
+        agreedCount += 1;
+        return { rowId: row.rowId, points: null as number | null };
+      }
+      const perUnit = row.useAlt && typeof row.altPoints === 'number' ? row.altPoints : row.basePoints;
+      const pts = computeEntryPoints(row.quantity, row.unitStep, perUnit, row.heightMeters);
+      totalPts += pts;
+      return { rowId: row.rowId, points: pts };
+    });
+    return {
+      totalPoints: Number(totalPts.toFixed(2)),
+      agreedCount,
+      byRowId: new Map(perRow.map((r) => [r.rowId, r.points])),
+    };
+  }, [pointRows]);
+
   const estimate = useMemo(() => {
     const safeRooms = Math.max(1, roomsCount);
-    const safePoints = Math.max(1, pointsCount);
+    const usingDetailed = useDetailedPoints && pointRows.length > 0;
+    const safePoints = usingDetailed ? detailedCalc.totalPoints : Math.max(1, pointsCount);
     const safePrice = Math.max(0, pointPrice);
     const matPerPoint = finishLevel === 'eco' ? 12000 : finishLevel === 'mid' ? 18000 : 28000;
     const laborCost = Math.round(safePoints * safePrice);
@@ -104,12 +178,113 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
     return {
       safeRooms,
       safePoints,
+      usingDetailed,
+      agreedCount: usingDetailed ? detailedCalc.agreedCount : 0,
       matPerPoint,
       laborCost,
       materialsCost,
       totalCost,
     };
-  }, [roomsCount, pointsCount, finishLevel, pointPrice]);
+  }, [roomsCount, pointsCount, finishLevel, pointPrice, useDetailedPoints, pointRows.length, detailedCalc]);
+
+  const addCatalogItemRow = (itemId: string) => {
+    const found = DEFAULT_POINTS_CATALOG.find((c) => c.id === itemId);
+    if (!found) return;
+    setPointRows((prev) => [
+      ...prev,
+      {
+        rowId: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: found.nameAr,
+        quantity: 1,
+        unit: found.unit,
+        unitStep: found.unitStep || 1,
+        basePoints: found.basePoints,
+        altPoints: found.altPoints,
+        useAlt: false,
+        heightMeters: 3,
+        isAgreedByContract: found.isAgreedByContract,
+      },
+    ]);
+    setCatalogSearch('');
+  };
+
+  const addCustomItemRow = () => {
+    const name = customPointName.trim();
+    if (!name) return;
+    const pts = Math.max(0.5, Number(customPointValue) || 1);
+    setPointRows((prev) => [
+      ...prev,
+      {
+        rowId: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        quantity: 1,
+        unit: 'count',
+        unitStep: 1,
+        basePoints: pts,
+        useAlt: false,
+        heightMeters: 3,
+      },
+    ]);
+    setCustomPointName('');
+  };
+
+  const openDirectMessage = (elec: ElectricianProfile) => {
+    setDmTarget(elec);
+    setDmStatus(null);
+    const summaryLine = estimate.usingDetailed
+      ? `تقدير تقريبي حسب النقاط المحددة: ${estimate.safePoints} نقطة (${estimate.totalCost.toLocaleString()} د.ع تقريباً).`
+      : `تقدير تقريبي: ${estimate.safeRooms} غرف / ${estimate.safePoints} نقطة بسعر ${pointPrice.toLocaleString()} د.ع/نقطة.`;
+    setDmMessage(
+      `السلام عليكم أستاذ ${elec.displayName}، أريد الاستفسار عن العمل.\n${summaryLine}`
+    );
+  };
+
+  const handleSendDirectMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dmTarget) return;
+    if (!authUser) {
+      setDmStatus({ ok: false, text: 'يرجى تسجيل الدخول بحساب Google أولاً لمراسلة الكهربائي.' });
+      return;
+    }
+    const cleanPhone = dmPhone.trim();
+    const cleanMsg = dmMessage.trim();
+    if (!cleanMsg) {
+      setDmStatus({ ok: false, text: 'اكتب رسالتك للكهربائي أولاً.' });
+      return;
+    }
+    setDmBusy(true);
+    setDmStatus(null);
+    try {
+      const now = Date.now();
+      const detailedSummary =
+        estimate.usingDetailed && pointRows.length > 0
+          ? '\nالنقاط:\n' +
+            pointRows
+              .map((r) => `- ${r.name} (الكمية: ${r.quantity}${r.unit === 'meter' ? ' م' : ''})`)
+              .join('\n')
+          : '';
+      await createServiceRequest({
+        id: `dm_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        fromUid: authUser.uid,
+        fromName: dmName.trim() || authUser.displayName || 'صاحب منزل',
+        fromPhone: cleanPhone,
+        targetType: 'electrician',
+        targetUid: dmTarget.uid,
+        targetName: dmTarget.displayName,
+        governorate: dmTarget.governorate || defaultGovernorate || 'بغداد',
+        title: `رسالة من تقدير الحسابات (${estimate.safePoints} نقطة)`,
+        details: `${cleanMsg}${detailedSummary}`.slice(0, 1500),
+        status: 'open',
+        createdAt: now,
+        expiresAt: now + SERVICE_REQUEST_TTL_MS,
+      });
+      setDmStatus({ ok: true, text: `تم إرسال رسالتك مباشرة إلى ${dmTarget.displayName} ✓` });
+    } catch (err) {
+      setDmStatus({ ok: false, text: err instanceof Error ? err.message : 'تعذر إرسال الرسالة حالياً.' });
+    } finally {
+      setDmBusy(false);
+    }
+  };
 
   const matchingElectricians = useMemo(() => {
     const targetP = Math.max(0, pointPrice);
@@ -460,11 +635,197 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
           </div>
         </div>
 
+        {/* Optional named electrical points picker */}
+        <div className="bg-white dark:bg-[#121215] border border-blue-100 dark:border-[#26262b] rounded-2xl p-4 space-y-3 text-xs font-bold">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-blue-600/12 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <ListChecks className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                  إضافة النقاط بمسمياتها (اختياري)
+                </div>
+                <div className="text-[10.5px] font-semibold text-slate-500 dark:text-zinc-400">
+                  يحسب مجموع النقاط تقديرياً حسب نوع النقطة والكمية والارتفاع
+                </div>
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={useDetailedPoints}
+              onChange={setUseDetailedPoints}
+              ariaLabel="تفعيل حساب النقاط بمسمياتها"
+            />
+          </div>
+
+          {useDetailedPoints && (
+            <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-[#26262b]">
+              {/* Search & add from catalog */}
+              <div className="space-y-1.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={catalogSearch}
+                    onChange={(e) => setCatalogSearch(e.target.value)}
+                    placeholder="ابحث عن اسم النقطة (مثال: سبلت، مروحة، ثرية، كيزر)..."
+                    className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="max-h-40 overflow-y-auto grid grid-cols-1 gap-1 pr-0.5">
+                  {filteredCatalog.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => addCatalogItemRow(item.id)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-blue-50 dark:bg-[#0a0a0d] dark:hover:bg-blue-950/35 border border-slate-200/80 dark:border-[#26262b] flex items-center justify-between gap-2 text-right cursor-pointer"
+                    >
+                      <span className="truncate text-slate-800 dark:text-zinc-100">{item.nameAr}</span>
+                      <span className="inline-flex items-center gap-1 shrink-0 text-[10.5px] font-mono-tech text-blue-600 dark:text-blue-400">
+                        {item.isAgreedByContract || item.basePoints === null
+                          ? 'بالاتفاق'
+                          : `${item.basePoints} نقطة`}
+                        <Plus className="w-3.5 h-3.5" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Custom named point */}
+              <div className="flex items-center gap-1.5 pt-1">
+                <input
+                  type="text"
+                  value={customPointName}
+                  onChange={(e) => setCustomPointName(e.target.value)}
+                  placeholder="أو اكتب اسم نقطة مخصصة..."
+                  className="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white"
+                />
+                <input
+                  type="number"
+                  min={0.5}
+                  step={0.5}
+                  value={customPointValue}
+                  onChange={(e) => setCustomPointValue(Math.max(0.5, Number(e.target.value) || 1))}
+                  title="قيمة النقطة التقديرية"
+                  className="w-16 px-2 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-center font-mono-tech text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={addCustomItemRow}
+                  title="إضافة نقطة مخصصة"
+                  aria-label="إضافة نقطة مخصصة"
+                  className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Selected points rows */}
+              {pointRows.length === 0 ? (
+                <div className="text-[11px] font-bold text-slate-400 text-center py-3 border border-dashed border-slate-200 dark:border-zinc-800 rounded-xl">
+                  لم تضف أي نقاط بعد — يبقى الحساب على العدد التقريبي أعلاه حتى تضيف نقطة واحدة على الأقل.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {pointRows.map((row) => {
+                    const rowPts = detailedCalc.byRowId.get(row.rowId);
+                    return (
+                      <div
+                        key={row.rowId}
+                        className="rounded-xl bg-[#f4f8ff] dark:bg-[#0a0a0d] border border-blue-200/70 dark:border-[#26262b] p-2.5 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                              {row.name}
+                            </div>
+                            <div className="text-[10.5px] font-mono-tech text-emerald-700 dark:text-emerald-400">
+                              {rowPts === null || rowPts === undefined
+                                ? 'بالاتفاق مع الكهربائي'
+                                : `التقدير: ${rowPts} نقطة`}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPointRows((prev) => prev.filter((p) => p.rowId !== row.rowId))}
+                            title="حذف"
+                            aria-label="حذف"
+                            className="w-7 h-7 rounded-lg bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <label className="flex items-center gap-1 text-slate-600 dark:text-zinc-300">
+                            <span>{row.unit === 'meter' ? 'الأمتار:' : 'العدد:'}</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={500}
+                              value={row.quantity}
+                              onChange={(e) => {
+                                const q = Math.max(1, Number(e.target.value) || 1);
+                                setPointRows((prev) =>
+                                  prev.map((p) => (p.rowId === row.rowId ? { ...p, quantity: q } : p))
+                                );
+                              }}
+                              className="w-16 px-2 py-1 rounded-lg bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700 font-mono-tech text-center"
+                            />
+                          </label>
+
+                          {!row.isAgreedByContract && (
+                            <select
+                              value={row.heightMeters}
+                              onChange={(e) => {
+                                const h = Number(e.target.value) || 3;
+                                setPointRows((prev) =>
+                                  prev.map((p) => (p.rowId === row.rowId ? { ...p, heightMeters: h } : p))
+                                );
+                              }}
+                              className="px-2 py-1 rounded-lg bg-white dark:bg-[#121215] border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200"
+                            >
+                              <option value={3}>ارتفاع طبيعي (≤5م)</option>
+                              <option value={6}>ارتفاع متوسط (5–8م · ×3)</option>
+                              <option value={9}>ارتفاع عالٍ (&gt;8م · ×5)</option>
+                            </select>
+                          )}
+
+                          {typeof row.altPoints === 'number' && !row.isAgreedByContract && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPointRows((prev) =>
+                                  prev.map((p) => (p.rowId === row.rowId ? { ...p, useAlt: !p.useAlt } : p))
+                                )
+                              }
+                              className={`px-2 py-1 rounded-lg border cursor-pointer font-mono-tech ${
+                                row.useAlt
+                                  ? 'bg-indigo-600 border-indigo-500 text-white'
+                                  : 'bg-white dark:bg-[#121215] border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300'
+                              }`}
+                            >
+                              {row.useAlt ? `${row.altPoints} نقطة` : `تأسيس إضافي (${row.altPoints})`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         <div className="bg-white dark:bg-[#121215] border border-emerald-200 dark:border-emerald-500/35 rounded-2xl p-4 space-y-2.5">
           <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
-            <span>عدد الغرف / النقاط</span>
+            <span>{estimate.usingDetailed ? 'النقاط التقديرية (من المسميات المختارة)' : 'عدد الغرف / النقاط'}</span>
             <span className="font-mono-tech font-extrabold text-slate-900 dark:text-white">
-              {estimate.safeRooms} غرف · {estimate.safePoints} نقطة
+              {estimate.usingDetailed
+                ? `${estimate.safePoints} نقطة${estimate.agreedCount > 0 ? ` (+${estimate.agreedCount} بالاتفاق)` : ''}`
+                : `${estimate.safeRooms} غرف · ${estimate.safePoints} نقطة`}
             </span>
           </div>
           <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -540,30 +901,41 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
                         </div>
                       </div>
                     </div>
-                    {e.phone && (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={`tel:${e.phone}`}
-                          title="اتصال"
-                          aria-label="اتصال"
-                          className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center"
-                        >
-                          <Phone className="w-4 h-4" />
-                        </a>
-                        {wa && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openDirectMessage(e)}
+                        title="مراسلة داخل الصفحة"
+                        aria-label="مراسلة الكهربائي"
+                        className="w-9 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <MessageSquare className="w-4 h-4" />
+                      </button>
+                      {e.phone && (
+                        <>
                           <a
-                            href={`https://wa.me/${wa}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="واتساب"
-                            aria-label="واتساب"
-                            className="w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center"
+                            href={`tel:${e.phone}`}
+                            title="اتصال"
+                            aria-label="اتصال"
+                            className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center"
                           >
-                            <MessageCircle className="w-4 h-4" />
+                            <Phone className="w-4 h-4" />
                           </a>
-                        )}
-                      </div>
-                    )}
+                          {wa && (
+                            <a
+                              href={`https://wa.me/${wa}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="واتساب"
+                              aria-label="واتساب"
+                              className="w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                            </a>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -571,6 +943,87 @@ export const HomeownerToolsWorkspace: React.FC<HomeownerToolsWorkspaceProps> = (
           )}
         </div>
       </div>
+
+      {/* In-page Direct Electrician Messaging Modal */}
+      {dmTarget && (
+        <div
+          dir="rtl"
+          onClick={() => setDmTarget(null)}
+          className="fixed inset-0 z-[160] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleSendDirectMessage(e)}
+            className="w-full max-w-md bg-white dark:bg-[#121215] border border-indigo-200 dark:border-[#26262b] rounded-2xl p-4 space-y-3 shadow-2xl text-xs font-bold"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  مراسلة {dmTarget.displayName}
+                </h3>
+                <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  {dmTarget.governorate} · {Number(dmTarget.pointPrice || 0).toLocaleString()} د.ع/نقطة
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDmTarget(null)}
+                aria-label="إغلاق"
+                title="إغلاق"
+                className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-zinc-900 text-slate-700 dark:text-zinc-200 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {dmStatus && (
+              <div
+                className={`p-2.5 rounded-xl border text-xs font-extrabold ${
+                  dmStatus.ok
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-700/50 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-700/50 text-rose-700 dark:text-rose-200'
+                }`}
+              >
+                {dmStatus.text}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={dmName}
+                onChange={(e) => setDmName(e.target.value)}
+                placeholder="اسمك..."
+                className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white"
+              />
+              <input
+                type="tel"
+                value={dmPhone}
+                onChange={(e) => setDmPhone(e.target.value)}
+                placeholder="رقم هاتفك 077..."
+                className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] font-mono-tech text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <textarea
+              rows={4}
+              value={dmMessage}
+              onChange={(e) => setDmMessage(e.target.value)}
+              placeholder="اكتب رسالتك وتفاصيل الشغل..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#26262b] text-slate-900 dark:text-white leading-relaxed"
+            />
+
+            <button
+              type="submit"
+              disabled={dmBusy}
+              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {dmBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              <span>إرسال الرسالة مباشرة</span>
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

@@ -999,6 +999,8 @@ export const RealisticDeviceSvg: React.FC<RealisticDeviceSvgProps> = ({
     return null;
   };
 
+  const isMotorDevice = component.type === 'lp_36' || component.type === 'lp_37';
+
   return (
     <div
       className={`relative w-full h-full select-none transition-all duration-200 ${
@@ -1007,7 +1009,7 @@ export const RealisticDeviceSvg: React.FC<RealisticDeviceSvgProps> = ({
           : isRinging
           ? 'drop-shadow-[0_0_18px_rgba(239,68,68,0.95)] animate-pulse'
           : isRunningMotor
-          ? 'drop-shadow-[0_0_16px_rgba(52,211,153,0.85)]'
+          ? `drop-shadow-[0_0_16px_rgba(52,211,153,0.85)] ${isMotorDevice ? 'motor-vibrating' : ''}`
           : isActive
           ? 'drop-shadow-[0_0_12px_rgba(34,211,238,0.55)]'
           : 'drop-shadow-[0_6px_14px_rgba(15,23,42,0.32)]'
@@ -1028,8 +1030,20 @@ export const RealisticDeviceSvg: React.FC<RealisticDeviceSvgProps> = ({
       {isActive && component.type === 'lp_31' && (
         <div className="pointer-events-none absolute inset-[22%] rounded-xl bg-orange-500/35 blur-md animate-pulse" />
       )}
-      {/* Spinning halo on running fans (lp_28 / lp_29) & motors (lp_36 / lp_37) */}
-      {isRunningMotor && (
+      {/* Spinning rotor indicator for running fans (lp_28 / lp_29) & motors (lp_36 / lp_37) */}
+      {isRunningMotor && isMotorDevice && (
+        <div
+          className={`pointer-events-none absolute flex items-center justify-center ${
+            component.type === 'lp_36'
+              ? 'left-[72%] top-[34%] w-[20%] h-[32%]'
+              : 'left-[70%] top-[56%] w-[22%] h-[22%]'
+          }`}
+        >
+          <span className="w-full h-full rounded-full border-2 border-dashed border-emerald-400 bg-emerald-400/15 animate-spin" />
+          <span className="absolute w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_8px_#34d399]" />
+        </div>
+      )}
+      {isRunningMotor && !isMotorDevice && (
         <div className="pointer-events-none absolute inset-[20%] rounded-full border-2 border-dashed border-emerald-400/80 animate-spin" />
       )}
 

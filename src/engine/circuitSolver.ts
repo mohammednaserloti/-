@@ -1,4 +1,5 @@
 import { COMPONENT_CATALOG } from '../data/componentCatalog';
+import { HOME_DEVICE_TERMINALS } from '../data/homeTerminalMap';
 import {
   FaultDiagnostic,
   LampSimState,
@@ -114,11 +115,18 @@ export function solveCircuit(
   } => {
     const uf = new UnionFind();
 
-    // Register all terminals
+    // Register all terminals (including measured photo-device terminals)
     for (const c of components) {
       const def = COMPONENT_CATALOG[c.type];
-      if (!def) continue;
-      for (const t of def.terminals) uf.add(termKey(c.id, t.id));
+      if (def) {
+        for (const t of def.terminals) uf.add(termKey(c.id, t.id));
+      }
+      if (c.catalogId) {
+        const pins = HOME_DEVICE_TERMINALS[c.catalogId];
+        if (pins) {
+          for (const p of pins) uf.add(termKey(c.id, p.id));
+        }
+      }
     }
 
     // Connect wires
@@ -130,6 +138,249 @@ export function solveCircuit(
     for (const c of components) {
       const st = c.state;
       const closed = st.closed !== false && !st.tripped && !st.blown;
+
+      // Internal conductive paths for photo-simulated catalog devices
+      if (c.catalogId && HOME_DEVICE_TERMINALS[c.catalogId]) {
+        switch (c.catalogId) {
+          case 'mcb-1pn-slim':
+            if (closed) {
+              pair(uf, c.id, 'L_in', 'L_out');
+              pair(uf, c.id, 'N_in', 'N_out');
+            }
+            continue;
+          case 'mcb-3p':
+            if (closed) {
+              pair(uf, c.id, 'L1', 'T1');
+              pair(uf, c.id, 'L2', 'T2');
+              pair(uf, c.id, 'L3', 'T3');
+            }
+            continue;
+          case 'mcb-breaker-4p':
+            if (closed) {
+              pair(uf, c.id, 'L1', 'T1');
+              pair(uf, c.id, 'L2', 'T2');
+              pair(uf, c.id, 'L3', 'T3');
+              pair(uf, c.id, 'N', 'N_out');
+            }
+            continue;
+          case 'rccb-4p-blue':
+            if (closed) {
+              pair(uf, c.id, '1', '2');
+              pair(uf, c.id, '3', '4');
+              pair(uf, c.id, '5', '6');
+              pair(uf, c.id, 'N_in', 'N_out');
+            }
+            continue;
+          case 'voltage-protector-3p':
+            if (closed) {
+              pair(uf, c.id, 'L1_in', 'L1_out');
+              pair(uf, c.id, 'L2_in', 'L2_out');
+              pair(uf, c.id, 'L3_in', 'L3_out');
+              pair(uf, c.id, 'N_in', 'N_out');
+            }
+            continue;
+          case 'dc-battery-mccb-125a':
+            if (closed) {
+              pair(uf, c.id, '+_in', '+_out');
+              pair(uf, c.id, '-_in', '-_out');
+            }
+            continue;
+          case 'dc-fuse-holder-2p':
+            if (closed) {
+              pair(uf, c.id, '1', '2');
+              pair(uf, c.id, '3', '4');
+            }
+            continue;
+          case 'dc-isolator-switch-pv':
+            if (closed) {
+              pair(uf, c.id, 'PV+1', 'PV+2');
+              pair(uf, c.id, 'PV-3', 'PV-4');
+            }
+            continue;
+          case 'auto-0-man-switch':
+            if (closed) {
+              pair(uf, c.id, '1', '2');
+              pair(uf, c.id, '3', '4');
+              pair(uf, c.id, '5', '6');
+            }
+            continue;
+          case 'iraq-auto-changeover-digital':
+            if (closed) {
+              pair(uf, c.id, 'L1_in', 'L_out');
+              pair(uf, c.id, 'N1_in', 'N_out');
+            }
+            continue;
+          case 'generator-ats-4p':
+            if (closed) {
+              pair(uf, c.id, 'A-L1', 'L1');
+              pair(uf, c.id, 'A-L2', 'L2');
+              pair(uf, c.id, 'A-L3', 'L3');
+              pair(uf, c.id, 'A-N', 'N');
+            }
+            continue;
+          case 'modular-contactor-2p':
+            if (energizedCoils[c.id] || st.closed === true) {
+              pair(uf, c.id, '1', '2');
+              pair(uf, c.id, '3', '4');
+            }
+            continue;
+          case 'impulse-relay-230v':
+            if (energizedCoils[c.id] || st.closed === true) {
+              pair(uf, c.id, '1', '2');
+            }
+            continue;
+          case 'intermediate-switch':
+            if (st.closed !== false) {
+              pair(uf, c.id, 'L1', 'L3');
+              pair(uf, c.id, 'L2', 'L4');
+            } else {
+              pair(uf, c.id, 'L1', 'L4');
+              pair(uf, c.id, 'L2', 'L3');
+            }
+            continue;
+          case 'din-start-stop-button':
+            pair(uf, c.id, '11', '12');
+            if (st.pressed) pair(uf, c.id, '13', '14');
+            continue;
+          case 'room-thermostat':
+            if (closed) {
+              pair(uf, c.id, 'L', 'LOAD_L');
+              pair(uf, c.id, 'N', 'LOAD_N');
+            }
+            continue;
+          case 'wifi-touch-switch-2g':
+            if (closed || st.gangs?.[0]) pair(uf, c.id, 'L', 'L1');
+            if (st.gangs?.[1]) pair(uf, c.id, 'L', 'L2');
+            continue;
+          case 'emergency-stop-button':
+            if (!st.tripped) pair(uf, c.id, 'NC1', 'NC2');
+            continue;
+
+          // ── Batch 3 devices ──
+          case 'mcb-breaker-1p':
+          case 'fuse-holder-1p':
+            if (closed) pair(uf, c.id, 'L_in', 'L_out');
+            continue;
+          case 'dc-mcb-breaker-2p':
+            if (closed) {
+              pair(uf, c.id, '1', '2');
+              pair(uf, c.id, '3', '4');
+            }
+            continue;
+          case 'mccb-breaker-3p-100a':
+            if (closed) {
+              pair(uf, c.id, 'L1', 'T1');
+              pair(uf, c.id, 'L2', 'T2');
+              pair(uf, c.id, 'L3', 'T3');
+            }
+            continue;
+          case 'rccb-breaker-2p':
+          case 'rcbo-breaker-2p':
+          case 'voltage-protector-2p':
+          case 'delay-timer-guard':
+            if (closed) {
+              pair(uf, c.id, 'L_in', 'L_out');
+              pair(uf, c.id, 'N_in', 'N_out');
+            }
+            continue;
+          case 'isolator-switch-2p':
+            if (closed) {
+              pair(uf, c.id, 'L_in', 'T1');
+              pair(uf, c.id, 'N_in', 'T2');
+            }
+            continue;
+          case 'din-terminal-blocks':
+            pair(uf, c.id, 'L1_in', 'L1_out');
+            pair(uf, c.id, 'L2_in', 'L2_out');
+            pair(uf, c.id, 'N1_in', 'N1_out');
+            pair(uf, c.id, 'N2_in', 'N2_out');
+            pair(uf, c.id, 'PE1_in', 'PE1_out');
+            pair(uf, c.id, 'PE2_in', 'PE2_out');
+            continue;
+          case 'thermal-overload-relay':
+            pair(uf, c.id, 'L1', 'T1');
+            pair(uf, c.id, 'L2', 'T2');
+            pair(uf, c.id, 'L3', 'T3');
+            if (!st.tripped) pair(uf, c.id, '95', '96');
+            else pair(uf, c.id, '95', '98');
+            continue;
+          case 'ac-contactor-3p':
+            if (energizedCoils[c.id] || st.closed === true) {
+              pair(uf, c.id, 'L1', 'T1');
+              pair(uf, c.id, 'L2', 'T2');
+              pair(uf, c.id, 'L3', 'T3');
+              pair(uf, c.id, '13', '14');
+            }
+            continue;
+          case 'manual-changeover-switch': {
+            const p = st.selectorPos ?? (closed ? 0 : 1);
+            if (p === 0) {
+              pair(uf, c.id, 'L1', 'LOAD_L');
+              pair(uf, c.id, 'N1', 'LOAD_N');
+            } else if (p === 2) {
+              pair(uf, c.id, 'L2', 'LOAD_L');
+              pair(uf, c.id, 'N2', 'LOAD_N');
+            }
+            continue;
+          }
+          case 'ats-changeover-2p': {
+            const p = st.selectorPos ?? (closed ? 0 : 1);
+            if (p === 0) {
+              pair(uf, c.id, 'A_L', 'LOAD_L');
+              pair(uf, c.id, 'A_N', 'LOAD_N');
+            } else if (p === 2) {
+              pair(uf, c.id, 'B_L', 'LOAD_L');
+              pair(uf, c.id, 'B_N', 'LOAD_N');
+            }
+            continue;
+          }
+          case 'energy-meter-1p':
+            pair(uf, c.id, 'L_in', 'L_out');
+            pair(uf, c.id, 'N_in', 'N_out');
+            continue;
+          case 'energy-meter-3p-din':
+            pair(uf, c.id, '1', '2');
+            pair(uf, c.id, '3', '4');
+            pair(uf, c.id, '5', '6');
+            continue;
+          case 'single-switch-1g':
+          case 'bell-push-switch':
+            if (closed || st.pressed) pair(uf, c.id, 'COM', 'L1');
+            continue;
+          case 'two-way-switch':
+            pair(uf, c.id, 'COM', closed ? 'L2' : 'L1');
+            continue;
+          case 'double-switch-2g':
+            if (st.gangs?.[0] ?? closed) pair(uf, c.id, 'COM1', 'L1_A');
+            else pair(uf, c.id, 'COM1', 'L2_A');
+            if (st.gangs?.[1]) pair(uf, c.id, 'COM2', 'L1_B');
+            else pair(uf, c.id, 'COM2', 'L2_B');
+            continue;
+          case 'triple-switch-3g':
+            pair(uf, c.id, 'COM1', st.gangs?.[0] ? '1_2' : '1_1');
+            pair(uf, c.id, 'COM2', st.gangs?.[1] ? '2_2' : '2_1');
+            pair(uf, c.id, 'COM3', st.gangs?.[2] ? '3_2' : '3_1');
+            continue;
+          case 'dp-heater-switch-45a':
+            if (closed) {
+              pair(uf, c.id, 'L_in', 'L_out');
+              pair(uf, c.id, 'N_in', 'N_out');
+            }
+            continue;
+          case 'dimmer-switch':
+            if (closed) pair(uf, c.id, 'L_in', 'LOAD');
+            continue;
+          case 'fan-regulator':
+            if (closed || (st.fanSpeed ?? 0) > 0) pair(uf, c.id, 'L_in', 'FAN_OUT');
+            continue;
+          case 'pir-motion-sensor-230v':
+          case 'photocell-sensor-230v':
+            if (closed) pair(uf, c.id, 'L', 'LOAD');
+            continue;
+          default:
+            continue;
+        }
+      }
 
       switch (c.type) {
         // Breakers & RCDs & RCBOs & Fuse
@@ -451,10 +702,20 @@ export function solveCircuit(
     const netPotentials: Record<string, Potential[]> = {};
     for (const c of components) {
       const def = COMPONENT_CATALOG[c.type];
-      if (!def) continue;
-      for (const t of def.terminals) {
-        const k = termKey(c.id, t.id);
-        netPotentials[k] = rootPots.get(uf.find(k)) ?? [];
+      if (def) {
+        for (const t of def.terminals) {
+          const k = termKey(c.id, t.id);
+          netPotentials[k] = rootPots.get(uf.find(k)) ?? [];
+        }
+      }
+      if (c.catalogId) {
+        const pins = HOME_DEVICE_TERMINALS[c.catalogId];
+        if (pins) {
+          for (const p of pins) {
+            const k = termKey(c.id, p.id);
+            netPotentials[k] = rootPots.get(uf.find(k)) ?? [];
+          }
+        }
       }
     }
     return { netPotentials, uf };
@@ -490,6 +751,25 @@ export function solveCircuit(
       const n = pass.netPotentials[termKey(c.id, 'N')];
       if (hasPhase(l) && hasNeutral(n)) energizedCoils[c.id] = true;
     }
+
+    // Photo-simulated coil devices
+    if (
+      c.catalogId === 'modular-contactor-2p' ||
+      c.catalogId === 'impulse-relay-230v' ||
+      c.catalogId === 'ac-contactor-3p'
+    ) {
+      const a1 = pass.netPotentials[termKey(c.id, 'A1')];
+      const a2 = pass.netPotentials[termKey(c.id, 'A2')];
+      if ((hasPhase(a1) && hasNeutral(a2)) || (hasPhase(a2) && hasNeutral(a1))) {
+        energizedCoils[c.id] = true;
+      }
+    } else if (c.catalogId === 'relay-socket-8pin') {
+      const a1 = pass.netPotentials[termKey(c.id, '13')];
+      const a2 = pass.netPotentials[termKey(c.id, '14')];
+      if ((hasPhase(a1) && hasNeutral(a2)) || (hasPhase(a2) && hasNeutral(a1))) {
+        energizedCoils[c.id] = true;
+      }
+    }
   }
 
   // Pass 2: re-solve with energized coils closed
@@ -505,7 +785,89 @@ export function solveCircuit(
   const motorStates: Record<string, MotorSimState> = {};
   let totalPowerWatts = 0;
 
+  const protectorStates: SimulationResult['protectorStates'] = {};
+
   for (const c of components) {
+    // Photo-simulated catalog devices: strictly powered only when live voltage actually reaches their terminals
+    if (c.catalogId && HOME_DEVICE_TERMINALS[c.catalogId]) {
+      const pins = HOME_DEVICE_TERMINALS[c.catalogId];
+      const allPots: Potential[] = [];
+      for (const p of pins) {
+        const list = netPotentials[termKey(c.id, p.id)];
+        if (list) allPots.push(...list);
+      }
+      const anyPhase = hasPhase(allPots);
+      const anyNeutral = hasNeutral(allPots);
+      const distinctPhases = getDistinctPhases(allPots);
+      const isThreePhaseDevice =
+        c.catalogId === 'voltage-protector-3p' ||
+        c.catalogId === 'voltage-monitoring-relay-3p' ||
+        c.catalogId === 'iraq-energy-meter-3p-wall' ||
+        c.catalogId === 'energy-meter-3p-din' ||
+        c.catalogId === 'phase-sequence-relay' ||
+        c.catalogId === 'generator-ats-4p';
+      const powered = isThreePhaseDevice
+        ? (anyPhase && anyNeutral) || distinctPhases.size >= 2
+        : anyPhase && anyNeutral;
+
+      const vApplied = powered ? (isThreePhaseDevice && distinctPhases.size >= 2 ? 400 : 230) : 0;
+
+      if (
+        c.catalogId === 'led-bulb-lamp' ||
+        c.catalogId === 'pilot-lamp-red-l1' ||
+        c.catalogId === 'pilot-lamp-yellow-l2' ||
+        c.catalogId === 'pilot-lamp-green-l3'
+      ) {
+        lampStates[c.id] = { lit: powered, voltageApplied: vApplied, currentAmps: powered ? 0.05 : 0 };
+        if (powered) totalPowerWatts += 12;
+      } else if (c.catalogId === 'din-buzzer-230v' || c.catalogId === 'electric-doorbell') {
+        buzzerStates[c.id] = { ringing: powered, voltageApplied: vApplied };
+        if (powered) totalPowerWatts += 10;
+      } else if (
+        c.catalogId === 'voltage-protector-3p' ||
+        c.catalogId === 'voltage-protector-2p' ||
+        c.catalogId === 'voltage-monitoring-relay-3p' ||
+        c.catalogId === 'voltage-monitoring-relay-1p' ||
+        c.catalogId === 'phase-sequence-relay' ||
+        c.catalogId === 'delay-timer-guard' ||
+        c.catalogId === 'iraq-auto-changeover-digital'
+      ) {
+        protectorStates[c.id] = {
+          active: powered,
+          measuredVoltage: vApplied,
+          cutoffReason: powered ? 'ok' : 'no_supply',
+        };
+        meterStates[c.id] = { powered, voltageApplied: vApplied, currentAmps: 0 };
+      } else if (
+        c.catalogId === 'ceiling-fan-unit' ||
+        c.catalogId === 'exhaust-fan-vent' ||
+        c.catalogId === 'water-pump-motor' ||
+        c.catalogId === 'washing-machine-front' ||
+        c.catalogId === 'evaporative-air-cooler'
+      ) {
+        motorStates[c.id] = {
+          running: powered,
+          direction: powered ? 'cw' : 'stopped',
+          connectionMode: powered ? 'single' : 'idle',
+          currentAmps: powered ? 1.2 : 0,
+          voltageApplied: vApplied,
+          overloaded: false,
+          phaseLoss: false,
+        };
+        if (powered) totalPowerWatts += 250;
+      } else if (
+        c.catalogId === 'usb-socket-13a' ||
+        c.catalogId === 'din-rail-socket-16a' ||
+        c.catalogId === 'socket-13a' ||
+        c.catalogId === 'double-socket-13a'
+      ) {
+        socketStates[c.id] = { powered, voltageApplied: vApplied, currentAmps: 0 };
+      } else {
+        meterStates[c.id] = { powered, voltageApplied: vApplied, currentAmps: 0 };
+      }
+      continue;
+    }
+
     if (c.type === 'lp_35') {
       const l = netPotentials[termKey(c.id, 'L')];
       const n = netPotentials[termKey(c.id, 'N')];
@@ -640,7 +1002,7 @@ export function solveCircuit(
     socketStates,
     indSocketStates: {},
     meterStates,
-    protectorStates: {},
+    protectorStates,
     phaseRelayStates,
     motorStates,
     faults,

@@ -38,6 +38,11 @@ async function postJson<T>(path: string, body: Record<string, unknown>): Promise
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
+    if (res.status === 404) {
+      throw new Error(
+        'الخادم المرفوع قديم ولا يحتوي خدمة الربط بعد — أعد نشر النسخة الجديدة (Publish) لتفعيل الربط برمز الدعوة من السيرفر.'
+      );
+    }
     throw new Error(data.error || `تعذر إكمال الطلب (${res.status})`);
   }
   return data;

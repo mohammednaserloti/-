@@ -1216,7 +1216,7 @@ export const FaultsWorkspace: React.FC<FaultsWorkspaceProps> = ({
   return (
     <div
       className="flex-1 min-h-0 flex flex-col bg-[#f4f6fa] dark:bg-[#000000] text-slate-900 dark:text-zinc-100 overflow-hidden transition-colors duration-300"
-      style={{ fontFamily: "'Cairo', sans-serif" }}
+      style={{ fontFamily: 'var(--font-sans)' }}
       dir="rtl"
     >
       {/* Top minimalist header + AI Search + Role-aware Home Memory tab */}

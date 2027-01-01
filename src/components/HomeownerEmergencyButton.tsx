@@ -68,7 +68,7 @@ export const HomeownerEmergencyButton: React.FC<HomeownerEmergencyButtonProps> =
         onClick={() => setOpen(true)}
         title="طوارئ كهربائية"
         aria-label="طوارئ كهربائية"
-        className="print:hidden fixed bottom-20 left-3 z-[90] w-12 h-12 rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shadow-[0_8px_24px_rgba(220,38,38,0.5)] border-2 border-white/80 flex items-center justify-center cursor-pointer transition-transform"
+        className="print:hidden fixed bottom-20 right-3 z-[90] w-12 h-12 rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shadow-[0_8px_24px_rgba(220,38,38,0.5)] border-2 border-white/80 flex items-center justify-center cursor-pointer transition-transform"
       >
         <Siren className="w-5 h-5" />
       </button>

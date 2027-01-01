@@ -453,11 +453,11 @@ function buildDebtLedgerPdf(
 
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'right';
-    ctx.font = 'bold 32px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 32px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(`سجل الديون والحسابات — ${getPdfOwnerHeaderLine()}`, PAGE_W - MARGIN_X, 54);
 
     ctx.fillStyle = '#dbeafe';
-    ctx.font = '20px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = '20px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(
       `التاريخ: ${today}   |   التصفية: ${filterLabel}   |   عدد القيود: ${entries.length}`,
       PAGE_W - MARGIN_X,
@@ -504,10 +504,10 @@ function buildDebtLedgerPdf(
 
         ctx.fillStyle = c.color;
         ctx.textAlign = 'right';
-        ctx.font = 'bold 18px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = 'bold 18px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText(c.title, bx + boxW - 18, yCursor + 34);
 
-        ctx.font = 'bold 26px IBM Plex Mono, Cairo, Tahoma, Arial';
+        ctx.font = 'bold 26px IBM Plex Mono, Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText(c.val, bx + boxW - 18, yCursor + 74);
       });
 
@@ -522,7 +522,7 @@ function buildDebtLedgerPdf(
     ctx.strokeRect(MARGIN_X, yCursor, PAGE_W - MARGIN_X * 2, 48);
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 18px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 18px Noto Naskh Arabic, Tahoma, Arial';
     ctx.textAlign = 'right';
     ctx.fillText('#', PAGE_W - MARGIN_X - 14, yCursor + 30);
     ctx.fillText('النوع', PAGE_W - MARGIN_X - 58, yCursor + 30);
@@ -537,7 +537,7 @@ function buildDebtLedgerPdf(
     if (pageEntries.length === 0) {
       ctx.fillStyle = '#64748b';
       ctx.textAlign = 'center';
-      ctx.font = '22px Cairo, Readex Pro, Tahoma, Arial';
+      ctx.font = '22px Noto Naskh Arabic, Tahoma, Arial';
       ctx.fillText('لا توجد قيود مسجلة في هذه القائمة', PAGE_W / 2, yCursor + 80);
     } else {
       pageEntries.forEach((item, idx) => {
@@ -553,11 +553,11 @@ function buildDebtLedgerPdf(
 
         ctx.textAlign = 'right';
         ctx.fillStyle = '#334155';
-        ctx.font = 'bold 17px IBM Plex Mono, Cairo, Arial';
+        ctx.font = 'bold 17px IBM Plex Mono, Noto Naskh Arabic, Arial';
         ctx.fillText(String(startIdx + idx + 1), PAGE_W - MARGIN_X - 14, y + 34);
 
         ctx.fillStyle = item.direction === 'receivable' ? '#047857' : '#be123c';
-        ctx.font = 'bold 17px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = 'bold 17px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText(
           item.direction === 'receivable' ? 'لي' : 'عليّ',
           PAGE_W - MARGIN_X - 58,
@@ -565,11 +565,11 @@ function buildDebtLedgerPdf(
         );
 
         ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 18px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = 'bold 18px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText((item.personName || '').slice(0, 22), PAGE_W - MARGIN_X - 135, y + 34);
 
         ctx.fillStyle = '#475569';
-        ctx.font = '16px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = '16px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText(
           `${(item.projectOrReason || '').slice(0, 26)} · ${item.date}`,
           PAGE_W - MARGIN_X - 375,
@@ -577,7 +577,7 @@ function buildDebtLedgerPdf(
         );
 
         ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 17px IBM Plex Mono, Cairo, Arial';
+        ctx.font = 'bold 17px IBM Plex Mono, Noto Naskh Arabic, Arial';
         ctx.fillText(formatMoney(item.totalAmount), 485, y + 34);
 
         ctx.fillStyle = '#0f766e';
@@ -592,7 +592,7 @@ function buildDebtLedgerPdf(
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, PAGE_H - 64, PAGE_W, 64);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 19px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 19px Noto Naskh Arabic, Tahoma, Arial';
     ctx.textAlign = 'center';
     ctx.fillText(
       `${getBrandingFooterText()}   •   صفحة ${pageNum} من ${totalPages}`,
@@ -710,11 +710,11 @@ export function exportInventoryListToPdf(
 
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'right';
-    ctx.font = 'bold 30px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 30px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(title, PAGE_W - MARGIN_X, 52);
 
     ctx.fillStyle = '#dbeafe';
-    ctx.font = '19px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = '19px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(
       `${subtitle}   |   التاريخ: ${today}   |   عدد البنود: ${rows.length}`,
       PAGE_W - MARGIN_X,
@@ -731,7 +731,7 @@ export function exportInventoryListToPdf(
       ctx.strokeRect(MARGIN_X, yCursor, PAGE_W - MARGIN_X * 2, 58);
       ctx.fillStyle = '#1e3a8a';
       ctx.textAlign = 'right';
-      ctx.font = 'bold 21px Cairo, Readex Pro, Tahoma, Arial';
+      ctx.font = 'bold 21px Noto Naskh Arabic, Tahoma, Arial';
       ctx.fillText(summaryTotalText, PAGE_W - MARGIN_X - 20, yCursor + 36);
       yCursor += 76;
     }
@@ -743,7 +743,7 @@ export function exportInventoryListToPdf(
     ctx.strokeRect(MARGIN_X, yCursor, PAGE_W - MARGIN_X * 2, 46);
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 17px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 17px Noto Naskh Arabic, Tahoma, Arial';
     ctx.textAlign = 'right';
     ctx.fillText('#', PAGE_W - MARGIN_X - 14, yCursor + 29);
     ctx.fillText('المادة والمواصفات', PAGE_W - MARGIN_X - 58, yCursor + 29);
@@ -757,7 +757,7 @@ export function exportInventoryListToPdf(
     if (pageRows.length === 0) {
       ctx.fillStyle = '#64748b';
       ctx.textAlign = 'center';
-      ctx.font = '22px Cairo, Readex Pro, Tahoma, Arial';
+      ctx.font = '22px Noto Naskh Arabic, Tahoma, Arial';
       ctx.fillText('لا توجد مواد مسجلة في هذه القائمة', PAGE_W / 2, yCursor + 80);
     } else {
       pageRows.forEach((row, idx) => {
@@ -772,25 +772,25 @@ export function exportInventoryListToPdf(
 
         ctx.textAlign = 'right';
         ctx.fillStyle = '#334155';
-        ctx.font = 'bold 16px IBM Plex Mono, Cairo, Arial';
+        ctx.font = 'bold 16px IBM Plex Mono, Noto Naskh Arabic, Arial';
         ctx.fillText(String(startIdx + idx + 1), PAGE_W - MARGIN_X - 14, y + 32);
 
         ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 17px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = 'bold 17px Noto Naskh Arabic, Tahoma, Arial';
         const mainText = row.spec ? `${row.name} (${row.spec})` : row.name;
         ctx.fillText(mainText.slice(0, 38), PAGE_W - MARGIN_X - 58, y + 32);
 
         ctx.fillStyle = '#475569';
-        ctx.font = '15px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = '15px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText(row.categoryLabel.slice(0, 18), PAGE_W - MARGIN_X - 490, y + 32);
         ctx.fillText(row.supplierOrNote.slice(0, 22), PAGE_W - MARGIN_X - 690, y + 32);
 
         ctx.fillStyle = '#1d4ed8';
-        ctx.font = 'bold 17px IBM Plex Mono, Cairo, Arial';
+        ctx.font = 'bold 17px IBM Plex Mono, Noto Naskh Arabic, Arial';
         ctx.fillText(`${row.qty} ${row.unit}`, 290, y + 32);
 
         ctx.fillStyle = '#0f766e';
-        ctx.font = 'bold 15px IBM Plex Mono, Cairo, Arial';
+        ctx.font = 'bold 15px IBM Plex Mono, Noto Naskh Arabic, Arial';
         ctx.fillText(row.priceText.slice(0, 16), 165, y + 32);
       });
     }
@@ -798,7 +798,7 @@ export function exportInventoryListToPdf(
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, PAGE_H - 64, PAGE_W, 64);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 19px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 19px Noto Naskh Arabic, Tahoma, Arial';
     ctx.textAlign = 'center';
     ctx.fillText(
       `${getBrandingFooterText()}   •   صفحة ${pageNum} من ${totalPages}`,
@@ -882,11 +882,11 @@ function buildReportRowsPdf(
 
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'right';
-    ctx.font = 'bold 30px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 30px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(title, PAGE_W - MARGIN_X, 52);
 
     ctx.fillStyle = '#dbeafe';
-    ctx.font = '19px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = '19px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(`${subtitle}   |   التاريخ: ${today}`, PAGE_W - MARGIN_X, 92);
 
     let yCursor = 146;
@@ -905,9 +905,9 @@ function buildReportRowsPdf(
         ctx.strokeRect(bx, yCursor, boxW, 88);
         ctx.fillStyle = pal.text;
         ctx.textAlign = 'right';
-        ctx.font = 'bold 17px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = 'bold 17px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText(card.label, bx + boxW - 18, yCursor + 32);
-        ctx.font = 'bold 24px IBM Plex Mono, Cairo, Arial';
+        ctx.font = 'bold 24px IBM Plex Mono, Noto Naskh Arabic, Arial';
         ctx.fillText(card.value, bx + boxW - 18, yCursor + 68);
       });
       yCursor += 112;
@@ -920,7 +920,7 @@ function buildReportRowsPdf(
     ctx.strokeRect(MARGIN_X, yCursor, PAGE_W - MARGIN_X * 2, 46);
     ctx.fillStyle = '#0f172a';
     ctx.textAlign = 'right';
-    ctx.font = 'bold 18px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 18px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText('#', PAGE_W - MARGIN_X - 14, yCursor + 30);
     ctx.fillText('البند', PAGE_W - MARGIN_X - 60, yCursor + 30);
     ctx.fillText('التفاصيل', PAGE_W - MARGIN_X - 490, yCursor + 30);
@@ -930,7 +930,7 @@ function buildReportRowsPdf(
     if (pageRows.length === 0) {
       ctx.fillStyle = '#64748b';
       ctx.textAlign = 'center';
-      ctx.font = '22px Cairo, Readex Pro, Tahoma, Arial';
+      ctx.font = '22px Noto Naskh Arabic, Tahoma, Arial';
       ctx.fillText('لا توجد بنود مسجلة', PAGE_W / 2, yCursor + 80);
     } else {
       pageRows.forEach((row, idx) => {
@@ -945,19 +945,19 @@ function buildReportRowsPdf(
 
         ctx.textAlign = 'right';
         ctx.fillStyle = '#334155';
-        ctx.font = 'bold 16px IBM Plex Mono, Cairo, Arial';
+        ctx.font = 'bold 16px IBM Plex Mono, Noto Naskh Arabic, Arial';
         ctx.fillText(String(startIdx + idx + 1), PAGE_W - MARGIN_X - 14, y + 34);
 
         ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 18px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = 'bold 18px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText((row.label || '').slice(0, 34), PAGE_W - MARGIN_X - 60, y + 34);
 
         ctx.fillStyle = '#475569';
-        ctx.font = '16px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = '16px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText((row.detail || row.extra || '').slice(0, 34), PAGE_W - MARGIN_X - 490, y + 34);
 
         ctx.fillStyle = '#1d4ed8';
-        ctx.font = 'bold 17px IBM Plex Mono, Cairo, Arial';
+        ctx.font = 'bold 17px IBM Plex Mono, Noto Naskh Arabic, Arial';
         ctx.fillText((row.value || '').slice(0, 22), 250, y + 34);
       });
     }
@@ -965,7 +965,7 @@ function buildReportRowsPdf(
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, PAGE_H - 64, PAGE_W, 64);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 19px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 19px Noto Naskh Arabic, Tahoma, Arial';
     ctx.textAlign = 'center';
     ctx.fillText(
       `${getBrandingFooterText()}   •   صفحة ${pageNum} من ${totalPages}`,

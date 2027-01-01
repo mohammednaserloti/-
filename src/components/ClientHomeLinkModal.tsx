@@ -345,8 +345,16 @@ export const ClientHomeLinkModal: React.FC<ClientHomeLinkModalProps> = ({
         </div>
 
         {errorMsg && (
-          <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-700/50 text-xs font-bold text-rose-700 dark:text-rose-200">
-            {errorMsg}
+          <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-700/50 text-xs font-bold text-rose-700 dark:text-rose-200 flex items-center justify-between gap-2">
+            <span className="leading-relaxed">{errorMsg}</span>
+            <button
+              type="button"
+              disabled={generating}
+              onClick={() => void handleGenerateInvite()}
+              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-[11px] font-extrabold shrink-0 cursor-pointer"
+            >
+              إعادة المحاولة
+            </button>
           </div>
         )}
 
@@ -358,16 +366,18 @@ export const ClientHomeLinkModal: React.FC<ClientHomeLinkModalProps> = ({
               <span>رمز الدعوة (صالح 48 ساعة · مرة واحدة)</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={generating}
-                onClick={() => void handleGenerateInvite()}
-                title="إنشاء رمز دعوة جديد"
-                aria-label="إنشاء رمز دعوة جديد"
-                className="w-9 h-9 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white flex items-center justify-center cursor-pointer"
-              >
-                {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              </button>
+              {inviteCode && (
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void handleGenerateInvite()}
+                  title="إنشاء رمز دعوة جديد"
+                  aria-label="إنشاء رمز دعوة جديد"
+                  className="w-9 h-9 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white flex items-center justify-center cursor-pointer"
+                >
+                  {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                </button>
+              )}
               {linkState?.status === 'linked' && (
                 <button
                   type="button"
@@ -383,7 +393,27 @@ export const ClientHomeLinkModal: React.FC<ClientHomeLinkModalProps> = ({
             </div>
           </div>
 
-          {inviteCode && (
+          {!inviteCode ? (
+            <div className="rounded-xl border border-dashed border-cyan-300 dark:border-cyan-800/70 bg-white/80 dark:bg-[#121215] p-4 flex flex-col items-center text-center gap-2.5">
+              <div className="w-11 h-11 rounded-2xl bg-cyan-600/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
+                <QrCode className="w-5 h-5" />
+              </div>
+              <p className="text-[11.5px] font-bold text-slate-600 dark:text-zinc-300 leading-relaxed">
+                {linkState?.status === 'linked'
+                  ? 'يمكنك إنشاء رمز دعوة جديد إذا رغبت بإعادة الربط.'
+                  : 'اضغط الزر أدناه لإنشاء رمز دعوة مكوّن من 6 خانات مع باركود (QR) يرسله الزبون في «ملف بيتي».'}
+              </p>
+              <button
+                type="button"
+                disabled={generating}
+                onClick={() => void handleGenerateInvite()}
+                className="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-2 cursor-pointer shadow-xs"
+              >
+                {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                <span>إنشاء رمز دعوة + QR</span>
+              </button>
+            </div>
+          ) : (
             <div className="flex flex-col sm:flex-row items-center gap-3 pt-1">
               {qrDataUrl && (
                 <img

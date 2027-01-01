@@ -198,6 +198,7 @@ service cloud.firestore {
         && incoming().displayName.size() <= 80
         && incoming().isVerified == false
         && incoming().ratingCount == 0
+        && (isAdmin() || !('subscriptionActive' in incoming()) || incoming().subscriptionActive == false)
         && (isAdmin() || !('photoModerationStatus' in incoming()) || incoming().photoModerationStatus in ['none', 'pending']);
 
       allow update: if isAdmin() || (
@@ -245,12 +246,15 @@ service cloud.firestore {
         && incoming().title.size() <= 120
         && incoming().priceIqd is number
         && incoming().priceIqd >= 0
+        && (isAdmin() || !('subscriptionActive' in incoming()) || incoming().subscriptionActive == false)
         && (isAdmin() || !('photoModerationStatus' in incoming()) || incoming().photoModerationStatus in ['none', 'pending']);
 
       allow update: if isAdmin() || (
         isSignedIn()
         && existing().ownerUid == request.auth.uid
         && incoming().ownerUid == existing().ownerUid
+        && (!('subscriptionActive' in incoming()) || incoming().subscriptionActive == existing().subscriptionActive)
+        && (!('subscriptionExpiresAt' in incoming()) || incoming().subscriptionExpiresAt == existing().subscriptionExpiresAt)
         && (
           !('photoModerationStatus' in incoming()) ||
           incoming().photoModerationStatus in ['none', 'pending'] ||
@@ -530,6 +534,68 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/links/$(linkId)).data.homeownerUid == request.auth.uid
           && existing().homeownerUid == request.auth.uid;
       }
+    }
+
+    // Manual SuperKey QR Subscriptions
+    function isValidSubscriptionPlan(data, planId) {
+      return data.keys().hasAll(['id', 'nameAr', 'targetRole', 'priceIqd', 'durationDays', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'nameAr', 'targetRole', 'priceIqd', 'durationDays', 'featuresAr', 'active', 'sortOrder', 'updatedAt'])
+        && data.id is string
+        && data.id == planId
+        && isValidId(planId)
+        && data.nameAr is string
+        && data.nameAr.size() >= 1
+        && data.nameAr.size() <= 80
+        && data.targetRole in ['electrician', 'company']
+        && data.priceIqd is number
+        && data.priceIqd >= 0
+        && data.priceIqd <= 50000000
+        && data.durationDays is number
+        && data.durationDays >= 1
+        && data.durationDays <= 3650
+        && data.active is bool
+        && (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000))
+        && (!('featuresAr' in data) || (data.featuresAr is list && data.featuresAr.size() <= 12 && (data.featuresAr.size() == 0 || data.featuresAr[0] is string)))
+        && data.updatedAt is number;
+    }
+
+    match /subscriptionPlans/{planId} {
+      allow get: if isValidId(planId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(planId) && isValidSubscriptionPlan(incoming(), planId);
+      allow delete: if isAdmin() && isValidId(planId);
+    }
+
+    match /subscriptions/{userId} {
+      allow get: if (isVerifiedOwner(userId) && isValidId(userId)) || isAdmin();
+      allow list: if isAdmin();
+      // Written exclusively by server Admin SDK after verified payment approval or trial.
+      allow create, update, delete: if false;
+    }
+
+    match /subscription_orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      // All creates/updates/status changes occur exclusively via server endpoints (orderNumber generation, anti-fraud lock, admin audit).
+      allow create, update, delete: if false;
+    }
+
+    match /subscription_receipts/{orderId} {
+      // Receipts are strictly private to the order owner and verified admins.
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /used_transaction_refs/{refKey} {
+      // Server-only anti-fraud uniqueness lock for SuperKey transaction numbers.
+      allow read, write: if false;
+    }
+
+    match /subscription_audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
     }
   }
 }

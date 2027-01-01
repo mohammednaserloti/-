@@ -214,17 +214,89 @@ export interface ContentReport {
   createdAt: number;
 }
 
+export type PaymentProviderId = 'manual_superkey_qr' | 'qicard_api';
+
+export type SubscriptionOrderStatus =
+  | 'awaiting_payment'
+  | 'pending_review'
+  | 'correction_needed'
+  | 'approved'
+  | 'rejected';
+
+export interface SubscriptionPlanConfig {
+  id: string;
+  nameAr: string;
+  targetRole: 'electrician' | 'company';
+  priceIqd: number;
+  durationDays: number;
+  featuresAr: string[];
+  active: boolean;
+  sortOrder: number;
+  updatedAt: number;
+}
+
+export interface MerchantPaymentSettings {
+  providerId: PaymentProviderId;
+  merchantName: string;
+  merchantQrDataUrl: string;
+  merchantNoteAr: string;
+  updatedAt: number;
+  updatedByEmail?: string;
+}
+
+export interface SubscriptionOrder {
+  id: string;
+  orderNumber: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  role: 'electrician' | 'company';
+  planId: string;
+  planNameAr: string;
+  amountIqd: number;
+  durationDays: number;
+  provider: PaymentProviderId;
+  status: SubscriptionOrderStatus;
+  transactionRef?: string;
+  hasReceipt: boolean;
+  rejectionReason?: string;
+  correctionNote?: string;
+  submittedAt?: number;
+  reviewedAt?: number;
+  reviewedByUid?: string;
+  reviewedByEmail?: string;
+  activatedStartAt?: number;
+  activatedEndAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SubscriptionAuditLogItem {
+  id: string;
+  orderId?: string;
+  orderNumber?: string;
+  targetUid?: string;
+  action: string;
+  actorUid: string;
+  actorEmail: string;
+  note?: string;
+  createdAt: number;
+}
+
 export interface SubscriptionRecord {
   uid: string;
   email: string;
   displayName: string;
   role: UserRole;
-  planId: 'electrician_trial' | 'electrician_pro' | 'company_monthly';
+  planId: string;
+  planNameAr?: string;
   status: 'none' | 'trial' | 'active' | 'expired' | 'pending_review';
   startedAt: number;
   expiresAt: number;
   trialUsed: boolean;
-  provider: 'qicard' | 'manual' | 'trial';
+  provider: PaymentProviderId | 'manual' | 'trial';
+  lastOrderId?: string;
+  lastOrderNumber?: string;
   lastTransactionId?: string;
   updatedAt: number;
 }

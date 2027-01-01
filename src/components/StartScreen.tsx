@@ -1621,7 +1621,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
                   <div className="space-y-2">
                     {activeBranch === 'residential'
-                      ? residentialExamples.map((ex) => (
+                      ? residentialExamples.length === 0
+                        ? (
+                            <div className="rounded-xl border border-dashed border-slate-200 dark:border-[#2d3541] bg-slate-50/70 dark:bg-[#0d0d10]/60 py-6 px-3 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
+                              لا توجد أمثلة جاهزة حالياً
+                            </div>
+                          )
+                        : residentialExamples.map((ex) => (
                           <button
                             key={ex.id}
                             type="button"

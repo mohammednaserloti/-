@@ -330,10 +330,10 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
     ctx.fillRect(0, 0, PAGE_W, 118);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'right';
-    ctx.font = 'bold 34px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 34px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(heading, PAGE_W - MARGIN_X, 56);
     ctx.fillStyle = '#dbeafe';
-    ctx.font = '20px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = '20px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(`عدد الملاحظات: ${notes.length}   |   التاريخ: ${today}   |   صفحة ${pageNum}`, PAGE_W - MARGIN_X, 94);
 
     return { canvas, ctx };
@@ -347,7 +347,7 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
     targetCtx.fillStyle = '#0f172a';
     targetCtx.fillRect(0, PAGE_H - 68, PAGE_W, 68);
     targetCtx.fillStyle = '#ffffff';
-    targetCtx.font = 'bold 20px Cairo, Readex Pro, Tahoma, Arial';
+    targetCtx.font = 'bold 20px Noto Naskh Arabic, Tahoma, Arial';
     targetCtx.textAlign = 'center';
     targetCtx.fillText(getBrandingFooterText(), PAGE_W / 2, PAGE_H - 26);
   };
@@ -363,13 +363,13 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
     const bodyLines: string[] = [];
     if (note.text.trim()) {
       note.text.split('\n').forEach((para) => {
-        ctx.font = '20px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = '20px Noto Naskh Arabic, Tahoma, Arial';
         bodyLines.push(...wrapCanvasText(ctx, para, MAX_W));
       });
     }
     if (note.type === 'checklist' && note.checklist?.length) {
       note.checklist.forEach((c) => {
-        ctx.font = '20px Cairo, Readex Pro, Tahoma, Arial';
+        ctx.font = '20px Noto Naskh Arabic, Tahoma, Arial';
         bodyLines.push(...wrapCanvasText(ctx, `${c.done ? '☑' : '☐'} ${c.text}`, MAX_W));
       });
     }
@@ -403,7 +403,7 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
     // Title
     ctx.textAlign = 'right';
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 24px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 24px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(
       `${note.pinned ? '📌 ' : ''}${note.title || NOTE_TYPE_LABELS[note.type]}`,
       PAGE_W - MARGIN_X - 22,
@@ -412,7 +412,7 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
 
     // Meta line
     ctx.fillStyle = '#475569';
-    ctx.font = '16px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = '16px Noto Naskh Arabic, Tahoma, Arial';
     const metaParts = [
       NOTE_TYPE_LABELS[note.type],
       NOTE_COLOR_META[note.color].label,
@@ -426,7 +426,7 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
 
     // Content lines
     ctx.fillStyle = '#1e293b';
-    ctx.font = '20px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = '20px Noto Naskh Arabic, Tahoma, Arial';
     let lineY = y + 102;
     for (const ln of bodyLines) {
       ctx.fillText(ln, PAGE_W - MARGIN_X - 22, lineY);
@@ -435,7 +435,7 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
 
     if (note.tags.length > 0) {
       ctx.fillStyle = '#2563eb';
-      ctx.font = 'bold 16px Cairo, Readex Pro, Tahoma, Arial';
+      ctx.font = 'bold 16px Noto Naskh Arabic, Tahoma, Arial';
       ctx.fillText(note.tags.join('  '), PAGE_W - MARGIN_X - 22, lineY + 8);
     }
 
@@ -445,7 +445,7 @@ export function exportNotesToPdf(notes: FieldNote[], heading = 'تقرير ال�
   if (notes.length === 0) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#64748b';
-    ctx.font = '26px Cairo, Readex Pro, Tahoma, Arial';
+    ctx.font = '26px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText('لا توجد ملاحظات مطابقة للتصدير', PAGE_W / 2, 340);
   }
 

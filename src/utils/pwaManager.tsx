@@ -16,7 +16,12 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import { registerSW } from 'virtual:pwa-register';
 
 export const APP_BUILD_NUMBER = Number(import.meta.env.VITE_APP_BUILD_NUMBER || 0);
-export const APP_VERSION = APP_BUILD_NUMBER > 0 ? `2.5.${APP_BUILD_NUMBER}` : '2.5.0';
+const ENV_VERSION_NAME = String(import.meta.env.VITE_APP_VERSION_NAME || '').trim();
+export const APP_VERSION = ENV_VERSION_NAME
+  ? ENV_VERSION_NAME.replace(/^v/i, '')
+  : APP_BUILD_NUMBER > 0
+  ? `2.5.${APP_BUILD_NUMBER}`
+  : '2.5.0';
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/mohammednaserloti/-/releases/latest';
 
 type UpdatePhase =
@@ -90,6 +95,7 @@ interface PWAState {
   statusMessage: string | null;
   apkUpdateUrl: string | null;
   apkLatestVersion: string | null;
+  apkFileName: string | null;
   installDismissed: boolean;
   bannerHidden: boolean;
 }
@@ -152,6 +158,7 @@ const state: PWAState = {
   statusMessage: null,
   apkUpdateUrl: null,
   apkLatestVersion: null,
+  apkFileName: null,
   installDismissed: (() => {
     try {
       return localStorage.getItem(DISMISS_INSTALL_KEY) === '1';
@@ -327,6 +334,7 @@ async function checkGitHubApkRelease(manual: boolean): Promise<void> {
         lastCheckedAt: nowStr,
         apkLatestVersion: tag,
         apkUpdateUrl: apkAsset.browser_download_url,
+        apkFileName: apkAsset.name || 'kahrabji-update.apk',
         ...(isNewAsset
           ? {
               canInstallPendingApk: false,
@@ -611,7 +619,7 @@ export async function applyInternalUpdate(): Promise<void> {
       try {
         const res = await InAppUpdater.downloadAndInstall({
           url: state.apkUpdateUrl,
-          fileName: 'warshat-alkahrabai.apk',
+          fileName: state.apkFileName || 'kahrabji-update.apk',
         });
         if (res.status === 'permission_needed') {
           awaitingInstallPermission = true;

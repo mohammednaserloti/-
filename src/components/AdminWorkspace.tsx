@@ -6,33 +6,27 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  DollarSign,
   Flag,
   Loader2,
   MessageCircle,
   Send,
   Shield,
-  Sparkles,
   Trash2,
-  Trophy,
   Users,
   X,
   XCircle,
 } from 'lucide-react';
 import {
   ContentReport,
-  DEFAULT_SUBSCRIPTION_PRICING,
   ElectricianProfile,
   FaultSubmission,
   IRAQI_GOVERNORATES,
   SubscriptionRecord,
 } from '../types/roles';
 import {
-  adminSaveSubscriptionPricingConfig,
   adminUpdateElectricianFlags,
   type ChallengeLeaderboardEntry,
   deleteSupportMessage,
-  getSubscriptionPricingConfig,
   listAllFaultSubmissionsForAdmin,
   listChallengeLeaderboard,
   listContentReportsForAdmin,
@@ -43,12 +37,8 @@ import {
   updateContentReportStatus,
   updateFaultSubmissionStatus,
 } from '../services/firestoreMarketplace';
-import { InlineCalcInput } from './InlineCalcInput';
-import {
-  adminFetchAllSubscriptions,
-  adminSaveServerSubscriptionPricing,
-  adminUpdateUserSubscription,
-} from '../services/paymentService';
+import { adminFetchAllSubscriptions } from '../services/paymentService';
+import { AdminSubscriptionsTab } from './AdminSubscriptionsTab';
 import {
   type BroadcastLogItem,
   type BroadcastPreviewResponse,
@@ -91,9 +81,6 @@ export const AdminWorkspace: React.FC = () => {
   const [electricians, setElectricians] = useState<ElectricianProfile[]>([]);
   const [leaderboard, setLeaderboard] = useState<ChallengeLeaderboardEntry[]>([]);
   const [subs, setSubs] = useState<SubscriptionRecord[]>([]);
-  const [priceElec, setPriceElec] = useState(String(DEFAULT_SUBSCRIPTION_PRICING.electrician_pro));
-  const [priceComp, setPriceComp] = useState(String(DEFAULT_SUBSCRIPTION_PRICING.company_monthly));
-  const [savingPrices, setSavingPrices] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Admin broadcast notification state
@@ -133,14 +120,13 @@ export const AdminWorkspace: React.FC = () => {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [fList, rList, mList, eList, sList, lbList, pricing] = await Promise.all([
+      const [fList, rList, mList, eList, sList, lbList] = await Promise.all([
         listAllFaultSubmissionsForAdmin().catch(() => []),
         listContentReportsForAdmin().catch(() => []),
         listSupportMessagesForAdmin().catch(() => []),
         listElectricianProfiles(80).catch(() => []),
         adminFetchAllSubscriptions().catch(() => []),
         listChallengeLeaderboard(20).catch(() => []),
-        getSubscriptionPricingConfig().catch(() => DEFAULT_SUBSCRIPTION_PRICING),
       ]);
       setFaults(fList);
       setReports(rList);
@@ -148,8 +134,6 @@ export const AdminWorkspace: React.FC = () => {
       setElectricians(eList);
       setSubs(sList);
       setLeaderboard(lbList);
-      setPriceElec(String(pricing.electrician_pro));
-      setPriceComp(String(pricing.company_monthly));
     } finally {
       setLoading(false);
     }
@@ -472,183 +456,12 @@ export const AdminWorkspace: React.FC = () => {
               ))
             )
           ) : tab === 'subscriptions' ? (
-            <div className="space-y-3">
-              {/* Editable Subscription Pricing */}
-              <div className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-3.5 space-y-2.5">
-                <div className="flex items-center gap-1.5 font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                  <DollarSign className="w-4 h-4 text-emerald-500" />
-                  <span>تعديل أسعار الاشتراك الشهري</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="space-y-1 text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                    <span>سعر اشتراك الكهربائي (د.ع)</span>
-                    <InlineCalcInput
-                      min={0}
-                      value={priceElec}
-                      onChangeValue={setPriceElec}
-                      inputClassName="rounded-xl bg-[#f4f8ff] dark:bg-[#000000] border border-blue-200 dark:border-[#26262b] pr-3 py-2 text-sm font-mono-tech font-extrabold text-slate-900 dark:text-white"
-                    />
-                  </label>
-                  <label className="space-y-1 text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                    <span>سعر اشتراك الشركات (د.ع)</span>
-                    <InlineCalcInput
-                      min={0}
-                      value={priceComp}
-                      onChangeValue={setPriceComp}
-                      inputClassName="rounded-xl bg-[#f4f8ff] dark:bg-[#000000] border border-blue-200 dark:border-[#26262b] pr-3 py-2 text-sm font-mono-tech font-extrabold text-slate-900 dark:text-white"
-                    />
-                  </label>
-                </div>
-                <button
-                  type="button"
-                  disabled={savingPrices}
-                  onClick={async () => {
-                    const elecVal = Math.max(0, Math.round(Number(priceElec) || 0));
-                    const compVal = Math.max(0, Math.round(Number(priceComp) || 0));
-                    setSavingPrices(true);
-                    try {
-                      await Promise.all([
-                        adminSaveSubscriptionPricingConfig({
-                          electrician_pro: elecVal,
-                          company_monthly: compVal,
-                        }),
-                        adminSaveServerSubscriptionPricing({
-                          electrician_pro: elecVal,
-                          company_monthly: compVal,
-                        }),
-                      ]);
-                      showMsg('تم تحديث أسعار الاشتراك بنجاح');
-                    } catch (err) {
-                      showMsg(err instanceof Error ? err.message : 'تعذر حفظ الأسعار');
-                    } finally {
-                      setSavingPrices(false);
-                    }
-                  }}
-                  className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  {savingPrices && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>حفظ الأسعار الجديدة</span>
-                </button>
-              </div>
-
-              {/* Challenge Top-3 Reward Grants */}
-              {leaderboard.length > 0 && (
-                <div className="bg-white dark:bg-[#121215] border border-amber-300/70 dark:border-amber-500/30 rounded-2xl p-3.5 space-y-2">
-                  <div className="flex items-center gap-1.5 font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                    <Trophy className="w-4 h-4 text-amber-500" />
-                    <span>جوائز أوائل تحدي الأسطى (منح الاشتراك المجاني)</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {leaderboard.slice(0, 3).map((entry, idx) => {
-                      const months = idx === 0 ? 2 : 1;
-                      return (
-                        <div
-                          key={entry.uid}
-                          className="flex items-center justify-between gap-2 rounded-xl bg-amber-50/70 dark:bg-[#000000] border border-amber-200/70 dark:border-[#26262b] p-2.5"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                              #{idx + 1} · {entry.displayName} ({entry.points} نقطة)
-                            </div>
-                            <div className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                              المكافأة: {months === 2 ? 'شهرين مجاناً' : 'شهر واحد مجاناً'}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const updated = await adminUpdateUserSubscription({
-                                  uid: entry.uid,
-                                  action: 'grant_months',
-                                  months,
-                                });
-                                await adminUpdateElectricianFlags(entry.uid, {
-                                  subscriptionActive: true,
-                                  subscriptionExpiresAt: updated.expiresAt,
-                                }).catch(() => undefined);
-                                showMsg(
-                                  `تم منح ${entry.displayName} ${months === 2 ? 'شهرين' : 'شهراً'} مجاناً`
-                                );
-                              } catch (err) {
-                                showMsg(err instanceof Error ? err.message : 'تعذر منح الجائزة');
-                              }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold cursor-pointer shrink-0"
-                          >
-                            منح {months === 2 ? 'شهرين' : 'شهر'}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {subs.length === 0 ? (
-                <p className="text-center text-xs font-bold text-slate-500 py-8">
-                  لا توجد اشتراكات مسجلة بالسيرفر حالياً
-                </p>
-              ) : (
-                subs.map((s) => (
-                  <div
-                    key={s.uid}
-                    className="bg-white dark:bg-[#121215] border border-amber-200 dark:border-amber-500/25 rounded-2xl p-3 space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1">
-                          <Sparkles className="w-4 h-4 text-amber-500" />
-                          <span>{s.displayName || s.email}</span>
-                        </div>
-                        <div className="text-[11px] font-mono-tech text-slate-500" dir="ltr">
-                          {s.email} · {s.role} · {s.status}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const updated = await adminUpdateUserSubscription({
-                            uid: s.uid,
-                            action: 'activate_30d',
-                            planId: s.role === 'company' ? 'company_monthly' : 'electrician_pro',
-                          });
-                          setSubs((prev) => prev.map((x) => (x.uid === s.uid ? updated : x)));
-                          await adminUpdateElectricianFlags(s.uid, {
-                            subscriptionActive: true,
-                            subscriptionExpiresAt: updated.expiresAt,
-                          }).catch(() => undefined);
-                          showMsg('تم تفعيل الاشتراك 30 يوم');
-                        }}
-                        className="flex-1 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
-                      >
-                        تفعيل 30 يوم
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const updated = await adminUpdateUserSubscription({
-                            uid: s.uid,
-                            action: 'expire',
-                          });
-                          setSubs((prev) => prev.map((x) => (x.uid === s.uid ? updated : x)));
-                          await adminUpdateElectricianFlags(s.uid, {
-                            subscriptionActive: false,
-                            subscriptionExpiresAt: 0,
-                          }).catch(() => undefined);
-                          showMsg('تم إيقاف الاشتراك');
-                        }}
-                        className="flex-1 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold cursor-pointer"
-                      >
-                        إيقاف
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+            <AdminSubscriptionsTab
+              subs={subs}
+              leaderboard={leaderboard}
+              onSubsChange={setSubs}
+              showMsg={showMsg}
+            />
           ) : (
             <div className="space-y-3">
               <div className="bg-white dark:bg-[#121215] border border-blue-200/80 dark:border-[#26262b] rounded-2xl p-4 space-y-3.5 shadow-xs">

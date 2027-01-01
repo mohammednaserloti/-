@@ -1777,7 +1777,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       ctx.fillStyle = isDark ? '#020617' : '#0f172a';
       ctx.fillRect(0, 0, w, 64);
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 22px Cairo, Tahoma, Arial';
+      ctx.font = 'bold 22px Noto Naskh Arabic, Tahoma, Arial';
       ctx.textAlign = 'right';
       ctx.fillText('مخطط السقف قبل الصب — الجرد الهندسي ومسارات الأنابيب', w - 28, 40);
 
@@ -1862,12 +1862,12 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
         ctx.fillStyle = isDark ? '#1e293b' : '#0f172a';
         ctx.fillRect(boxX, boxY, boxW, headerH);
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 12px Cairo, Tahoma, Arial';
+        ctx.font = 'bold 12px Noto Naskh Arabic, Tahoma, Arial';
         ctx.textAlign = 'right';
         ctx.fillText('دليل الرموز', boxX + boxW - 10, boxY + 17);
         ctx.textAlign = 'left';
         ctx.fillStyle = '#cbd5e1';
-        ctx.font = 'bold 10px Cairo, Tahoma, Arial';
+        ctx.font = 'bold 10px Noto Naskh Arabic, Tahoma, Arial';
         ctx.fillText(`${usedRows.length} بند`, boxX + 8, boxY + 17);
 
         displayRows.forEach((row, idx) => {
@@ -1894,23 +1894,23 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
             ctx.arc(symCx, symCy, 7, 0, Math.PI * 2);
             ctx.fill();
             ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 7px Cairo, Tahoma, Arial';
+            ctx.font = 'bold 7px Noto Naskh Arabic, Tahoma, Arial';
             ctx.textAlign = 'center';
             ctx.fillText((row.shortCode || '').slice(0, 3), symCx, symCy + 2.5);
           }
           ctx.fillStyle = isDark ? '#f1f5f9' : '#0f172a';
-          ctx.font = 'bold 10.5px Cairo, Tahoma, Arial';
+          ctx.font = 'bold 10.5px Noto Naskh Arabic, Tahoma, Arial';
           ctx.textAlign = 'right';
           ctx.fillText(row.nameAr.slice(0, 26), boxX + boxW - 34, symCy + 3.5);
           ctx.fillStyle = isDark ? '#38bdf8' : '#0369a1';
-          ctx.font = 'bold 10px Cairo, Tahoma, Arial';
+          ctx.font = 'bold 10px Noto Naskh Arabic, Tahoma, Arial';
           ctx.textAlign = 'left';
           ctx.fillText(row.qtyText, boxX + 8, symCy + 3.5);
         });
 
         if (usedRows.length > maxRows) {
           ctx.fillStyle = isDark ? '#94a3b8' : '#475569';
-          ctx.font = 'bold 9.5px Cairo, Tahoma, Arial';
+          ctx.font = 'bold 9.5px Noto Naskh Arabic, Tahoma, Arial';
           ctx.textAlign = 'center';
           ctx.fillText(`+ ${usedRows.length - maxRows} بنود أخرى`, boxX + boxW / 2, boxY + boxH - 6);
         }
@@ -1920,7 +1920,7 @@ export const CeilingPlanWorkspace: React.FC<CeilingPlanWorkspaceProps> = ({
       ctx.fillStyle = isDark ? '#020617' : '#0f172a';
       ctx.fillRect(0, h - 48, w, 48);
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 15px Cairo, Tahoma, Arial';
+      ctx.font = 'bold 15px Noto Naskh Arabic, Tahoma, Arial';
       ctx.textAlign = 'center';
       ctx.fillText(footerTxt, w / 2, h - 19);
 

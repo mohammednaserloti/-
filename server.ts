@@ -8,6 +8,13 @@ import { GoogleGenAI } from '@google/genai';
 import { cert, getApp, getApps, initializeApp, type App as FirebaseAdminApp, type ServiceAccount } from 'firebase-admin/app';
 import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { getMessaging, type Messaging } from 'firebase-admin/messaging';
+import {
+  generateCandidateOrderNumber,
+  getActivePaymentProvider,
+  type MerchantPaymentSettings,
+  type SubscriptionOrderStatus,
+  type SubscriptionPlanRecord,
+} from './server/paymentProvider';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -155,7 +162,7 @@ async function withGeminiRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise
       if (attempt >= maxRetries || !isRetryableGeminiError(err)) {
         throw err;
       }
-      const delayMs = 700 * Math.pow(2, attempt);
+      const delayMs = 250 * Math.pow(2, attempt);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
@@ -462,7 +469,7 @@ async function startServer() {
         },
         });
         return extractJsonObject(interaction.output_text || '');
-      });
+      }, 1);
 
       const rawCat = typeof parsed.category === 'string' ? parsed.category.trim() : 'breakers_panel';
       const rawSev = typeof parsed.severity === 'string' ? parsed.severity.trim() : 'medium';
@@ -514,7 +521,7 @@ async function startServer() {
           text: typeof m.text === 'string' ? m.text.trim().slice(0, 1200) : '',
         }))
         .filter((m: { role: 'user' | 'assistant'; text: string }) => m.text.length > 0)
-        .slice(-16);
+        .slice(-10);
 
       if (history.length === 0 || history[history.length - 1].role !== 'user') {
         res.status(400).json({
@@ -531,16 +538,16 @@ async function startServer() {
 
       const parsed = await withGeminiRetry(async () => {
         const interaction = await geminiClient.interactions.create({
-          model: CEILING_AI_MODEL,
+          model: FAULT_AI_MODEL,
           store: false,
+          generation_config: { thinking_level: 'minimal' },
           system_instruction:
-            'أنت مهندس كهربائي عراقي خبير تساعد المستخدم في تشخيص الأعطال الكهربائية خطوة بخطوة عبر محادثة تفاعلية باللهجة العراقية المهنية الواضحة والبسيطة.\n' +
-            'القواعد الأساسية:\n' +
-            '1. لا تعطِ قائمة طويلة من الاحتمالات دفعة واحدة ما لم تتأكد من السبب. بعد كل إجابة من المستخدم، اسأله سؤالاً تشخيصياً واحداً واضحاً ومحدداً (أو أعطه 2-3 خيارات قصيرة في followUpOptions) لتضييق السبب خطوة بخطوة.\n' +
-            '2. إذا لاحظت خطراً فورياً (صعقة، رائحة حرق، دخان، شرارة، سلك منصهر)، نبّه المستخدم لإطفاء القاطع الرئيسي فوراً بأمان.\n' +
-            '3. عند الوصول إلى السبب المرجح والحل العملي الكامل (عادة بعد 2 إلى 5 أسئلة، أو عندما يؤكد المستخدم أن المشكلة انحلت)، اجعل solved = true واملأ كائن faultSummary بالكامل بعربية واضحة (الاسم، القسم، الخطورة، الأعراض، الأسباب، خطوات الفحص، العلاج والحل، الأدوات، نصيحة الوقاية).\n' +
-            '4. استخدم لقسم category أحد القيم فقط: breakers_panel, lighting, sockets_switches, ac_heaters.',
-          input: `سجل المحادثة حتى الآن:\n${transcript}\n\nأجب كمهندس ذكي بناءً على آخر رسالة من المستخدم بصيغة JSON مطابقة للمخطط.`,
+            'أنت مهندس كهربائي عراقي خبير تشخّص الأعطال خطوة بخطوة بلهجة عراقية مهنية واضحة ومختصرة.\n' +
+            '1. بعد كل إجابة، اسأل سؤالاً تشخيصياً واحداً محدداً (مع 2-3 خيارات قصيرة في followUpOptions) لتضييق السبب.\n' +
+            '2. إذا لاحظت خطراً (صعقة، حرق، دخان، شرارة، سلك منصهر)، نبّه المستخدم لإطفاء القاطع الرئيسي فوراً.\n' +
+            '3. عند الوصول للحل (غالباً خلال 2-5 أسئلة أو عند تأكيد الحل)، اجعل solved=true واملأ faultSummary.\n' +
+            '4. قيم category المسموحة فقط: breakers_panel, lighting, sockets_switches, ac_heaters.',
+          input: `المحادثة:\n${transcript}\n\nأجب كمهندس ذكي بصيغة JSON مطابقة للمخطط.`,
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -571,7 +578,7 @@ async function startServer() {
           },
         });
         return extractJsonObject(interaction.output_text || '');
-      });
+      }, 1);
 
       const reply =
         typeof parsed.reply === 'string' && parsed.reply.trim()
@@ -609,7 +616,7 @@ async function startServer() {
 
       res.json({ reply, solved, followUpOptions, faultSummary });
     } catch (err) {
-      const info = getFriendlyGeminiError(err, 'ai-troubleshoot', CEILING_AI_MODEL);
+      const info = getFriendlyGeminiError(err, 'ai-troubleshoot', FAULT_AI_MODEL);
       res.status(info.status).json({
         error: info.message,
         code: info.code,
@@ -647,21 +654,92 @@ async function startServer() {
   ]);
   const SUBS_DATA_DIR = path.resolve(__dirname, 'data');
   const SUBS_FILE = path.join(SUBS_DATA_DIR, 'subscriptions.json');
+  const MAX_PENDING_ORDERS_PER_USER = 3;
+  const THREE_DAYS_MS = 3 * 86_400_000;
+  const paymentProvider = getActivePaymentProvider();
 
   interface ServerSubscriptionRecord {
     uid: string;
     email: string;
     displayName: string;
     role: 'electrician' | 'company' | 'homeowner';
-    planId: 'electrician_trial' | 'electrician_pro' | 'company_monthly';
+    planId: string;
+    planNameAr?: string;
     status: 'none' | 'trial' | 'active' | 'expired' | 'pending_review';
     startedAt: number;
     expiresAt: number;
     trialUsed: boolean;
-    provider: 'qicard' | 'manual' | 'trial';
+    provider: 'manual_superkey_qr' | 'qicard_api' | 'manual' | 'trial';
+    lastOrderId?: string;
+    lastOrderNumber?: string;
     lastTransactionId?: string;
+    reminded3dForExpiresAt?: number;
+    remindedExpiredForExpiresAt?: number;
     updatedAt: number;
   }
+
+  interface ServerSubscriptionOrder {
+    id: string;
+    orderNumber: string;
+    uid: string;
+    email: string;
+    displayName: string;
+    role: 'electrician' | 'company';
+    planId: string;
+    planNameAr: string;
+    amountIqd: number;
+    durationDays: number;
+    provider: 'manual_superkey_qr' | 'qicard_api';
+    status: SubscriptionOrderStatus;
+    transactionRef?: string;
+    transactionRefKey?: string;
+    hasReceipt: boolean;
+    rejectionReason?: string;
+    correctionNote?: string;
+    submittedAt?: number;
+    reviewedAt?: number;
+    reviewedByUid?: string;
+    reviewedByEmail?: string;
+    activatedStartAt?: number;
+    activatedEndAt?: number;
+    createdAt: number;
+    updatedAt: number;
+  }
+
+  const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanRecord[] = [
+    {
+      id: 'electrician_pro',
+      nameAr: 'اشتراك الكهربائي الشهري',
+      targetRole: 'electrician',
+      priceIqd: 2000,
+      durationDays: 30,
+      featuresAr: [
+        'ظهور اسمك وصورتك واللوغو في دليل الكهربائيين',
+        'الظهور بمقدمة القائمة ونتائج بحث أصحاب المنازل',
+        'فتح قسم ATS ومحاكاة لوحات التحويل التلقائي',
+        'إشعارات فورية بطلبات العمل الجديدة',
+      ],
+      active: true,
+      sortOrder: 1,
+      updatedAt: 0,
+    },
+    {
+      id: 'company_monthly',
+      nameAr: 'اشتراك المحلات والشركات الشهري',
+      targetRole: 'company',
+      priceIqd: 10000,
+      durationDays: 30,
+      featuresAr: [
+        'نشر موادك من الجرد مباشرةً في السوق العام',
+        'عرض رقم الاتصال وواتساب والأسعار لكل المحافظات',
+        'فتح قسم ATS ولوحات التحويل بالكامل',
+        'إشعارات فورية بطلبات الزبائن',
+      ],
+      active: true,
+      sortOrder: 2,
+      updatedAt: 0,
+    },
+  ];
 
   function loadSubsStore(): Record<string, ServerSubscriptionRecord> {
     try {
@@ -676,8 +754,8 @@ async function startServer() {
     try {
       if (!fs.existsSync(SUBS_DATA_DIR)) fs.mkdirSync(SUBS_DATA_DIR, { recursive: true });
       fs.writeFileSync(SUBS_FILE, JSON.stringify(store, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Failed to persist subscriptions store:', e);
+    } catch {
+      // ignore local fallback write errors
     }
   }
 
@@ -712,12 +790,12 @@ async function startServer() {
     try {
       if (!fs.existsSync(SUBS_DATA_DIR)) fs.mkdirSync(SUBS_DATA_DIR, { recursive: true });
       fs.writeFileSync(SUBS_PRICING_FILE, JSON.stringify(cfg, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Failed to persist subscription pricing:', e);
+    } catch {
+      // ignore local fallback write errors
     }
   }
 
-  // Cached Google SecureToken x509 certs for verifying Firebase ID tokens without firebase-admin IAM keys
+  // Cached Google SecureToken x509 certs for verifying Firebase ID tokens without IAM keys
   let cachedCerts: { map: Record<string, string>; expiresAt: number } = { map: {}, expiresAt: 0 };
   async function getGoogleCerts(): Promise<Record<string, string>> {
     if (Date.now() < cachedCerts.expiresAt && Object.keys(cachedCerts.map).length > 0) {
@@ -790,6 +868,10 @@ async function startServer() {
     }
   }
 
+  function isVerifiedAdminUser(user: VerifiedAuthUser | null): user is VerifiedAuthUser {
+    return Boolean(user && user.emailVerified && PRIVILEGED_EMAILS.has(user.email));
+  }
+
   function normalizeSubStatus(rec: ServerSubscriptionRecord | undefined): ServerSubscriptionRecord | null {
     if (!rec) return null;
     if ((rec.status === 'active' || rec.status === 'trial') && rec.expiresAt <= Date.now()) {
@@ -798,38 +880,337 @@ async function startServer() {
     return rec;
   }
 
+  function formatSubDateAr(ms: number): string {
+    try {
+      return new Intl.DateTimeFormat('ar-IQ-u-nu-latn', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(ms));
+    } catch {
+      return new Date(ms).toISOString().slice(0, 10);
+    }
+  }
+
+  async function ensureDefaultPlansInFirestore(db: Firestore): Promise<SubscriptionPlanRecord[]> {
+    const col = db.collection('subscriptionPlans');
+    const snap = await col.limit(30).get();
+    if (snap.empty) {
+      const now = Date.now();
+      const batch = db.batch();
+      const seeded = DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({ ...p, updatedAt: now }));
+      for (const plan of seeded) {
+        batch.set(col.doc(plan.id), plan);
+      }
+      await batch.commit();
+      return seeded;
+    }
+    return snap.docs
+      .map((d) => d.data() as SubscriptionPlanRecord)
+      .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+  }
+
+  async function syncUserEntitlementVisibility(
+    db: Firestore,
+    uid: string,
+    isActive: boolean,
+    expiresAt: number
+  ): Promise<void> {
+    const safeExpires = isActive ? expiresAt : 0;
+    const now = Date.now();
+
+    // Sync electrician directory profile visibility (never deletes profile)
+    const elecRef = db.collection('electrician_profiles').doc(uid);
+    const elecSnap = await elecRef.get();
+    if (elecSnap.exists) {
+      await elecRef.set(
+        {
+          subscriptionActive: isActive,
+          subscriptionExpiresAt: safeExpires,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+
+    // Sync all company market listings visibility (hides when expired, restores on renewal — NEVER deletes)
+    const listingsSnap = await db
+      .collection('market_listings')
+      .where('ownerUid', '==', uid)
+      .limit(200)
+      .get();
+    if (!listingsSnap.empty) {
+      let batch = db.batch();
+      let ops = 0;
+      for (const docSnap of listingsSnap.docs) {
+        batch.update(docSnap.ref, {
+          subscriptionActive: isActive,
+          subscriptionExpiresAt: safeExpires,
+        });
+        ops += 1;
+        if (ops >= 400) {
+          await batch.commit();
+          batch = db.batch();
+          ops = 0;
+        }
+      }
+      if (ops > 0) await batch.commit();
+    }
+  }
+
+  async function recordSubscriptionAuditLog(
+    db: Firestore,
+    entry: {
+      orderId?: string;
+      orderNumber?: string;
+      targetUid?: string;
+      action: string;
+      actorUid: string;
+      actorEmail: string;
+      note?: string;
+      meta?: Record<string, unknown>;
+    }
+  ): Promise<void> {
+    const id = `aud_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    await db.collection('subscription_audit_logs').doc(id).set({
+      id,
+      orderId: entry.orderId || '',
+      orderNumber: entry.orderNumber || '',
+      targetUid: entry.targetUid || '',
+      action: entry.action,
+      actorUid: entry.actorUid,
+      actorEmail: entry.actorEmail,
+      note: (entry.note || '').slice(0, 400),
+      meta: entry.meta || {},
+      createdAt: Date.now(),
+    });
+  }
+
+  async function notifyAdminsAboutSubscriptionOrder(
+    db: Firestore,
+    order: ServerSubscriptionOrder
+  ): Promise<void> {
+    try {
+      const adminEmails = Array.from(PRIVILEGED_EMAILS).filter(Boolean).slice(0, 10);
+      if (adminEmails.length === 0) return;
+      const notified = new Set<string>();
+      for (const email of adminEmails) {
+        const snap = await db.collection('users').where('email', '==', email).limit(5).get();
+        for (const docSnap of snap.docs) {
+          const adminUid = docSnap.id;
+          if (notified.has(adminUid)) continue;
+          notified.add(adminUid);
+          void sendPushNotificationToUser(adminUid, {
+            title: `طلب اشتراك جديد (${order.orderNumber})`,
+            body: `${order.displayName} (${order.role === 'company' ? 'شركة' : 'كهربائي'}) رفع وصل ${order.amountIqd.toLocaleString()} د.ع — رقم العملية: ${order.transactionRef || '-'}`,
+            url: '/?tab=admin',
+            tag: `sub_order_${order.id}`,
+            data: { type: 'subscription_order_new', orderId: order.id, orderNumber: order.orderNumber },
+          });
+        }
+      }
+    } catch {
+      // Do not fail order submission if admin push lookup fails
+    }
+  }
+
+  async function generateUniqueOrderNumber(db: Firestore): Promise<string> {
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      const candidate = generateCandidateOrderNumber();
+      const existing = await db
+        .collection('subscription_orders')
+        .where('orderNumber', '==', candidate)
+        .limit(1)
+        .get();
+      if (existing.empty) return candidate;
+    }
+    return `KH-${Date.now().toString().slice(-6)}`;
+  }
+
+  async function checkAndNotifySingleSubscription(
+    db: Firestore,
+    rec: ServerSubscriptionRecord,
+    now = Date.now()
+  ): Promise<{ updated: ServerSubscriptionRecord; reminded3d: boolean; remindedExpired: boolean }> {
+    let reminded3d = false;
+    let remindedExpired = false;
+    const next = { ...rec };
+
+    if ((rec.status === 'active' || rec.status === 'trial') && rec.expiresAt > 0) {
+      const remaining = rec.expiresAt - now;
+      if (remaining <= 0) {
+        next.status = 'expired';
+        next.updatedAt = now;
+        const alreadySent = rec.remindedExpiredForExpiresAt === rec.expiresAt;
+        if (!alreadySent) {
+          next.remindedExpiredForExpiresAt = rec.expiresAt;
+          remindedExpired = true;
+          void sendPushNotificationToUser(rec.uid, {
+            title: 'انتهى اشتراكك في كهربجي',
+            body: 'انتهت مدة اشتراكك، انخفت منشوراتك أو ظهورك مؤقتاً. جدد اشتراكك بأي وقت وراح ترجع تلقائياً.',
+            url: '/',
+            tag: `sub_expired_${rec.uid}`,
+            data: { type: 'subscription_expired' },
+          });
+        }
+        await db.collection('subscriptions').doc(rec.uid).set(next, { merge: true });
+        await syncUserEntitlementVisibility(db, rec.uid, false, 0);
+      } else if (remaining <= THREE_DAYS_MS && rec.reminded3dForExpiresAt !== rec.expiresAt) {
+        next.reminded3dForExpiresAt = rec.expiresAt;
+        next.updatedAt = now;
+        reminded3d = true;
+        const daysLeft = Math.max(1, Math.ceil(remaining / 86_400_000));
+        await db.collection('subscriptions').doc(rec.uid).set(
+          { reminded3dForExpiresAt: rec.expiresAt, updatedAt: now },
+          { merge: true }
+        );
+        void sendPushNotificationToUser(rec.uid, {
+          title: 'تذكير بقرب انتهاء اشتراكك',
+          body: `باقي ${daysLeft} يوم وينتهي اشتراكك (لغاية ${formatSubDateAr(rec.expiresAt)}). جدد من الآن حتى ما تنخفي منشوراتك.`,
+          url: '/',
+          tag: `sub_remind_3d_${rec.uid}`,
+          data: { type: 'subscription_expiring_soon', expiresAt: String(rec.expiresAt) },
+        });
+      }
+    }
+    return { updated: next, reminded3d, remindedExpired };
+  }
+
+  async function runSubscriptionRemindersSweep(db: Firestore): Promise<{
+    scanned: number;
+    reminded3dCount: number;
+    expiredCount: number;
+  }> {
+    const snap = await db
+      .collection('subscriptions')
+      .where('status', 'in', ['active', 'trial'])
+      .limit(200)
+      .get();
+    const now = Date.now();
+    let reminded3dCount = 0;
+    let expiredCount = 0;
+    for (const d of snap.docs) {
+      const rec = d.data() as ServerSubscriptionRecord;
+      if (!rec || !rec.uid || PRIVILEGED_EMAILS.has((rec.email || '').toLowerCase())) continue;
+      const res = await checkAndNotifySingleSubscription(db, rec, now);
+      if (res.reminded3d) reminded3dCount += 1;
+      if (res.remindedExpired) expiredCount += 1;
+    }
+    return { scanned: snap.size, reminded3dCount, expiredCount };
+  }
+
+  // Periodic background sweep for 3-day expiry reminders and hiding expired listings/profiles
+  setInterval(() => {
+    const services = getFirebaseAdminServices();
+    if (!services) return;
+    void runSubscriptionRemindersSweep(services.db).catch(() => undefined);
+  }, 6 * 3600 * 1000).unref?.();
+
+  // ---- Public plans & merchant QR payment settings ----
+  app.get('/api/subscriptions/plans', async (_req: Request, res: Response) => {
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      const pricing = loadPricingConfig();
+      res.json({
+        providerId: paymentProvider.id,
+        plans: DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({
+          ...p,
+          priceIqd: p.id === 'company_monthly' ? pricing.company_monthly : pricing.electrician_pro,
+        })),
+      });
+      return;
+    }
+    try {
+      const all = await ensureDefaultPlansInFirestore(services.db);
+      res.json({
+        providerId: paymentProvider.id,
+        plans: all.filter((p) => p.active !== false),
+      });
+    } catch {
+      res.json({ providerId: paymentProvider.id, plans: DEFAULT_SUBSCRIPTION_PLANS });
+    }
+  });
+
+  app.get('/api/subscriptions/payment-settings', async (_req: Request, res: Response) => {
+    const services = getFirebaseAdminServices();
+    const fallback: MerchantPaymentSettings = {
+      providerId: paymentProvider.id,
+      merchantName: 'كهربجي — سوبر كي',
+      merchantQrDataUrl: '',
+      merchantNoteAr: '',
+      updatedAt: 0,
+    };
+    if (!services) {
+      res.json(fallback);
+      return;
+    }
+    try {
+      const snap = await services.db.collection('app_config').doc('payment_settings').get();
+      if (!snap.exists) {
+        res.json(fallback);
+        return;
+      }
+      const d = snap.data() || {};
+      res.json({
+        providerId: paymentProvider.id,
+        merchantName: String(d.merchantName || fallback.merchantName),
+        merchantQrDataUrl: typeof d.merchantQrDataUrl === 'string' ? d.merchantQrDataUrl : '',
+        merchantNoteAr: typeof d.merchantNoteAr === 'string' ? d.merchantNoteAr : '',
+        updatedAt: Number(d.updatedAt) || 0,
+      } satisfies MerchantPaymentSettings);
+    } catch {
+      res.json(fallback);
+    }
+  });
+
   app.get('/api/subscriptions/status', async (req: Request, res: Response) => {
     const user = await verifyFirebaseBearerToken(req);
     if (!user) {
       res.status(401).json({ error: 'يرجى تسجيل الدخول للتحقق من الاشتراك.' });
       return;
     }
-    const store = loadSubsStore();
-    let record = normalizeSubStatus(store[user.uid]);
-    if (PRIVILEGED_EMAILS.has(user.email) && user.emailVerified) {
+    const authUser = user;
+    if (isVerifiedAdminUser(authUser)) {
       const now = Date.now();
-      record = {
+      const rec: ServerSubscriptionRecord = {
         uid: user.uid,
         email: user.email,
-        displayName: user.name || record?.displayName || 'المشرف',
-        role: record?.role || 'electrician',
-        planId: record?.role === 'company' ? 'company_monthly' : 'electrician_pro',
+        displayName: user.name || 'المشرف',
+        role: 'electrician',
+        planId: 'electrician_pro',
+        planNameAr: 'حساب المشرف',
         status: 'active',
-        startedAt: record?.startedAt || now,
-        expiresAt: now + 3650 * 86400000,
+        startedAt: now,
+        expiresAt: now + 3650 * 86_400_000,
         trialUsed: false,
         provider: 'manual',
         updatedAt: now,
       };
+      res.json({ record: rec, serverTime: now, providerId: paymentProvider.id });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    let record: ServerSubscriptionRecord | null = null;
+    if (services) {
+      try {
+        const snap = await services.db.collection('subscriptions').doc(user.uid).get();
+        if (snap.exists) {
+          const raw = snap.data() as ServerSubscriptionRecord;
+          const checked = await checkAndNotifySingleSubscription(services.db, raw, Date.now());
+          record = normalizeSubStatus(checked.updated);
+        }
+      } catch {
+        record = null;
+      }
+    }
+    if (!record) {
+      const store = loadSubsStore();
+      record = normalizeSubStatus(store[user.uid]);
     }
     res.json({
       record,
       serverTime: Date.now(),
-      qicardConfigured: Boolean(
-        process.env.QICARD_MERCHANT_ID &&
-          process.env.QICARD_SECRET_KEY &&
-          process.env.QICARD_API_URL
-      ),
+      providerId: paymentProvider.id,
     });
   });
 
@@ -839,22 +1220,61 @@ async function startServer() {
       res.status(401).json({ error: 'يرجى تسجيل الدخول بحساب Google أولاً.' });
       return;
     }
+    const services = getFirebaseAdminServices();
+    const now = Date.now();
+    if (services) {
+      const ref = services.db.collection('subscriptions').doc(user.uid);
+      try {
+        const rec = await services.db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          const existing = snap.exists ? (snap.data() as ServerSubscriptionRecord) : undefined;
+          if (existing?.trialUsed) {
+            throw new Error('TRIAL_USED');
+          }
+          const created: ServerSubscriptionRecord = {
+            uid: user.uid,
+            email: user.email,
+            displayName: user.name || user.email.split('@')[0] || 'كهربائي',
+            role: 'electrician',
+            planId: 'electrician_trial',
+            planNameAr: 'فترة تجريبية مجانية للكهربائي',
+            status: 'trial',
+            startedAt: now,
+            expiresAt: Math.max(now, existing?.expiresAt || 0) + 30 * 86_400_000,
+            trialUsed: true,
+            provider: 'trial',
+            updatedAt: now,
+          };
+          tx.set(ref, created);
+          return created;
+        });
+        await syncUserEntitlementVisibility(services.db, user.uid, true, rec.expiresAt);
+        res.json({ record: rec });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'TRIAL_USED') {
+          res.status(409).json({ error: 'استخدمت الفترة التجريبية المجانية قبل لهالحساب.' });
+          return;
+        }
+        res.status(500).json({ error: 'تعذر تفعيل التجربة المجانية حالياً.' });
+        return;
+      }
+    }
     const store = loadSubsStore();
-    const existing = store[user.uid];
-    if (existing?.trialUsed) {
-      res.status(409).json({ error: 'لقد استخدمت الفترة التجريبية المجانية مسبقاً لهذا الحساب.' });
+    if (store[user.uid]?.trialUsed) {
+      res.status(409).json({ error: 'استخدمت الفترة التجريبية المجانية قبل لهالحساب.' });
       return;
     }
-    const now = Date.now();
     const rec: ServerSubscriptionRecord = {
       uid: user.uid,
       email: user.email,
       displayName: user.name || user.email.split('@')[0] || 'كهربائي',
       role: 'electrician',
       planId: 'electrician_trial',
+      planNameAr: 'فترة تجريبية مجانية للكهربائي',
       status: 'trial',
       startedAt: now,
-      expiresAt: now + 30 * 86400000,
+      expiresAt: now + 30 * 86_400_000,
       trialUsed: true,
       provider: 'trial',
       updatedAt: now,
@@ -864,13 +1284,29 @@ async function startServer() {
     res.json({ record: rec });
   });
 
-  app.get('/api/subscriptions/pricing', (_req: Request, res: Response) => {
+  app.get('/api/subscriptions/pricing', async (_req: Request, res: Response) => {
+    const services = getFirebaseAdminServices();
+    if (services) {
+      try {
+        const plans = await ensureDefaultPlansInFirestore(services.db);
+        const elec = plans.find((p) => p.id === 'electrician_pro' || p.targetRole === 'electrician');
+        const comp = plans.find((p) => p.id === 'company_monthly' || p.targetRole === 'company');
+        res.json({
+          electrician_pro: elec?.priceIqd ?? 2000,
+          company_monthly: comp?.priceIqd ?? 10000,
+          updatedAt: Math.max(elec?.updatedAt || 0, comp?.updatedAt || 0),
+        });
+        return;
+      } catch {
+        // fallback below
+      }
+    }
     res.json(loadPricingConfig());
   });
 
   app.post('/api/subscriptions/pricing', async (req: Request, res: Response) => {
     const user = await verifyFirebaseBearerToken(req);
-    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
+    if (!isVerifiedAdminUser(user)) {
       res.status(403).json({ error: 'غير مصرح.' });
       return;
     }
@@ -881,133 +1317,801 @@ async function startServer() {
       return;
     }
     const next: ServerPricingConfig = {
-      electrician_pro: Math.min(10000000, Math.round(elec)),
-      company_monthly: Math.min(10000000, Math.round(comp)),
+      electrician_pro: Math.min(50_000_000, Math.round(elec)),
+      company_monthly: Math.min(50_000_000, Math.round(comp)),
       updatedAt: Date.now(),
     };
     savePricingConfig(next);
+    const services = getFirebaseAdminServices();
+    if (services) {
+      await ensureDefaultPlansInFirestore(services.db);
+      await Promise.all([
+        services.db.collection('subscriptionPlans').doc('electrician_pro').set(
+          { priceIqd: next.electrician_pro, updatedAt: next.updatedAt },
+          { merge: true }
+        ),
+        services.db.collection('subscriptionPlans').doc('company_monthly').set(
+          { priceIqd: next.company_monthly, updatedAt: next.updatedAt },
+          { merge: true }
+        ),
+      ]).catch(() => undefined);
+    }
     res.json(next);
   });
 
-  app.post('/api/subscriptions/checkout', async (req: Request, res: Response) => {
+  // ---- Subscriber Order Lifecycle (Manual SuperKey QR via paymentProvider) ----
+  app.get('/api/subscriptions/my-orders', async (req: Request, res: Response) => {
     const user = await verifyFirebaseBearerToken(req);
     if (!user) {
-      res.status(401).json({ error: 'يرجى تسجيل الدخول بحساب Google أولاً.' });
+      res.status(401).json({ error: 'سجّل دخولك بحساب Google أولاً.' });
       return;
     }
-    const planId = req.body?.planId;
-    const role = req.body?.role;
-    const livePricing = loadPricingConfig();
-    const PLAN_PRICES_IQD: Record<string, number> = {
-      electrician_pro: livePricing.electrician_pro,
-      company_monthly: livePricing.company_monthly,
-    };
-    if (
-      (planId !== 'electrician_pro' && planId !== 'company_monthly') ||
-      (role !== 'electrician' && role !== 'company') ||
-      (planId === 'electrician_pro' && role !== 'electrician') ||
-      (planId === 'company_monthly' && role !== 'company')
-    ) {
-      res.status(400).json({ error: 'خطة الاشتراك لا تطابق نوع حسابك.' });
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'خدمة السيرفر غير مهيأة حالياً (مطلوب FIREBASE_SERVICE_ACCOUNT_JSON).' });
       return;
     }
-    const amountIqd = PLAN_PRICES_IQD[planId];
-
-    const qicardReady = Boolean(
-      process.env.QICARD_MERCHANT_ID &&
-        process.env.QICARD_SECRET_KEY &&
-        process.env.QICARD_API_URL
-    );
-
-    const store = loadSubsStore();
-    const txId = `qi_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const prev = store[user.uid];
-    const now = Date.now();
-
-    if (!qicardReady) {
-      // Queue for manual approval until live QiCard credentials are configured
-      const pendingRec: ServerSubscriptionRecord = {
-        uid: user.uid,
-        email: user.email,
-        displayName: user.name || prev?.displayName || 'مستخدم',
-        role,
-        planId,
-        status: 'pending_review',
-        startedAt: prev?.startedAt || now,
-        expiresAt: prev?.expiresAt || 0,
-        trialUsed: Boolean(prev?.trialUsed),
-        provider: 'manual',
-        lastTransactionId: txId,
-        updatedAt: now,
-      };
-      store[user.uid] = pendingRec;
-      saveSubsStore(store);
-      res.json({
-        mode: 'pending_manual',
-        transactionId: txId,
-        amountIqd,
-        record: pendingRec,
-        messageAr:
-          `تم تسجيل طلب الاشتراك (${amountIqd.toLocaleString()} د.ع شهرياً) وهو بانتظار التفعيل من المشرف لحين ربط بوابة كي كارد المباشرة.`,
-      });
-      return;
+    try {
+      const snap = await services.db
+        .collection('subscription_orders')
+        .where('uid', '==', user.uid)
+        .limit(40)
+        .get();
+      const items = snap.docs
+        .map((d) => d.data() as ServerSubscriptionOrder)
+        .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+      res.json({ items });
+    } catch {
+      res.status(500).json({ error: 'تعذر جلب طلبات الاشتراك.' });
     }
-
-    // QiCard live adapter placeholder: replace endpoint payload with official QiCard merchant docs
-    res.json({
-      mode: 'unconfigured',
-      transactionId: txId,
-      amountIqd,
-      messageAr: 'تم استلام إعدادات كي كارد — يرجى استكمال ربط مسار بوابة الدفع حسب وثائق كي كارد الرسمية.',
-    });
   });
 
-  app.post('/api/subscriptions/webhook/qicard', (req: Request, res: Response) => {
-    const secret = process.env.QICARD_WEBHOOK_SECRET;
-    if (!secret) {
-      res.status(503).json({ error: 'Webhook secret not configured' });
+  app.post('/api/subscriptions/orders', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'سجّل دخولك بحساب Google أولاً.' });
       return;
     }
-    const sigHeader = String(req.headers['x-qicard-signature'] || '');
-    const rawPayload = JSON.stringify(req.body || {});
-    const expected = crypto.createHmac('sha256', secret).update(rawPayload).digest('hex');
-    const a = Buffer.from(sigHeader);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      res.status(401).json({ error: 'Invalid signature' });
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'خدمة السيرفر غير مهيأة حالياً (مطلوب FIREBASE_SERVICE_ACCOUNT_JSON).' });
       return;
     }
-    const uid = typeof req.body?.uid === 'string' ? req.body.uid : '';
-    const planId = req.body?.planId === 'company_monthly' ? 'company_monthly' : 'electrician_pro';
-    const paid = req.body?.status === 'paid';
-    if (uid && paid) {
-      const store = loadSubsStore();
-      const prev = store[uid];
+    const planId = String(req.body?.planId || '').trim();
+    const role = req.body?.role === 'company' ? 'company' : req.body?.role === 'electrician' ? 'electrician' : '';
+    if (!planId || !role) {
+      res.status(400).json({ error: 'اختر باقة صحيحة لحسابك.' });
+      return;
+    }
+
+    try {
+      const plans = await ensureDefaultPlansInFirestore(services.db);
+      const plan = plans.find((p) => p.id === planId && p.active !== false);
+      if (!plan || plan.targetRole !== role) {
+        res.status(400).json({ error: 'الباقة المختارة غير متاحة أو ما تطابق نوع حسابك.' });
+        return;
+      }
+
+      // Check existing open orders (anti-fraud pending limit per user)
+      const existingSnap = await services.db
+        .collection('subscription_orders')
+        .where('uid', '==', user.uid)
+        .limit(20)
+        .get();
+      const activeOrders = existingSnap.docs
+        .map((d) => d.data() as ServerSubscriptionOrder)
+        .filter((o) => o.status === 'awaiting_payment' || o.status === 'pending_review' || o.status === 'correction_needed');
+
+      // Reuse an existing awaiting_payment order for the same plan instead of spamming duplicates
+      const reusable = activeOrders.find((o) => o.status === 'awaiting_payment' && o.planId === plan.id);
+      if (reusable) {
+        res.json({ order: reusable, reused: true });
+        return;
+      }
+
+      if (activeOrders.length >= MAX_PENDING_ORDERS_PER_USER) {
+        res.status(429).json({
+          error: `عندك ${activeOrders.length} طلبات معلّقة حالياً. انتظر مراجعة المشرف قبل ما تسوّي طلب جديد.`,
+        });
+        return;
+      }
+
+      const draft = await paymentProvider.createOrderDraft({
+        uid: user.uid,
+        email: user.email,
+        displayName: user.name || user.email.split('@')[0] || 'مشترك',
+        role,
+        plan,
+        generateOrderNumber: () => generateUniqueOrderNumber(services.db),
+      });
+
       const now = Date.now();
-      store[uid] = {
-        uid,
-        email: prev?.email || '',
-        displayName: prev?.displayName || 'مشترك',
-        role: planId === 'company_monthly' ? 'company' : 'electrician',
-        planId,
-        status: 'active',
-        startedAt: now,
-        expiresAt: Math.max(now, prev?.expiresAt || 0) + 30 * 86400000,
-        trialUsed: Boolean(prev?.trialUsed),
-        provider: 'qicard',
-        lastTransactionId: String(req.body?.transactionId || ''),
+      const id = `ord_${now}_${crypto.randomBytes(5).toString('hex')}`;
+      const order: ServerSubscriptionOrder = {
+        id,
+        orderNumber: draft.orderNumber,
+        uid: user.uid,
+        email: user.email,
+        displayName: user.name || user.email.split('@')[0] || 'مشترك',
+        role,
+        planId: plan.id,
+        planNameAr: plan.nameAr,
+        amountIqd: draft.amountIqd,
+        durationDays: draft.durationDays,
+        provider: draft.provider,
+        status: draft.initialStatus,
+        hasReceipt: false,
+        createdAt: now,
         updatedAt: now,
       };
-      saveSubsStore(store);
+      await services.db.collection('subscription_orders').doc(id).set(order);
+      res.status(201).json({ order });
+    } catch {
+      res.status(500).json({ error: 'تعذر إنشاء طلب الاشتراك حالياً.' });
     }
+  });
+
+  app.post('/api/subscriptions/orders/:orderId/proof', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'سجّل دخولك بحساب Google أولاً.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'خدمة السيرفر غير مهيأة حالياً.' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(orderId)) {
+      res.status(400).json({ error: 'رقم الطلب غير صالح.' });
+      return;
+    }
+
+    const validation = paymentProvider.validateAndNormalizeProof({
+      transactionRef: String(req.body?.transactionRef || ''),
+      receiptDataUrl: String(req.body?.receiptDataUrl || ''),
+      mimeType: (req.body?.mimeType || 'image/jpeg') as 'image/jpeg' | 'image/png' | 'image/webp',
+      sizeBytes: Number(req.body?.sizeBytes) || 0,
+    });
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.errorAr });
+      return;
+    }
+    const proof = validation.proof;
+    const now = Date.now();
+    const orderRef = services.db.collection('subscription_orders').doc(orderId);
+    const receiptRef = services.db.collection('subscription_receipts').doc(orderId);
+    const newTxLockRef = services.db.collection('used_transaction_refs').doc(proof.transactionRefKey);
+
+    try {
+      const updatedOrder = await services.db.runTransaction(async (tx) => {
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) throw new Error('ORDER_NOT_FOUND');
+        const order = orderSnap.data() as ServerSubscriptionOrder;
+        if (order.uid !== user.uid) throw new Error('FORBIDDEN');
+        if (
+          order.status !== 'awaiting_payment' &&
+          order.status !== 'rejected' &&
+          order.status !== 'correction_needed'
+        ) {
+          throw new Error('INVALID_STATUS');
+        }
+
+        const lockSnap = await tx.get(newTxLockRef);
+        if (lockSnap.exists) {
+          const lockData = lockSnap.data() || {};
+          if (lockData.orderId !== orderId) {
+            throw new Error('DUPLICATE_TX_REF');
+          }
+        }
+
+        // If user is changing the transactionRef on the same order, free the old lock if owned by this order
+        if (order.transactionRefKey && order.transactionRefKey !== proof.transactionRefKey) {
+          const oldLockRef = services.db.collection('used_transaction_refs').doc(order.transactionRefKey);
+          const oldLockSnap = await tx.get(oldLockRef);
+          if (oldLockSnap.exists && (oldLockSnap.data() || {}).orderId === orderId) {
+            tx.delete(oldLockRef);
+          }
+        }
+
+        tx.set(newTxLockRef, {
+          refKey: proof.transactionRefKey,
+          orderId,
+          orderNumber: order.orderNumber,
+          uid: user.uid,
+          status: 'pending_review',
+          updatedAt: now,
+        });
+
+        tx.set(receiptRef, {
+          orderId,
+          uid: user.uid,
+          imageDataUrl: proof.receiptDataUrl,
+          mimeType: proof.mimeType,
+          sizeBytes: proof.sizeBytes,
+          uploadedAt: now,
+        });
+
+        const nextOrder: ServerSubscriptionOrder = {
+          ...order,
+          status: 'pending_review',
+          transactionRef: proof.transactionRef,
+          transactionRefKey: proof.transactionRefKey,
+          hasReceipt: true,
+          rejectionReason: '',
+          correctionNote: '',
+          submittedAt: now,
+          updatedAt: now,
+        };
+        tx.set(orderRef, nextOrder);
+        return nextOrder;
+      });
+
+      // Notify all admins immediately via FCM
+      void notifyAdminsAboutSubscriptionOrder(services.db, updatedOrder);
+
+      res.json({
+        order: updatedOrder,
+        messageAr:
+          'وصلنا طلبك، شكراً لك! طلبك الحين قيد المراجعة، ونفعّل اشتراكك خلال وقت قصير. راح توصلك رسالة إشعار بس نكمل.',
+      });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'ORDER_NOT_FOUND') {
+        res.status(404).json({ error: 'الطلب غير موجود.' });
+      } else if (code === 'FORBIDDEN') {
+        res.status(403).json({ error: 'ما تگدر تعدّل طلب شخص ثاني.' });
+      } else if (code === 'INVALID_STATUS') {
+        res.status(409).json({ error: 'هذا الطلب ما يقبل تعديل بالحالة الحالية.' });
+      } else if (code === 'DUPLICATE_TX_REF') {
+        res.status(409).json({ error: 'رقم العملية هذا مستخدم قبل بطلب ثاني. تأكد من الرقم بوصل سوبر كي.' });
+      } else {
+        res.status(500).json({ error: 'تعذر إرسال إثبات الدفع حالياً.' });
+      }
+    }
+  });
+
+  app.get('/api/subscriptions/orders/:orderId/receipt', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'خدمة السيرفر غير مهيأة حالياً.' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(orderId)) {
+      res.status(400).json({ error: 'رقم الطلب غير صالح.' });
+      return;
+    }
+    try {
+      const snap = await services.db.collection('subscription_receipts').doc(orderId).get();
+      if (!snap.exists) {
+        res.status(404).json({ error: 'صورة الوصل غير موجودة.' });
+        return;
+      }
+      const data = snap.data() || {};
+      const isOwner = data.uid === user.uid;
+      if (!isOwner && !isVerifiedAdminUser(user)) {
+        res.status(403).json({ error: 'غير مصرح لك تشوف هذا الوصل.' });
+        return;
+      }
+      res.json({
+        orderId,
+        imageDataUrl: String(data.imageDataUrl || ''),
+        mimeType: String(data.mimeType || 'image/jpeg'),
+        uploadedAt: Number(data.uploadedAt) || 0,
+      });
+    } catch {
+      res.status(500).json({ error: 'تعذر تحميل صورة الوصل.' });
+    }
+  });
+
+  // ---- Admin-Only Subscription Review, Plans, Merchant QR & Audit Logs ----
+  app.get('/api/subscriptions/admin/orders', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح — للمشرف فقط.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'مطلوب FIREBASE_SERVICE_ACCOUNT_JSON على السيرفر.' });
+      return;
+    }
+    try {
+      const snap = await services.db
+        .collection('subscription_orders')
+        .orderBy('updatedAt', 'desc')
+        .limit(120)
+        .get();
+      const statusFilter = String(req.query.status || 'all').trim();
+      let items = snap.docs.map((d) => d.data() as ServerSubscriptionOrder);
+      if (statusFilter && statusFilter !== 'all') {
+        items = items.filter((o) => o.status === statusFilter);
+      }
+      res.json({ items });
+    } catch {
+      // Fallback if index missing
+      const snap = await services.db.collection('subscription_orders').limit(120).get();
+      const statusFilter = String(req.query.status || 'all').trim();
+      let items = snap.docs
+        .map((d) => d.data() as ServerSubscriptionOrder)
+        .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+      if (statusFilter && statusFilter !== 'all') {
+        items = items.filter((o) => o.status === statusFilter);
+      }
+      res.json({ items });
+    }
+  });
+
+  app.post('/api/subscriptions/admin/orders/:orderId/approve', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح — التفعيل للمشرف فقط.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'مطلوب FIREBASE_SERVICE_ACCOUNT_JSON على السيرفر.' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(orderId)) {
+      res.status(400).json({ error: 'رقم الطلب غير صالح.' });
+      return;
+    }
+    const now = Date.now();
+    const orderRef = services.db.collection('subscription_orders').doc(orderId);
+
+    try {
+      const result = await services.db.runTransaction(async (tx) => {
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) throw new Error('ORDER_NOT_FOUND');
+        const order = orderSnap.data() as ServerSubscriptionOrder;
+        if (order.status === 'approved') throw new Error('ALREADY_APPROVED');
+        if (!order.hasReceipt || !order.transactionRef) throw new Error('MISSING_PROOF');
+
+        const subRef = services.db.collection('subscriptions').doc(order.uid);
+        const subSnap = await tx.get(subRef);
+        const existingSub = subSnap.exists ? (subSnap.data() as ServerSubscriptionRecord) : undefined;
+        const currentExp =
+          existingSub && (existingSub.status === 'active' || existingSub.status === 'trial')
+            ? Number(existingSub.expiresAt) || 0
+            : 0;
+
+        const decision = paymentProvider.computeApprovalDecision({
+          now,
+          currentExpiresAt: currentExp,
+          durationDays: order.durationDays,
+        });
+
+        const nextOrder: ServerSubscriptionOrder = {
+          ...order,
+          status: decision.nextStatus,
+          reviewedAt: now,
+          reviewedByUid: user.uid,
+          reviewedByEmail: user.email,
+          activatedStartAt: decision.activatedStartAt,
+          activatedEndAt: decision.activatedEndAt,
+          rejectionReason: '',
+          correctionNote: '',
+          updatedAt: now,
+        };
+
+        const nextSub: ServerSubscriptionRecord = {
+          uid: order.uid,
+          email: order.email,
+          displayName: order.displayName,
+          role: order.role,
+          planId: order.planId,
+          planNameAr: order.planNameAr,
+          status: 'active',
+          startedAt: existingSub && currentExp > now ? existingSub.startedAt || now : now,
+          expiresAt: decision.activatedEndAt || now + order.durationDays * 86_400_000,
+          trialUsed: Boolean(existingSub?.trialUsed),
+          provider: order.provider,
+          lastOrderId: order.id,
+          lastOrderNumber: order.orderNumber,
+          lastTransactionId: order.transactionRef || '',
+          reminded3dForExpiresAt: 0,
+          remindedExpiredForExpiresAt: 0,
+          updatedAt: now,
+        };
+
+        tx.set(orderRef, nextOrder);
+        tx.set(subRef, nextSub);
+
+        if (order.transactionRefKey) {
+          tx.set(
+            services.db.collection('used_transaction_refs').doc(order.transactionRefKey),
+            { status: 'approved', updatedAt: now },
+            { merge: true }
+          );
+        }
+
+        return { order: nextOrder, subscription: nextSub, prevExpiresAt: currentExp };
+      });
+
+      await syncUserEntitlementVisibility(services.db, result.order.uid, true, result.subscription.expiresAt);
+      const endDateStr = formatSubDateAr(result.subscription.expiresAt);
+      await recordSubscriptionAuditLog(services.db, {
+        orderId: result.order.id,
+        orderNumber: result.order.orderNumber,
+        targetUid: result.order.uid,
+        action: 'approve',
+        actorUid: user.uid,
+        actorEmail: user.email,
+        note: `تفعيل لغاية ${endDateStr} (${result.order.durationDays} يوم)`,
+        meta: {
+          amountIqd: result.order.amountIqd,
+          transactionRef: result.order.transactionRef || '',
+          prevExpiresAt: result.prevExpiresAt,
+          newExpiresAt: result.subscription.expiresAt,
+        },
+      });
+
+      void sendPushNotificationToUser(result.order.uid, {
+        title: 'تم تفعيل اشتراكك! 🎉',
+        body: `تم تفعيل اشتراكك لغاية ${endDateStr}`,
+        url: '/',
+        tag: `sub_approved_${result.order.id}`,
+        data: { type: 'subscription_approved', orderId: result.order.id, expiresAt: String(result.subscription.expiresAt) },
+      });
+
+      res.json({ order: result.order, subscription: result.subscription, endDateStr });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'ORDER_NOT_FOUND') res.status(404).json({ error: 'الطلب غير موجود.' });
+      else if (code === 'ALREADY_APPROVED') res.status(409).json({ error: 'هذا الطلب مفعّل مسبقاً.' });
+      else if (code === 'MISSING_PROOF') res.status(400).json({ error: 'ما يصير التفعيل بدون صورة الوصل ورقم العملية.' });
+      else res.status(500).json({ error: 'تعذر تفعيل الطلب.' });
+    }
+  });
+
+  app.post('/api/subscriptions/admin/orders/:orderId/reject', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح — للمشرف فقط.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'مطلوب FIREBASE_SERVICE_ACCOUNT_JSON على السيرفر.' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(orderId)) {
+      res.status(400).json({ error: 'رقم الطلب غير صالح.' });
+      return;
+    }
+    const reason = String(req.body?.reason || '').trim().slice(0, 400);
+    if (reason.length < 2) {
+      res.status(400).json({ error: 'اكتب سبب الرفض للمشترك.' });
+      return;
+    }
+    const now = Date.now();
+    const orderRef = services.db.collection('subscription_orders').doc(orderId);
+    try {
+      const decision = paymentProvider.computeRejectionDecision(reason);
+      const updated = await services.db.runTransaction(async (tx) => {
+        const snap = await tx.get(orderRef);
+        if (!snap.exists) throw new Error('ORDER_NOT_FOUND');
+        const order = snap.data() as ServerSubscriptionOrder;
+        if (order.status === 'approved') throw new Error('ALREADY_APPROVED');
+        const next: ServerSubscriptionOrder = {
+          ...order,
+          status: decision.nextStatus,
+          rejectionReason: decision.note || reason,
+          reviewedAt: now,
+          reviewedByUid: user.uid,
+          reviewedByEmail: user.email,
+          updatedAt: now,
+        };
+        tx.set(orderRef, next);
+        if (order.transactionRefKey) {
+          tx.set(
+            services.db.collection('used_transaction_refs').doc(order.transactionRefKey),
+            { status: 'rejected', updatedAt: now },
+            { merge: true }
+          );
+        }
+        return next;
+      });
+      await recordSubscriptionAuditLog(services.db, {
+        orderId: updated.id,
+        orderNumber: updated.orderNumber,
+        targetUid: updated.uid,
+        action: 'reject',
+        actorUid: user.uid,
+        actorEmail: user.email,
+        note: reason,
+      });
+      void sendPushNotificationToUser(updated.uid, {
+        title: `انرفض طلب الاشتراك (${updated.orderNumber})`,
+        body: `السبب: ${reason} — تگدر تعدّل الصورة أو رقم العملية وترسلها من جديد.`,
+        url: '/',
+        tag: `sub_rejected_${updated.id}`,
+        data: { type: 'subscription_rejected', orderId: updated.id },
+      });
+      res.json({ order: updated });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'ORDER_NOT_FOUND') res.status(404).json({ error: 'الطلب غير موجود.' });
+      else if (code === 'ALREADY_APPROVED') res.status(409).json({ error: 'ما يصير ترفض طلب مفعّل.' });
+      else res.status(500).json({ error: 'تعذر رفض الطلب.' });
+    }
+  });
+
+  app.post('/api/subscriptions/admin/orders/:orderId/request-correction', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح — للمشرف فقط.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'مطلوب FIREBASE_SERVICE_ACCOUNT_JSON على السيرفر.' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(orderId)) {
+      res.status(400).json({ error: 'رقم الطلب غير صالح.' });
+      return;
+    }
+    const note = String(req.body?.note || '').trim().slice(0, 400);
+    if (note.length < 2) {
+      res.status(400).json({ error: 'اكتب المطلوب تصحيحه للمشترك.' });
+      return;
+    }
+    const now = Date.now();
+    const orderRef = services.db.collection('subscription_orders').doc(orderId);
+    try {
+      const decision = paymentProvider.computeCorrectionDecision(note);
+      const updated = await services.db.runTransaction(async (tx) => {
+        const snap = await tx.get(orderRef);
+        if (!snap.exists) throw new Error('ORDER_NOT_FOUND');
+        const order = snap.data() as ServerSubscriptionOrder;
+        if (order.status === 'approved') throw new Error('ALREADY_APPROVED');
+        const next: ServerSubscriptionOrder = {
+          ...order,
+          status: decision.nextStatus,
+          correctionNote: decision.note || note,
+          reviewedAt: now,
+          reviewedByUid: user.uid,
+          reviewedByEmail: user.email,
+          updatedAt: now,
+        };
+        tx.set(orderRef, next);
+        return next;
+      });
+      await recordSubscriptionAuditLog(services.db, {
+        orderId: updated.id,
+        orderNumber: updated.orderNumber,
+        targetUid: updated.uid,
+        action: 'request_correction',
+        actorUid: user.uid,
+        actorEmail: user.email,
+        note,
+      });
+      void sendPushNotificationToUser(updated.uid, {
+        title: `مطلوب تصحيح لطلبك (${updated.orderNumber})`,
+        body: `${note} — افتح شاشة الاشتراك وعدّل الصورة أو رقم العملية.`,
+        url: '/',
+        tag: `sub_correction_${updated.id}`,
+        data: { type: 'subscription_correction', orderId: updated.id },
+      });
+      res.json({ order: updated });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'ORDER_NOT_FOUND') res.status(404).json({ error: 'الطلب غير موجود.' });
+      else if (code === 'ALREADY_APPROVED') res.status(409).json({ error: 'ما يصير تطلب تصحيح لطلب مفعّل.' });
+      else res.status(500).json({ error: 'تعذر إرسال طلب التصحيح.' });
+    }
+  });
+
+  app.get('/api/subscriptions/admin/plans', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.json({ items: DEFAULT_SUBSCRIPTION_PLANS });
+      return;
+    }
+    const items = await ensureDefaultPlansInFirestore(services.db);
+    res.json({ items });
+  });
+
+  app.post('/api/subscriptions/admin/plans', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'مطلوب FIREBASE_SERVICE_ACCOUNT_JSON على السيرفر.' });
+      return;
+    }
+    const rawId = String(req.body?.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    const id = rawId && rawId.length >= 2 ? rawId.slice(0, 64) : `plan_${Date.now()}`;
+    const nameAr = String(req.body?.nameAr || '').trim().slice(0, 80);
+    const targetRole = req.body?.targetRole === 'company' ? 'company' : 'electrician';
+    const priceIqd = Math.max(0, Math.min(50_000_000, Math.round(Number(req.body?.priceIqd) || 0)));
+    const durationDays = Math.max(1, Math.min(3650, Math.round(Number(req.body?.durationDays) || 30)));
+    const active = req.body?.active !== false;
+    const sortOrder = Math.max(0, Math.min(1000, Math.round(Number(req.body?.sortOrder) || 10)));
+    const featuresRaw = Array.isArray(req.body?.featuresAr) ? req.body.featuresAr : [];
+    const featuresAr = featuresRaw
+      .map((x: unknown) => String(x || '').trim().slice(0, 120))
+      .filter(Boolean)
+      .slice(0, 12);
+    if (!nameAr) {
+      res.status(400).json({ error: 'اكتب اسم الباقة.' });
+      return;
+    }
+    const plan: SubscriptionPlanRecord = {
+      id,
+      nameAr,
+      targetRole,
+      priceIqd,
+      durationDays,
+      featuresAr,
+      active,
+      sortOrder,
+      updatedAt: Date.now(),
+    };
+    await services.db.collection('subscriptionPlans').doc(id).set(plan);
+    await recordSubscriptionAuditLog(services.db, {
+      action: 'save_plan',
+      actorUid: user.uid,
+      actorEmail: user.email,
+      note: `${plan.nameAr} — ${plan.priceIqd} د.ع / ${plan.durationDays} يوم`,
+    });
+    res.json({ plan });
+  });
+
+  app.delete('/api/subscriptions/admin/plans/:planId', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'مطلوب FIREBASE_SERVICE_ACCOUNT_JSON على السيرفر.' });
+      return;
+    }
+    const planId = String(req.params.planId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(planId)) {
+      res.status(400).json({ error: 'معرّف الباقة غير صالح.' });
+      return;
+    }
+    await services.db.collection('subscriptionPlans').doc(planId).delete();
+    await recordSubscriptionAuditLog(services.db, {
+      action: 'delete_plan',
+      actorUid: user.uid,
+      actorEmail: user.email,
+      note: `حذف باقة ${planId}`,
+    });
     res.json({ ok: true });
+  });
+
+  app.post('/api/subscriptions/admin/payment-settings', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'مطلوب FIREBASE_SERVICE_ACCOUNT_JSON على السيرفر.' });
+      return;
+    }
+    const merchantName = String(req.body?.merchantName || 'كهربجي — سوبر كي').trim().slice(0, 80);
+    const merchantNoteAr = String(req.body?.merchantNoteAr || '').trim().slice(0, 260);
+    const merchantQrDataUrl = String(req.body?.merchantQrDataUrl || '').trim();
+    if (merchantQrDataUrl) {
+      if (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(merchantQrDataUrl)) {
+        res.status(400).json({ error: 'صيغة صورة الـ QR غير صالحة (استخدم PNG أو JPG أو WebP).' });
+        return;
+      }
+      if (merchantQrDataUrl.length > 650_000) {
+        res.status(400).json({ error: 'حجم صورة الـ QR كبير — جرّب صورة أصغر.' });
+        return;
+      }
+    }
+    const settings: MerchantPaymentSettings = {
+      providerId: paymentProvider.id,
+      merchantName,
+      merchantQrDataUrl,
+      merchantNoteAr,
+      updatedAt: Date.now(),
+      updatedByEmail: user.email,
+    };
+    await services.db.collection('app_config').doc('payment_settings').set(settings, { merge: true });
+    await recordSubscriptionAuditLog(services.db, {
+      action: 'update_merchant_qr',
+      actorUid: user.uid,
+      actorEmail: user.email,
+      note: merchantQrDataUrl ? 'تحديث صورة QR حساب التاجر' : 'تحديث بيانات التاجر',
+    });
+    res.json(settings);
+  });
+
+  app.get('/api/subscriptions/admin/audit-logs', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.json({ items: [] });
+      return;
+    }
+    try {
+      const snap = await services.db
+        .collection('subscription_audit_logs')
+        .orderBy('createdAt', 'desc')
+        .limit(60)
+        .get();
+      res.json({ items: snap.docs.map((d) => d.data()) });
+    } catch {
+      const snap = await services.db.collection('subscription_audit_logs').limit(60).get();
+      const items = snap.docs
+        .map((d) => d.data())
+        .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+      res.json({ items });
+    }
+  });
+
+  app.post('/api/subscriptions/admin/run-reminders', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseBearerToken(req);
+    if (!isVerifiedAdminUser(user)) {
+      res.status(403).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const services = getFirebaseAdminServices();
+    if (!services) {
+      res.status(503).json({ error: 'مطلوب FIREBASE_SERVICE_ACCOUNT_JSON على السيرفر.' });
+      return;
+    }
+    const stats = await runSubscriptionRemindersSweep(services.db);
+    await recordSubscriptionAuditLog(services.db, {
+      action: 'run_reminders',
+      actorUid: user.uid,
+      actorEmail: user.email,
+      note: `فحص ${stats.scanned} اشتراك — تذكير: ${stats.reminded3dCount}، منتهي: ${stats.expiredCount}`,
+    });
+    res.json(stats);
   });
 
   app.get('/api/subscriptions/admin-list', async (req: Request, res: Response) => {
     const user = await verifyFirebaseBearerToken(req);
-    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
+    if (!isVerifiedAdminUser(user)) {
       res.status(403).json({ error: 'غير مصرح.' });
       return;
+    }
+    const services = getFirebaseAdminServices();
+    if (services) {
+      try {
+        const snap = await services.db.collection('subscriptions').limit(150).get();
+        const items = snap.docs
+          .map((d) => normalizeSubStatus(d.data() as ServerSubscriptionRecord)!)
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        res.json({ items });
+        return;
+      } catch {
+        // fallback below
+      }
     }
     const store = loadSubsStore();
     const items = Object.values(store)
@@ -1018,11 +2122,11 @@ async function startServer() {
 
   app.post('/api/subscriptions/admin-update', async (req: Request, res: Response) => {
     const user = await verifyFirebaseBearerToken(req);
-    if (!user || !PRIVILEGED_EMAILS.has(user.email) || !user.emailVerified) {
+    if (!isVerifiedAdminUser(user)) {
       res.status(403).json({ error: 'غير مصرح.' });
       return;
     }
-    const targetUid = typeof req.body?.uid === 'string' ? req.body.uid : '';
+    const targetUid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
     const action = req.body?.action;
     const monthsRaw = Number(req.body?.months);
     const months =
@@ -1039,33 +2143,81 @@ async function startServer() {
       res.status(400).json({ error: 'طلب غير صالح.' });
       return;
     }
+    const now = Date.now();
+    const grantDays = action === 'grant_months' ? months * 30 : 30;
+    const isActivating = action === 'activate_30d' || action === 'grant_months';
+    const services = getFirebaseAdminServices();
+    if (services) {
+      const subRef = services.db.collection('subscriptions').doc(targetUid);
+      const snap = await subRef.get();
+      const prev: ServerSubscriptionRecord = snap.exists
+        ? (snap.data() as ServerSubscriptionRecord)
+        : {
+            uid: targetUid,
+            email: '',
+            displayName: 'مشترك',
+            role: req.body?.planId === 'company_monthly' ? 'company' : 'electrician',
+            planId: req.body?.planId || 'electrician_pro',
+            status: 'none',
+            startedAt: now,
+            expiresAt: 0,
+            trialUsed: false,
+            provider: 'manual',
+            updatedAt: now,
+          };
+      const next: ServerSubscriptionRecord = {
+        ...prev,
+        status: isActivating ? 'active' : 'expired',
+        startedAt: isActivating && prev.expiresAt <= now ? now : prev.startedAt || now,
+        expiresAt: isActivating
+          ? Math.max(now, prev.expiresAt || 0) + grantDays * 86_400_000
+          : 0,
+        reminded3dForExpiresAt: 0,
+        remindedExpiredForExpiresAt: isActivating ? 0 : now,
+        updatedAt: now,
+      };
+      await subRef.set(next);
+      await syncUserEntitlementVisibility(services.db, targetUid, isActivating, next.expiresAt);
+      await recordSubscriptionAuditLog(services.db, {
+        targetUid,
+        action: `direct_${action}`,
+        actorUid: user.uid,
+        actorEmail: user.email,
+        note: isActivating
+          ? `تفعيل مباشر لغاية ${formatSubDateAr(next.expiresAt)}`
+          : 'إيقاف الاشتراك وإخفاء الظهور',
+      });
+      if (isActivating) {
+        void sendPushNotificationToUser(targetUid, {
+          title: 'تم تفعيل اشتراكك! 🎉',
+          body: `تم تفعيل اشتراكك لغاية ${formatSubDateAr(next.expiresAt)}`,
+          url: '/',
+          tag: `sub_direct_${targetUid}`,
+          data: { type: 'subscription_approved', expiresAt: String(next.expiresAt) },
+        });
+      }
+      res.json({ record: next });
+      return;
+    }
+
     const store = loadSubsStore();
     const prev = store[targetUid] || {
       uid: targetUid,
       email: '',
-      displayName: 'فائز تحدي الأسطة',
+      displayName: 'فائز تحدي الأسطى',
       role: 'electrician' as const,
-      planId: 'electrician_pro' as const,
+      planId: 'electrician_pro',
       status: 'none' as const,
-      startedAt: Date.now(),
+      startedAt: now,
       expiresAt: 0,
       trialUsed: false,
       provider: 'manual' as const,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
-    if (!store[targetUid] && action !== 'grant_months') {
-      res.status(404).json({ error: 'المستخدم غير موجود.' });
-      return;
-    }
-    const now = Date.now();
-    const grantDays = action === 'grant_months' ? months * 30 : 30;
     const next: ServerSubscriptionRecord = {
       ...prev,
-      status: action === 'activate_30d' || action === 'grant_months' ? 'active' : 'expired',
-      expiresAt:
-        action === 'activate_30d' || action === 'grant_months'
-          ? Math.max(now, prev.expiresAt || 0) + grantDays * 86400000
-          : 0,
+      status: isActivating ? 'active' : 'expired',
+      expiresAt: isActivating ? Math.max(now, prev.expiresAt || 0) + grantDays * 86_400_000 : 0,
       updatedAt: now,
     };
     store[targetUid] = next;
@@ -2001,7 +3153,7 @@ async function startServer() {
           },
         });
         return extractJsonObject(interaction.output_text || '');
-      });
+      }, 1);
 
       res.json({
         advice: typeof parsed.advice === 'string' ? parsed.advice.trim().slice(0, 700) : '',

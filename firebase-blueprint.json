@@ -224,6 +224,72 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["uid", "displayName", "points", "completedStages", "updatedAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Admin-configurable subscription plan (name, target role, price in IQD, duration in days, features).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetRole": { "type": "string", "enum": ["electrician", "company"] },
+        "priceIqd": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "nameAr", "targetRole", "priceIqd", "durationDays", "active", "updatedAt"]
+    },
+    "SubscriptionOrder": {
+      "title": "SubscriptionOrder",
+      "description": "Manual SuperKey QR subscription payment order managed exclusively via server APIs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderNumber": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["electrician", "company"] },
+        "planId": { "type": "string", "maxLength": 64 },
+        "amountIqd": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "provider": { "type": "string", "enum": ["manual_superkey_qr", "qicard_api"] },
+        "status": { "type": "string", "enum": ["awaiting_payment", "pending_review", "correction_needed", "approved", "rejected"] },
+        "transactionRef": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "orderNumber", "uid", "role", "planId", "amountIqd", "durationDays", "provider", "status", "createdAt", "updatedAt"]
+    },
+    "SubscriptionReceipt": {
+      "title": "SubscriptionReceipt",
+      "description": "Compressed receipt image for a subscription order; readable strictly by owner and admin, written exclusively by server.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "imageDataUrl": { "type": "string", "maxLength": 650000 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "uploadedAt": { "type": "number" }
+      },
+      "required": ["orderId", "uid", "imageDataUrl", "mimeType", "uploadedAt"]
+    },
+    "SubscriptionAuditLog": {
+      "title": "SubscriptionAuditLog",
+      "description": "Immutable admin action audit log for subscription approvals, rejections, corrections, and config edits.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "action": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "action", "actorUid", "actorEmail", "createdAt"]
     }
   },
   "firestore": {
@@ -245,7 +311,7 @@
     },
     "/electrician_profiles/{uid}": {
       "schema": { "$ref": "#/entities/ElectricianProfile" },
-      "description": "Public directory of electricians; owners edit own profile (cannot self-verify)."
+      "description": "Public directory of electricians; owners edit own profile (cannot self-verify or alter subscription flags)."
     },
     "/electrician_ratings/{ratingId}": {
       "description": "Ratings left by authenticated homeowners."
@@ -281,6 +347,28 @@
     "/challenge_leaderboard/{uid}": {
       "schema": { "$ref": "#/entities/ChallengeLeaderboardEntry" },
       "description": "Usta Challenge scores and monthly top-points balance leaderboard."
+    },
+    "/subscriptionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlan" },
+      "description": "Publicly readable subscription plans; writable exclusively by admins or server."
+    },
+    "/subscriptions/{userId}": {
+      "description": "Server-authoritative user subscription entitlement record; owner reads own, admin reads all, client writes forbidden."
+    },
+    "/subscription_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/SubscriptionOrder" },
+      "description": "Subscription orders; owner reads own, admin reads all, all creates/updates/deletes exclusively by server."
+    },
+    "/subscription_receipts/{orderId}": {
+      "schema": { "$ref": "#/entities/SubscriptionReceipt" },
+      "description": "Private compressed receipt images; owner and admin read only, all writes exclusively by server."
+    },
+    "/used_transaction_refs/{refKey}": {
+      "description": "Server-only anti-fraud index preventing duplicate SuperKey transaction numbers."
+    },
+    "/subscription_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SubscriptionAuditLog" },
+      "description": "Admin read-only audit log of manual subscription activations, rejections, and corrections."
     },
     "/link_invites/{codeHash}": {
       "description": "Server-only hashed 6-character single-use 48h invite codes created by server.ts."

@@ -63,6 +63,7 @@ import { SolarSavedPayload, SolarWorkspace } from './components/SolarWorkspace';
 import { StartLaunchAction, StartScreen } from './components/StartScreen';
 import { SwipeableSavedProjectCard } from './components/SwipeableSavedProjectCard';
 import { ToggleSwitch } from './components/ToggleSwitch';
+import { CATALOG_ITEMS_BY_ID } from './data/assets';
 import { DEFAULT_PRE_POUR_CHECKLIST } from './data/ceilingCatalog';
 import { COMPONENT_CATALOG, createPlacedComponent } from './data/componentCatalog';
 import { EXERCISES } from './data/exercises';
@@ -780,7 +781,7 @@ export default function App() {
   }, []);
 
   // Section 1 view mode (IEC schematic vs Realistic hardware)
-  const [circuitViewMode, setCircuitViewMode] = useState<'iec' | 'realistic'>('iec');
+  const [circuitViewMode, setCircuitViewMode] = useState<'iec' | 'realistic'>('realistic');
   const [circuitFitTrigger, setCircuitFitTrigger] = useState(0);
 
   // External seeds when launching New / Example / Saved / PLC Course from StartScreen
@@ -1199,11 +1200,20 @@ export default function App() {
   }, [pointsEntries]);
 
   const initialData = useMemo(() => {
+    const DELETED_RESIDENTIAL_EX_IDS = new Set([
+      'ex_lamp_1way',
+      'ex_two_way_lamp',
+      'ex_heater_dp32',
+    ]);
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
+        if (
+          Array.isArray(parsed.components) &&
+          Array.isArray(parsed.wires) &&
+          !DELETED_RESIDENTIAL_EX_IDS.has(String(parsed.exerciseId ?? ''))
+        ) {
           return {
             components: parsed.components as PlacedComponent[],
             wires: parsed.wires as Wire[],
@@ -1220,12 +1230,12 @@ export default function App() {
     } catch {
       // Ignore storage error
     }
-    const first = cloneExercise(EXERCISES[0]);
     return {
-      ...first,
+      components: [] as PlacedComponent[],
+      wires: [] as Wire[],
       annotations: [] as TextAnnotation[],
-      titleBlock: { ...DEFAULT_TITLE_BLOCK, projectName: EXERCISES[0].titleAr },
-      exerciseId: EXERCISES[0].id,
+      titleBlock: { ...DEFAULT_TITLE_BLOCK, projectName: 'دائرة منزلية جديدة' },
+      exerciseId: null as string | null,
     };
   }, []);
 
@@ -1542,9 +1552,7 @@ export default function App() {
     setActiveExerciseId(ex.id);
     const nextBranch = ex.category === 'residential' ? 'residential' : 'industrial';
     setActiveCircuitBranch(nextBranch);
-    if (nextBranch === 'industrial') {
-      setCircuitViewMode('iec');
-    }
+    setCircuitViewMode(nextBranch === 'residential' ? 'realistic' : 'iec');
     setActiveWorkName(ex.titleAr);
     setSelectedComponentId(null);
     setSelectedWireId(null);
@@ -1579,20 +1587,39 @@ export default function App() {
     announceIconBenefit('مسح الأسلاك فقط للإعادة والتدريب على التوصيل');
   };
 
-  const handleAddComponentFromPalette = (type: ComponentType) => {
+  const handleAddComponentFromPalette = (type: ComponentType, catalogId?: string) => {
     pushHistory();
-    const countSame = components.filter((c) => c.type === type).length;
-    const offset = (components.length % 6) * 40;
-    const newComp = createPlacedComponent(type, 120 + offset, 120 + offset, countSame);
+    const countSame = components.filter((c) => (catalogId ? c.catalogId === catalogId : c.type === type)).length;
+    const center = circuitViewportCenterRef.current;
+    const stagger = (components.length % 5) * 26 - 52;
+    const spawnX = Math.round(center.x - 48 + stagger);
+    const spawnY = Math.round(center.y - 60 + stagger * 0.6);
+    const baseComp = createPlacedComponent(type, spawnX, spawnY, countSame);
+    const catalogItem = catalogId ? CATALOG_ITEMS_BY_ID[catalogId] : undefined;
+    const newComp: PlacedComponent = catalogItem
+      ? {
+          ...baseComp,
+          catalogId: catalogItem.id,
+          label: countSame > 0 ? `${catalogItem.titleAr} ${countSame + 1}` : catalogItem.titleAr,
+        }
+      : baseComp;
     setComponents((prev) => [...prev, newComp]);
     setSelectedComponentId(newComp.id);
     setSelectedAnnotationId(null);
   };
 
-  const handleDropNewComponent = (type: ComponentType, x: number, y: number) => {
+  const handleDropNewComponent = (type: ComponentType, x: number, y: number, catalogId?: string) => {
     pushHistory();
-    const countSame = components.filter((c) => c.type === type).length;
-    const newComp = createPlacedComponent(type, x, y, countSame);
+    const countSame = components.filter((c) => (catalogId ? c.catalogId === catalogId : c.type === type)).length;
+    const baseComp = createPlacedComponent(type, x, y, countSame);
+    const catalogItem = catalogId ? CATALOG_ITEMS_BY_ID[catalogId] : undefined;
+    const newComp: PlacedComponent = catalogItem
+      ? {
+          ...baseComp,
+          catalogId: catalogItem.id,
+          label: countSame > 0 ? `${catalogItem.titleAr} ${countSame + 1}` : catalogItem.titleAr,
+        }
+      : baseComp;
     setComponents((prev) => [...prev, newComp]);
     setSelectedComponentId(newComp.id);
     setSelectedAnnotationId(null);
@@ -2117,7 +2144,6 @@ export default function App() {
 
     if (targetSection === 'circuits') {
       setIsSimRunning(false);
-      setCircuitViewMode('iec');
       setShowCircuitPalette(false);
       const savedCircuitCat =
         mode === 'saved' && savedProject
@@ -2125,6 +2151,7 @@ export default function App() {
           : undefined;
       const resolvedCircuitCat = action.circuitCategory ?? savedCircuitCat ?? 'residential';
       setActiveCircuitBranch(resolvedCircuitCat);
+      setCircuitViewMode(resolvedCircuitCat === 'residential' ? 'realistic' : 'iec');
       if (resolvedCircuitCat === 'industrial') {
         if (mode === 'new') {
           setClassicSeed({
@@ -2173,21 +2200,37 @@ export default function App() {
         resolvedWorkName = 'دائرة منزلية جديدة';
         setCircuitFitTrigger((n) => n + 1);
       } else if (mode === 'example') {
-        const ex = EXERCISES.find((e) => e.id === exampleId) ?? EXERCISES[0];
-        const prepared = prepareExampleCircuitForSheet(ex, workshopSettings.defaultPaperSize);
-        setComponents(prepared.components);
-        setWires(prepared.wires);
-        setAnnotations([]);
-        setTitleBlock({
-          ...DEFAULT_TITLE_BLOCK,
-          paperSize: prepared.paperSize,
-          engineerName: workshopSettings.ownerDisplayName || DEFAULT_TITLE_BLOCK.engineerName,
-          projectName: ex.titleAr,
-        });
-        setActiveExerciseId(ex.id);
-        setActiveCircuitBranch(ex.category === 'residential' ? 'residential' : 'industrial');
-        resolvedWorkName = ex.titleAr;
-        setCircuitFitTrigger((n) => n + 1);
+        const ex = EXERCISES.find((e) => e.id === exampleId && e.category === 'residential');
+        if (!ex) {
+          setComponents([]);
+          setWires([]);
+          setAnnotations([]);
+          setTitleBlock({
+            ...DEFAULT_TITLE_BLOCK,
+            paperSize: workshopSettings.defaultPaperSize,
+            engineerName: workshopSettings.ownerDisplayName || DEFAULT_TITLE_BLOCK.engineerName,
+            projectName: 'دائرة منزلية جديدة',
+          });
+          setActiveExerciseId(null);
+          setActiveCircuitBranch('residential');
+          resolvedWorkName = 'دائرة منزلية جديدة';
+          setCircuitFitTrigger((n) => n + 1);
+        } else {
+          const prepared = prepareExampleCircuitForSheet(ex, workshopSettings.defaultPaperSize);
+          setComponents(prepared.components);
+          setWires(prepared.wires);
+          setAnnotations([]);
+          setTitleBlock({
+            ...DEFAULT_TITLE_BLOCK,
+            paperSize: prepared.paperSize,
+            engineerName: workshopSettings.ownerDisplayName || DEFAULT_TITLE_BLOCK.engineerName,
+            projectName: ex.titleAr,
+          });
+          setActiveExerciseId(ex.id);
+          setActiveCircuitBranch('residential');
+          resolvedWorkName = ex.titleAr;
+          setCircuitFitTrigger((n) => n + 1);
+        }
       } else if (mode === 'saved' && savedProject) {
         const p = savedProject.payload as {
           components: PlacedComponent[];
@@ -3715,7 +3758,7 @@ export default function App() {
                   onClick={() => setShowCircuitPalette(false)}
                 />
                 <div
-                  className="absolute top-1.5 right-2 w-52 sm:w-56 max-h-[calc(100%-12px)] sm:max-h-[72vh] h-[64vh] z-40 flex flex-col min-h-0 rounded-2xl border border-blue-300 dark:border-[#3b4759] shadow-2xl overflow-hidden animate-popover-in print:hidden"
+                  className="absolute top-1.5 right-2 w-56 sm:w-64 max-h-[calc(100%-12px)] sm:max-h-[76vh] h-[68vh] z-40 flex flex-col min-h-0 rounded-2xl border border-blue-300 dark:border-[#3b4759] shadow-2xl overflow-visible animate-popover-in print:hidden"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <ComponentPalette

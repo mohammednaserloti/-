@@ -6,6 +6,11 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'إصدار التطبيق القابل للتعديل (مثال: 1.0.5) — اتركه فارغاً لاستخدام الافتراضي'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -45,18 +50,50 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq imagemagick
 
+      - name: Resolve versionName, versionCode, and APK filename
+        id: version
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          VAR_VERSION_NAME: ${{ vars.APP_VERSION_NAME }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          RAW_VERSION="${INPUT_VERSION_NAME:-${VAR_VERSION_NAME:-2.5.${RUN_NUMBER}}}"
+          VERSION_NAME="$(printf '%s' "$RAW_VERSION" | tr -d ' \t\r\n' | sed 's/^v//')"
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="2.5.${RUN_NUMBER}"
+          fi
+          if ! printf '%s' "$VERSION_NAME" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z._-]*$'; then
+            echo "::error::Invalid versionName '$VERSION_NAME'. Use digits, dots, dashes, or letters only (e.g. 1.0.5)."
+            exit 1
+          fi
+          # Keep tag_name ending in RUN_NUMBER so in-app auto-updater compares build numbers reliably.
+          if printf '%s' "$VERSION_NAME" | grep -Eq "(^|[._-])${RUN_NUMBER}$"; then
+            RELEASE_TAG="v${VERSION_NAME}"
+          else
+            RELEASE_TAG="v${VERSION_NAME}-b${RUN_NUMBER}"
+          fi
+          APK_FILENAME="kahrabji-v${VERSION_NAME}.apk"
+          echo "version_code=${RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_filename=${APK_FILENAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: versionName=${VERSION_NAME}, versionCode=${RUN_NUMBER}, tag=${RELEASE_TAG}, file=${APK_FILENAME}"
+
       - name: Install Node dependencies
         run: npm install --legacy-peer-deps
 
       - name: Build web app bundle
         env:
-          VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
+          VITE_APP_BUILD_NUMBER: ${{ steps.version.outputs.version_code }}
+          VITE_APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://kahrabji-app.ai.studio' }}
         run: npm run build
 
-      - name: Generate Android project and apply full-bleed launcher icons
+      - name: Generate Android project, harden config, and apply icons
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           rm -rf android
           npx cap add android
@@ -125,13 +162,15 @@ jobs:
           </resources>
           EOF
 
-          # Bump versionCode & versionName so APK updates preserve saved local data
-          sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
-          sed -i "s/versionName \"1.0\"/versionName \"2.5.${{ github.run_number }}\"/" android/app/build.gradle
+          # Install ProGuard / R8 keep rules for Capacitor, native plugins, Google Sign-In, and FCM
+          cp capacitor-plugins/android/proguard-rules.pro android/app/proguard-rules.pro
 
-          # Register native InAppUpdater plugin for in-app APK downloads & installation
+          # Register native plugins, audit AndroidManifest permissions/security flags, and configure Gradle SDK/versioning
           python3 - << 'PYEOF'
           import os, re, glob
+
+          version_code = os.environ["VERSION_CODE"]
+          version_name = os.environ["VERSION_NAME"]
 
           main_files = glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True)
           if not main_files:
@@ -197,49 +236,63 @@ jobs:
           with open(main_path, "w", encoding="utf-8") as f:
               f.write(main_src)
 
+          # --- AndroidManifest.xml hardening & permission audit ---
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r", encoding="utf-8") as f:
               manifest_src = f.read()
 
-          # Disable OS-level Predictive Back so Android 13-17 always delivers Back to OnBackPressedDispatcher
-          if 'android:enableOnBackInvokedCallback=' in manifest_src:
+          def set_app_attr(xml, attr, value):
+              pattern = rf'{re.escape(attr)}="(?:true|false)"'
+              if re.search(pattern, xml):
+                  return re.sub(pattern, f'{attr}="{value}"', xml)
+              if "<application" not in xml:
+                  raise SystemExit("<application not found in AndroidManifest.xml")
+              return xml.replace("<application", f'<application\n        {attr}="{value}"', 1)
+
+          # Security hardening: disable backup, block cleartext HTTP, keep predictive back off for app navigation
+          manifest_src = set_app_attr(manifest_src, "android:allowBackup", "false")
+          manifest_src = set_app_attr(manifest_src, "android:usesCleartextTraffic", "false")
+          manifest_src = set_app_attr(manifest_src, "android:enableOnBackInvokedCallback", "false")
+
+          # Strip any unused sensitive permissions if injected by template/dependencies
+          forbidden_perms = [
+              "android.permission.READ_SMS",
+              "android.permission.SEND_SMS",
+              "android.permission.RECEIVE_SMS",
+              "android.permission.RECEIVE_WAP_PUSH",
+              "android.permission.RECEIVE_MMS",
+              "android.permission.ACCESS_FINE_LOCATION",
+              "android.permission.ACCESS_COARSE_LOCATION",
+              "android.permission.ACCESS_BACKGROUND_LOCATION",
+              "android.permission.READ_MEDIA_IMAGES",
+              "android.permission.READ_MEDIA_VIDEO",
+              "android.permission.READ_MEDIA_AUDIO",
+              "android.permission.READ_EXTERNAL_STORAGE",
+              "android.permission.MANAGE_EXTERNAL_STORAGE",
+              "android.permission.READ_CONTACTS",
+              "android.permission.READ_CALL_LOG",
+          ]
+          for fp in forbidden_perms:
               manifest_src = re.sub(
-                  r'android:enableOnBackInvokedCallback="(?:true|false)"',
-                  'android:enableOnBackInvokedCallback="false"',
+                  rf'\s*<uses-permission[^>]*android:name="{re.escape(fp)}"[^>]*/?>',
+                  "",
                   manifest_src,
               )
-          elif "<application" in manifest_src:
-              manifest_src = manifest_src.replace(
-                  "<application",
-                  '<application\n        android:enableOnBackInvokedCallback="false"',
-                  1,
-              )
-          else:
-              raise SystemExit("<application not found in AndroidManifest.xml")
 
-          internet_perm = '<uses-permission android:name="android.permission.INTERNET" />'
-          if 'android.permission.INTERNET' not in manifest_src:
-              if "</manifest>" not in manifest_src:
-                  raise SystemExit("</manifest> not found in AndroidManifest.xml")
-              manifest_src = manifest_src.replace("</manifest>", f"    {internet_perm}\n</manifest>", 1)
+          if "</manifest>" not in manifest_src:
+              raise SystemExit("</manifest> not found in AndroidManifest.xml")
 
-          perm_line = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'
-          if perm_line not in manifest_src:
-              if "</manifest>" not in manifest_src:
-                  raise SystemExit("</manifest> not found in AndroidManifest.xml")
-              manifest_src = manifest_src.replace("</manifest>", f"    {perm_line}\n</manifest>", 1)
-
-          notif_perm = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
-          if 'android.permission.POST_NOTIFICATIONS' not in manifest_src:
-              manifest_src = manifest_src.replace("</manifest>", f"    {notif_perm}\n</manifest>", 1)
-
-          legacy_storage_perm = '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />'
-          if 'android.permission.WRITE_EXTERNAL_STORAGE' not in manifest_src:
-              manifest_src = manifest_src.replace("</manifest>", f"    {legacy_storage_perm}\n</manifest>", 1)
-
-          camera_perm = '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />'
-          if 'android.permission.CAMERA' not in manifest_src:
-              manifest_src = manifest_src.replace("</manifest>", f"    {camera_perm}\n</manifest>", 1)
+          # Ensure only required permissions exist
+          required_perms = [
+              ("android.permission.INTERNET", '<uses-permission android:name="android.permission.INTERNET" />'),
+              ("android.permission.POST_NOTIFICATIONS", '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'),
+              ("android.permission.CAMERA", '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />'),
+              ("android.permission.REQUEST_INSTALL_PACKAGES", '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'),
+              ("android.permission.WRITE_EXTERNAL_STORAGE", '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />'),
+          ]
+          for perm_name, perm_xml in required_perms:
+              if perm_name not in manifest_src:
+                  manifest_src = manifest_src.replace("</manifest>", f"    {perm_xml}\n</manifest>", 1)
 
           queries_block = '''    <queries>
               <package android:name="com.whatsapp" />
@@ -298,10 +351,43 @@ jobs:
               with open(paths_path, "w", encoding="utf-8") as f:
                   f.write(paths_src)
 
-          # Add native Android Credential Manager, Google Sign-In, and Firebase Messaging dependencies
+          # --- Ensure explicit SDK levels in variables.gradle ---
+          vars_gradle_path = "android/variables.gradle"
+          if os.path.exists(vars_gradle_path):
+              with open(vars_gradle_path, "r", encoding="utf-8") as f:
+                  vars_src = f.read()
+              vars_src = re.sub(r"minSdkVersion\s*=\s*\d+", "minSdkVersion = 26", vars_src)
+              vars_src = re.sub(r"compileSdkVersion\s*=\s*\d+", "compileSdkVersion = 37", vars_src)
+              vars_src = re.sub(r"targetSdkVersion\s*=\s*\d+", "targetSdkVersion = 37", vars_src)
+              with open(vars_gradle_path, "w", encoding="utf-8") as f:
+                  f.write(vars_src)
+
+          # --- Configure applicationId, explicit targetSdkVersion, versionCode, versionName, and dependencies ---
           app_gradle_path = "android/app/build.gradle"
           with open(app_gradle_path, "r", encoding="utf-8") as f:
               gradle_src = f.read()
+
+          gradle_src = re.sub(r'applicationId\s+"[^"]+"', 'applicationId "com.lightplus.kahrabji"', gradle_src)
+          gradle_src = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', gradle_src)
+          gradle_src = re.sub(r'versionName\s+"[^"]+"', f'versionName "{version_name}"', gradle_src)
+
+          if "targetSdkVersion" not in gradle_src:
+              gradle_src = re.sub(
+                  r'(minSdkVersion\s+rootProject\.ext\.minSdkVersion)',
+                  r'\1\n        targetSdkVersion rootProject.ext.targetSdkVersion',
+                  gradle_src,
+                  count=1,
+              )
+
+          # Ensure release build enables R8 minify + shrinkResources + custom proguard rules
+          if re.search(r'minifyEnabled\s+(?:true|false)', gradle_src):
+              gradle_src = re.sub(
+                  r'minifyEnabled\s+(?:true|false)',
+                  'minifyEnabled true\n            shrinkResources true',
+                  gradle_src,
+                  count=1,
+              )
+
           auth_deps = [
               '    implementation "androidx.credentials:credentials:1.3.0"',
               '    implementation "androidx.credentials:credentials-play-services-auth:1.3.0"',
@@ -316,8 +402,9 @@ jobs:
                   raise SystemExit("Top-level dependencies block not found in android/app/build.gradle")
               deps_block = "\n".join(missing_deps)
               gradle_src = gradle_src[:m.end()] + "\n" + deps_block + gradle_src[m.end():]
-              with open(app_gradle_path, "w", encoding="utf-8") as f:
-                  f.write(gradle_src)
+
+          with open(app_gradle_path, "w", encoding="utf-8") as f:
+              f.write(gradle_src)
 
           # Ensure com.google.gms.google-services classpath and plugin are configured when google-services.json exists
           if os.path.exists("android/app/google-services.json"):
@@ -338,7 +425,7 @@ jobs:
                   with open(app_gradle_path, "w", encoding="utf-8") as f:
                       f.write(gradle_src)
 
-          print(f"Configured InAppUpdaterPlugin, NativeGoogleAuthPlugin, NativePushPlugin, and FCM in package {pkg}")
+          print(f"Configured plugins, Manifest security flags, SDK 26..37, R8 ProGuard, v{version_name} ({version_code}) in package {pkg}")
           PYEOF
 
           npx cap sync android
@@ -349,16 +436,29 @@ jobs:
           path: ~/.android/debug.keystore
           key: kahrabji-persistent-debug-keystore-v1
 
-      - name: Configure consistent APK signing and build APK
+      - name: Configure consistent APK signing, build APK, and compute hashes
+        id: build_apk
         working-directory: android
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # Primary secret names (preferred)
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          APK_FILENAME: ${{ steps.version.outputs.apk_filename }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          EXPECTED_SHA1: "52:B4:37:3F:D1:56:95:8F:F1:12:D0:A5:30:23:F6:87:16:50:E0:41"
         run: |
+          set -euo pipefail
           chmod +x gradlew
+          trap 'rm -f app/release.keystore' EXIT
+
           SIGNING_SHA1=""
+          APK_SHA256=""
+          SIGNING_MODE=""
+          OUT_APK="../apk-output/${APK_FILENAME}"
+
           run_gradle_with_retry() {
             local task="$1"
             local attempt=1
@@ -375,69 +475,135 @@ jobs:
             done
           }
 
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
-            echo "Building Release-signed APK with persistent GitHub Secret keystore..."
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
-            printf '\n%s\n' \
-              'android {' \
-              '    signingConfigs {' \
-              '        release {' \
-              '            storeFile file("release.keystore")' \
-              '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")' \
-              '            keyAlias System.getenv("ANDROID_KEY_ALIAS")' \
-              '            keyPassword(System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))' \
-              '        }' \
-              '    }' \
-              '    buildTypes {' \
-              '        release {' \
-              '            signingConfig signingConfigs.release' \
-              '            minifyEnabled false' \
-              '        }' \
-              '    }' \
-              '}' >> app/build.gradle
-            run_gradle_with_retry assembleRelease
-            mkdir -p ../apk-output
-            cp app/build/outputs/apk/release/app-release.apk ../apk-output/warshat-alkahrabai.apk
-          else
-            echo "Release secrets not configured — building Debug APK with cached persistent debug.keystore so updates keep the same signature."
-            run_gradle_with_retry assembleDebug
-            mkdir -p ../apk-output
-            cp app/build/outputs/apk/debug/app-debug.apk ../apk-output/warshat-alkahrabai.apk
+          SECRET_COUNT=0
+          if [ -n "$KEYSTORE_BASE64" ]; then SECRET_COUNT=$((SECRET_COUNT + 1)); fi
+          if [ -n "$KEYSTORE_PASSWORD" ]; then SECRET_COUNT=$((SECRET_COUNT + 1)); fi
+          if [ -n "$KEY_ALIAS" ]; then SECRET_COUNT=$((SECRET_COUNT + 1)); fi
+
+          if [ "$SECRET_COUNT" -gt 0 ] && [ "$SECRET_COUNT" -lt 3 ]; then
+            echo "::error::Incomplete signing secrets detected! Provide KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD together."
+            exit 1
           fi
+
+          if [ "$SECRET_COUNT" -eq 3 ]; then
+            SIGNING_MODE="release"
+            echo "Building Release-signed APK with R8 minifyEnabled=true and GitHub Secret keystore..."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > app/release.keystore
+            if [ ! -s app/release.keystore ]; then
+              echo "::error::Decoded app/release.keystore is empty. Check KEYSTORE_BASE64 secret."
+              exit 1
+            fi
+            keytool -list -keystore app/release.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+
+            python3 - << 'GRADLESIGN'
+          path = "app/build.gradle"
+          with open(path, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          signing_cfg = """
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("release.keystore")
+                      storePassword System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword(System.getenv("KEY_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD"))
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled true
+                      shrinkResources true
+                  }
+              }
+          }
+          """
+          src = src + "\n" + signing_cfg
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(src)
+          GRADLESIGN
+
+            run_gradle_with_retry assembleRelease
+            rm -rf ../apk-output && mkdir -p ../apk-output
+            cp app/build/outputs/apk/release/app-release.apk "$OUT_APK"
+          else
+            SIGNING_MODE="debug-cached"
+            echo "::warning::Release keystore secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are NOT set — falling back to cached debug.keystore. Do NOT rely on cache long-term; add Release Secrets to protect your Firebase SHA-1."
+            run_gradle_with_retry assembleDebug
+            rm -rf ../apk-output && mkdir -p ../apk-output
+            cp app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+          fi
+
+          # Remove temporary keystore immediately after build completes
+          rm -f app/release.keystore
+
+          # Compute APK file SHA-256 hash
+          APK_SHA256="$(sha256sum "$OUT_APK" | awk '{print $1}')"
+
+          # Extract signing certificate SHA-1 fingerprint
           APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
           if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            RAW_HEX="$("$APKSIGNER" verify --print-certs ../apk-output/warshat-alkahrabai.apk 2>/dev/null | grep -i 'SHA-1 digest' | head -n1 | awk '{print $NF}' | tr 'a-f' 'A-F' || true)"
+            RAW_HEX="$("$APKSIGNER" verify --print-certs "$OUT_APK" 2>/dev/null | grep -i 'SHA-1 digest' | head -n1 | awk '{print $NF}' | tr 'a-f' 'A-F' || true)"
             if [ -n "$RAW_HEX" ]; then
               SIGNING_SHA1="$(python3 -c "h='$RAW_HEX'.replace(':',''); print(':'.join(h[i:i+2] for i in range(0, len(h), 2)))" || true)"
             fi
           fi
           if [ -z "$SIGNING_SHA1" ]; then
-            SIGNING_SHA1="$(keytool -printcert -jarfile ../apk-output/warshat-alkahrabai.apk 2>/dev/null | grep -i 'SHA1:' | head -n1 | awk '{print $NF}' || true)"
+            SIGNING_SHA1="$(keytool -printcert -jarfile "$OUT_APK" 2>/dev/null | grep -i 'SHA1:' | head -n1 | awk '{print $NF}' || true)"
           fi
+
           FB_PROJECT_ID="$(python3 -c "import json; print(json.load(open('../firebase-applet-config.json')).get('projectId',''))" 2>/dev/null || true)"
-          echo "=== APK Signing Fingerprint (for Firebase Android App) ==="
+          echo "=== APK Build & Verification Info ==="
+          echo "File: ${APK_FILENAME}"
           echo "Package Name: com.lightplus.kahrabji"
-          echo "Firebase Project: ${FB_PROJECT_ID:-unknown}"
-          echo "SHA-1: ${SIGNING_SHA1:-unavailable}"
+          echo "Version: ${VERSION_NAME} (versionCode ${VERSION_CODE})"
+          echo "Signing Mode: ${SIGNING_MODE}"
+          echo "Firebase Project: ${FB_PROJECT_ID:-kahrabji-1e6d6}"
+          echo "Signing SHA-1: ${SIGNING_SHA1:-unavailable}"
+          echo "APK SHA-256: ${APK_SHA256:-unavailable}"
+
+          if [ -n "$SIGNING_SHA1" ] && [ "$SIGNING_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::warning::Signing SHA-1 (${SIGNING_SHA1}) differs from Firebase registered SHA-1 (${EXPECTED_SHA1})! Add the new SHA-1 in Firebase Console BEFORE forcing users onto this build so Google Sign-In keeps working."
+          fi
+
           {
-            echo "### بصمة توقيع APK لربط تسجيل الدخول في Firebase"
-            echo "- **Firebase Project:** \`${FB_PROJECT_ID:-unknown}\`"
+            echo "### معلومات توقيع وبناء APK — كهربجي"
+            echo "- **الملف:** \`${APK_FILENAME}\`"
             echo "- **Package Name:** \`com.lightplus.kahrabji\`"
-            echo "- **SHA-1:** \`${SIGNING_SHA1:-unavailable}\`"
+            echo "- **الإصدار:** \`${VERSION_NAME}\` (versionCode: \`${VERSION_CODE}\`)"
+            echo "- **نوع التوقيع:** \`${SIGNING_MODE}\`"
+            echo "- **Firebase Project:** \`${FB_PROJECT_ID:-kahrabji-1e6d6}\`"
+            echo "- **Signing SHA-1:** \`${SIGNING_SHA1:-unavailable}\`"
+            echo "- **APK SHA-256:** \`${APK_SHA256:-unavailable}\`"
+            if [ -n "$SIGNING_SHA1" ] && [ "$SIGNING_SHA1" != "$EXPECTED_SHA1" ]; then
+              echo "- **تنبيه مهم:** بصمة SHA-1 تختلف عن المسجّلة في Firebase (\`${EXPECTED_SHA1}\`). أضف البصمة الجديدة في Firebase Console للحفاظ على عمل تسجيل الدخول بـ Google."
+            fi
           } >> "$GITHUB_STEP_SUMMARY" || true
+
+          echo "signing_mode=${SIGNING_MODE}" >> "$GITHUB_OUTPUT"
+          echo "signing_sha1=${SIGNING_SHA1:-unavailable}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256:-unavailable}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK to GitHub Actions Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: warshat-alkahrabai-apk
-          path: apk-output/warshat-alkahrabai.apk
+          name: kahrabji-v${{ steps.version.outputs.version_name }}-apk
+          path: apk-output/${{ steps.version.outputs.apk_filename }}
           retention-days: 90
 
-      - name: Publish Release APK for In-App Updates
+      - name: Publish Release APK for In-App Updates & /download
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.5.${{ github.run_number }}
-          name: كهربجي v2.5.${{ github.run_number }}
-          body: تحديث تطبيق كهربجي للأندرويد (إضاءة بلس - Light Plus).
-          files: apk-output/warshat-alkahrabai.apk
+          tag_name: ${{ steps.version.outputs.release_tag }}
+          name: كهربجي v${{ steps.version.outputs.version_name }}
+          body: |
+            تحديث تطبيق كهربجي للأندرويد (إضاءة بلس - Light Plus).
+
+            - **الإصدار:** `v${{ steps.version.outputs.version_name }}` (build `${{ steps.version.outputs.version_code }}`)
+            - **الملف:** `${{ steps.version.outputs.apk_filename }}`
+            - **التوقيع:** `${{ steps.build_apk.outputs.signing_mode }}`
+            - **Signing SHA-1:** `${{ steps.build_apk.outputs.signing_sha1 }}`
+            - **APK SHA-256:** `${{ steps.build_apk.outputs.apk_sha256 }}`
+          files: apk-output/${{ steps.version.outputs.apk_filename }}
           make_latest: true

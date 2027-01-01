@@ -659,10 +659,10 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, 86);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 24px Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 24px Noto Naskh Arabic, Tahoma, Arial';
     ctx.textAlign = 'right';
     ctx.fillText(`كشف حساب النقاط الكهربائية — ${projectTitle}`, w - 32, 42);
-    ctx.font = '14px Readex Pro, Tahoma, Arial';
+    ctx.font = '14px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillStyle = '#cbd5e1';
     ctx.fillText(
       `سعر النقطة: ${pointPrice.toLocaleString()} | مجموع النقاط: ${totals.totalPoints} | الإجمالي النهائي: ${totals.grandTotal.toLocaleString()}`,
@@ -674,7 +674,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     ctx.fillStyle = '#eef2ff';
     ctx.fillRect(28, y0, w - 56, 32);
     ctx.fillStyle = '#1e1b4b';
-    ctx.font = 'bold 14px Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 14px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText('#', w - 42, y0 + 21);
     ctx.fillText('اسم النقطة', w - 95, y0 + 21);
     ctx.fillText('عدد النقاط', 300, y0 + 21);
@@ -695,7 +695,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
       const amt = pts * pointPrice + (e.agreedFixedAmount ?? 0);
 
       ctx.fillStyle = '#1e293b';
-      ctx.font = '14px Readex Pro, Tahoma, Arial';
+      ctx.font = '14px Noto Naskh Arabic, Tahoma, Arial';
       ctx.fillText(String(idx + 1), w - 42, y + 24);
       ctx.fillText(e.nameAr.slice(0, 56), w - 95, y + 24);
       ctx.fillText(`${pts} نقطة`, 300, y + 24);
@@ -710,7 +710,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     ctx.stroke();
 
     ctx.fillStyle = '#475569';
-    ctx.font = '12px Readex Pro, Tahoma, Arial';
+    ctx.font = '12px Noto Naskh Arabic, Tahoma, Arial';
     ctx.fillText(
       '• ارتفاع النقطة أكثر من 5 م تضرب ×3، وأكثر من 8 م ×5 (تلقائياً) — صاحب العمل يتحمل تكاليف السكلة أو الرافعة لهذه الارتفاعات',
       w - 32,
@@ -725,7 +725,7 @@ export const PointsCalculatorWorkspace: React.FC<PointsCalculatorWorkspaceProps>
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, h - 46, w, 46);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 15px Readex Pro, Tahoma, Arial';
+    ctx.font = 'bold 15px Noto Naskh Arabic, Tahoma, Arial';
     ctx.textAlign = 'center';
     ctx.fillText(getBrandingFooterText(), w / 2, h - 18);
 

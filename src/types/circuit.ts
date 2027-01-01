@@ -153,6 +153,7 @@ export interface ComponentCatalogItem {
   isLoad?: boolean;
   loadKind?: 'lamp' | 'fan' | 'heater' | 'motor_1ph' | 'motor_3ph' | 'socket' | 'appliance' | 'siren';
   ratedHint?: string;
+  hiddenFromPalette?: boolean;
 }
 
 export interface ComponentSettings {
@@ -197,10 +198,12 @@ export interface ComponentState {
 export interface PlacedComponent {
   id: string;
   type: ComponentType;
+  catalogId?: string;
   label: string;
   x: number;
   y: number;
   rotation?: 0 | 90 | 180 | 270;
+  scale?: number;
   state: ComponentState;
   settings: ComponentSettings;
 }
